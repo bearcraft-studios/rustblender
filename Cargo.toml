@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/blenlib",
     "crates/makesdna",
+    "crates/dna",
     "crates/blenloader",
     "crates/blenkernel",
     "crates/draw",
@@ -35,13 +36,14 @@ too_many_arguments = "allow"
 # Our crates are named after the module of the original they port.
 blenlib = { package = "blendercraft-blenlib", path = "crates/blenlib" }
 makesdna = { package = "blendercraft-makesdna", path = "crates/makesdna" }
+dna = { package = "blendercraft-dna", path = "crates/dna" }
 blenloader = { package = "blendercraft-blenloader", path = "crates/blenloader" }
 blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
 draw = { package = "blendercraft-draw", path = "crates/draw" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"
-bytemuck = { version = "1", features = ["derive"] }
+bytemuck = { version = "1", features = ["derive", "min_const_generics", "extern_crate_alloc"] }
 rayon = "1.12"
 rustc-hash = "2"
 flate2 = "1"

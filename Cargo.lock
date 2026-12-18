@@ -160,12 +160,15 @@ dependencies = [
  "blendercraft-blenkernel",
  "blendercraft-blenlib",
  "blendercraft-blenloader",
+ "blendercraft-dna",
  "blendercraft-draw",
  "env_logger",
  "log",
  "png",
  "pollster",
+ "rayon",
  "wgpu",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
@@ -175,6 +178,8 @@ version = "0.0.1"
 dependencies = [
  "blendercraft-blenlib",
  "blendercraft-blenloader",
+ "blendercraft-dna",
+ "bytemuck",
  "rayon",
  "rustc-hash 2.1.5",
  "serde_json",
@@ -188,13 +193,21 @@ version = "0.0.1"
 name = "blendercraft-blenloader"
 version = "0.0.1"
 dependencies = [
+ "blendercraft-dna",
  "blendercraft-makesdna",
  "bytemuck",
  "flate2",
  "memmap2",
  "rayon",
- "rustc-hash 2.1.5",
  "zstd",
+]
+
+[[package]]
+name = "blendercraft-dna"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-makesdna",
+ "bytemuck",
 ]
 
 [[package]]

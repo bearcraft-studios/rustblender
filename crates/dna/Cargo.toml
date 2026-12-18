@@ -1,0 +1,18 @@
+[package]
+name = "blendercraft-dna"
+description = "Blender's DNA structs as Rust types with the layout files store, generated from the DNA headers by makesdna (port of source/blender/makesdna/DNA_*.h)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "dna"
+
+[dependencies]
+makesdna.workspace = true
+bytemuck.workspace = true
+
+[lints]
+workspace = true
