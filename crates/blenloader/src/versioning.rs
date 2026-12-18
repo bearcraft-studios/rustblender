@@ -232,6 +232,32 @@ fn do_versions_502(main: &mut Main<'_>) {
             g.placement_radius_spacing = 100.0;
         });
     }
+    if !main.version_file_atleast(502, 18) {
+        // The sculpt mode's automasking settings move into their own struct on its paint
+        // settings, the cavity curves copied (`BKE_curvemapping_copy`).
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts) = main.resolve(sc, scene.toolsettings).and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+            else {
+                continue;
+            };
+            let Some(sculpt_block) = main.resolve(sc, ts.sculpt) else { continue };
+            let Some(sculpt) = main.get::<dna::Sculpt>(sculpt_block, 0) else { continue };
+            let mut settings: dna::MeshAutomaskingSettings = bytemuck::Zeroable::zeroed();
+            settings.flags = sculpt.automasking_flags;
+            settings.boundary_edges_propagation_steps = sculpt.automasking_boundary_edges_propagation_steps;
+            settings.cavity_blur_steps = sculpt.automasking_cavity_blur_steps;
+            settings.cavity_factor = sculpt.automasking_cavity_factor;
+            settings.start_normal_limit = sculpt.automasking_start_normal_limit;
+            settings.start_normal_falloff = sculpt.automasking_start_normal_falloff;
+            settings.view_normal_limit = sculpt.automasking_view_normal_limit;
+            settings.view_normal_falloff = sculpt.automasking_view_normal_falloff;
+            settings.cavity_curve = copy_curve_mapping(main, sc, sculpt.automasking_cavity_curve);
+            settings.cavity_curve_op = copy_curve_mapping(main, sc, sculpt.automasking_cavity_curve_op);
+            let ptr = main.add_data(sc, &[settings]);
+            main.modify::<dna::Sculpt>(sculpt_block, 0, |sd| sd.paint.mesh_automasking_settings = ptr);
+        }
+    }
     if !main.version_file_atleast(502, 21) {
         each_gp_style(main, |g| {
             g.random_size_factor = 0.0;
@@ -348,6 +374,26 @@ fn each_gp_style(main: &mut Main<'_>, f: impl Fn(&mut dna::MaterialGPencilStyle)
             main.modify::<dna::MaterialGPencilStyle>(gs, 0, &f);
         }
     }
+}
+
+/// `BKE_curvemapping_copy`: a copy of the curve mapping at `ptr` (in `owner`'s scope) with
+/// copies of its curves, added to the same scope; null for null. The lookup tables are made at
+/// run time and never written, so they stay null.
+fn copy_curve_mapping(main: &mut Main<'_>, owner: usize, ptr: Ptr) -> Ptr {
+    let Some(block) = main.resolve(owner, ptr) else { return Ptr::NULL };
+    let Some(mut mapping) = main.get::<dna::CurveMapping>(block, 0) else { return Ptr::NULL };
+    for map in &mut mapping.cm {
+        map.table = Ptr::NULL;
+        map.premultable = Ptr::NULL;
+        map.curve = match main.resolve(owner, map.curve) {
+            Some(points) => {
+                let copy = main.get_all::<dna::CurveMapPoint>(points);
+                main.add_data(owner, &copy)
+            }
+            None => Ptr::NULL,
+        };
+    }
+    main.add_data(owner, &[mapping])
 }
 
 /// Runs `f` on every brush.
