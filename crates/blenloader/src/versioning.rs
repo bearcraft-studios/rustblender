@@ -53,6 +53,21 @@ const BRUSH_USE_UNIFIED_PAINT_COLOR: i32 = 1 << 3;
 const BRUSH_PAINT_UNUSED_1: i32 = 1 << 0;
 /// `BRUSH_PAINT_UNUSED_2` (once "hardness curve inverted").
 const BRUSH_PAINT_UNUSED_2: i32 = 1 << 1;
+/// `BRUSH_UNUSED_7` (once "use frontface falloff"), `BRUSH_UNUSED_8` (`Brush::flag`).
+const BRUSH_UNUSED_7: u32 = 1 << 25;
+const BRUSH_UNUSED_8: u32 = 1 << 28;
+/// `GP_BRUSH_UNUSED_1` (`BrushGpencilSettings::flag`), `GP_BRUSH_UNUSED_2` to `_7` (`flag2`).
+const GP_BRUSH_UNUSED_1: i32 = 1 << 10;
+const GP_BRUSH_UNUSED_2_TO_7: i32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) | (1 << 8);
+/// `PAINT_FALLOFF_SHAPE_SPHERE`, `PAINT_FALLOFF_SHAPE_TUBE`.
+const PAINT_FALLOFF_SHAPE_SPHERE: i8 = 0;
+const PAINT_FALLOFF_SHAPE_TUBE: i8 = 1;
+/// `BRUSH_AUTOMASKING_BRUSH_NORMAL`, `BRUSH_AUTOMASKING_VIEW_NORMAL`.
+const BRUSH_AUTOMASKING_BRUSH_NORMAL: i32 = 1 << 8;
+const BRUSH_AUTOMASKING_VIEW_NORMAL: i32 = 1 << 9;
+/// `GP_MATERIAL_FILL_STYLE_GRADIENT`, `GP_MATERIAL_FLIP_FILL`.
+const GP_MATERIAL_FILL_STYLE_GRADIENT: i16 = 1;
+const GP_MATERIAL_FLIP_FILL: i16 = 1 << 6;
 /// `CUMA_DO_CLIP`, `CUMA_EXTEND_EXTRAPOLATE` (`CurveMapping::flag`).
 const CUMA_DO_CLIP: i32 = 1 << 0;
 const CUMA_EXTEND_EXTRAPOLATE: i32 = 1 << 4;
@@ -577,6 +592,32 @@ fn do_versions_503(main: &mut Main<'_>) {
             });
         }
     }
+    if !main.version_file_atleast(503, 12) {
+        // The weight and vertex paint front-face falloff becomes normal automasking.
+        for br in main.ids(*b"BR") {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if brush.ob_mode & (OB_MODE_WEIGHT_PAINT | OB_MODE_VERTEX_PAINT) == 0
+                || brush.flag & BRUSH_UNUSED_7 == 0
+                || brush.falloff_angle_legacy == 0.0
+            {
+                continue;
+            }
+            let Some(settings) = main.resolve(br, brush.mesh_automasking_settings) else { continue };
+            main.modify::<dna::MeshAutomaskingSettings>(settings, 0, |m| match brush.falloff_shape {
+                PAINT_FALLOFF_SHAPE_SPHERE => {
+                    m.flags |= BRUSH_AUTOMASKING_BRUSH_NORMAL;
+                    m.start_normal_falloff = 0.5;
+                    m.start_normal_limit = brush.falloff_angle_legacy;
+                }
+                PAINT_FALLOFF_SHAPE_TUBE => {
+                    m.flags |= BRUSH_AUTOMASKING_VIEW_NORMAL;
+                    m.view_normal_falloff = 0.5;
+                    m.view_normal_limit = brush.falloff_angle_legacy;
+                }
+                _ => {}
+            });
+        }
+    }
     if !main.version_file_atleast(503, 14) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_EXPAND_ON_FOCUS);
     }
@@ -621,8 +662,49 @@ fn do_versions_503(main: &mut Main<'_>) {
             }
         });
     }
+    if !main.version_file_atleast(503, 23) {
+        // `clear_deprecated_brush_flags`.
+        for br in main.ids(*b"BR") {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if let Some(gs) = main.resolve(br, brush.gpencil_settings) {
+                main.modify::<dna::BrushGpencilSettings>(gs, 0, |g| {
+                    g.flag &= !GP_BRUSH_UNUSED_1;
+                    g.flag2 &= !GP_BRUSH_UNUSED_2_TO_7;
+                });
+            }
+            main.modify::<dna::Brush>(br, 0, |b| {
+                b.paint_flags &= !BRUSH_PAINT_UNUSED_2;
+                b.flag &= !(BRUSH_UNUSED_7 | BRUSH_UNUSED_8);
+            });
+        }
+    }
     if !main.version_file_atleast(503, 24) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag &= !SO_EXPAND_ON_FOCUS);
+    }
+    if !main.version_file_atleast(503, 25) {
+        // Gradient fills get a colour band from the fill and mix colours.
+        for ma in main.ids(*b"MA") {
+            let Some(material) = main.get::<dna::Material>(ma, 0) else { continue };
+            let Some(gs) = main.resolve(ma, material.gp_style) else { continue };
+            let Some(style) = main.get::<dna::MaterialGPencilStyle>(gs, 0) else { continue };
+            if style.fill_style != GP_MATERIAL_FILL_STYLE_GRADIENT {
+                continue;
+            }
+            let mut band = colorband_init(true);
+            let (first, second) = if style.flag & GP_MATERIAL_FLIP_FILL != 0 {
+                (style.mix_rgba, style.fill_rgba)
+            } else {
+                (style.fill_rgba, style.mix_rgba)
+            };
+            for (d, c) in band.data.iter_mut().zip([first, second]) {
+                [d.r, d.g, d.b, d.a] = c;
+            }
+            let ptr = main.add_data(ma, &[band]);
+            main.modify::<dna::MaterialGPencilStyle>(gs, 0, |g| {
+                g.gradient = ptr;
+                g.flag &= !GP_MATERIAL_FLIP_FILL;
+            });
+        }
     }
     if !main.version_file_atleast(503, 26) {
         each_sequencer_tool_settings(main, |t| {
@@ -855,6 +937,21 @@ fn copy_curve_mapping(main: &mut Main<'_>, owner: usize, ptr: Ptr) -> Ptr {
         };
     }
     main.add_data(owner, &[mapping])
+}
+
+/// `BKE_colorband_add`/`BKE_colorband_init`: black to white (transparent black first unless
+/// `rangetype`), the unused stops grey at the middle.
+fn colorband_init(rangetype: bool) -> dna::ColorBand {
+    let mut band: dna::ColorBand = bytemuck::Zeroable::zeroed();
+    for (i, d) in band.data.iter_mut().enumerate() {
+        (d.r, d.g, d.b, d.a, d.pos) = match i {
+            0 => (0.0, 0.0, 0.0, if rangetype { 1.0 } else { 0.0 }, 0.0),
+            1 => (1.0, 1.0, 1.0, 1.0, 1.0),
+            _ => (0.5, 0.5, 0.5, 1.0, 0.5),
+        };
+    }
+    band.tot = 2;
+    band
 }
 
 /// A new `MeshAutomaskingSettings` (`MEM_new`: the struct's defaults).
