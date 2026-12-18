@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenkernel/intern/mesh_tessellate.cc (v5.3.1): splitting faces
-// into triangles of corners ("corner tris"). Triangles and quads follow the original exactly;
-// n-gons use our ear clipper until `BLI_polyfill_calc` is ported (see blenlib::polyfill).
+// into triangles of corners ("corner tris"), as `corner_tris_calc_with_normals` does: n-gons are
+// projected along their face normal (`axis_dominant_v3_to_m3_negate`) and filled with the port
+// of `BLI_polyfill_calc` (blenlib::polyfill).
 
 use crate::Mesh;
 use blenlib::math_geom::is_quad_flip_first_third;
