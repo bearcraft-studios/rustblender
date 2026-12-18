@@ -88,12 +88,15 @@ pub fn upgraded_blocks(file: &BlendFile) -> Result<(Vec<BlockOut<'_>>, UpgradeSt
             stats.removed += 1;
             continue;
         };
+        // The structs the block's data really holds (a damaged header can claim more).
+        let old_size = file.sdna.structs.get(old).map_or(0, |s| s.size);
+        let nr = if old_size == 0 { 0 } else { b.nr.min(r.data().len() / old_size) };
         let mut data = if compare == Compare::Equal {
             stats.equal += 1;
             Cow::Borrowed(r.data())
         } else {
             stats.rebuilt += 1;
-            match plan.reconstruct(old, b.nr, r.data()) {
+            match plan.reconstruct(old, nr, r.data()) {
                 Some(v) => Cow::Owned(v),
                 None => continue,
             }
@@ -101,7 +104,7 @@ pub fn upgraded_blocks(file: &BlendFile) -> Result<(Vec<BlockOut<'_>>, UpgradeSt
         if &b.code == b"GLOB" {
             set_global_versions(data.to_mut(), current);
         }
-        out.push(BlockOut { code: b.code, sdna_index: new_index as u32, old: b.old, nr: b.nr, data });
+        out.push(BlockOut { code: b.code, sdna_index: new_index as u32, old: b.old, nr, data });
     }
     Ok((out, stats))
 }

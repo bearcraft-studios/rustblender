@@ -300,11 +300,14 @@ impl Reconstruct {
     }
 
     /// `DNA_struct_reconstruct`: `count` structs of old struct `old_struct`, rebuilt in the new
-    /// layout. `None` when the struct no longer exists.
+    /// layout. `None` when the struct no longer exists. A count larger than `old_data` holds (a
+    /// damaged block header) is cut to what is there, so no output is sized from it alone.
     #[must_use]
     pub fn reconstruct(&self, old_struct: usize, count: usize, old_data: &[u8]) -> Option<Vec<u8>> {
         let new_struct = (*self.new_index.get(old_struct)?)?;
         let new_size = *self.new_sizes.get(new_struct)?;
+        let old_size = *self.old_sizes.get(old_struct)?;
+        let count = if old_size == 0 { 0 } else { count.min(old_data.len() / old_size) };
         let mut out = vec![0u8; new_size.checked_mul(count)?];
         self.reconstruct_structs(count, old_struct, new_struct, old_data, &mut out, 0);
         Some(out)
@@ -672,6 +675,16 @@ mod tests {
                 assert_eq!(elem_streq(a, b), streq_key(a) == streq_key(b), "{a} {b}");
             }
         }
+    }
+
+    #[test]
+    fn a_damaged_count_is_cut_to_the_data() {
+        let old = sdna(8, &[("Vec", &[("float", "x")])]);
+        let new = sdna(8, &[("Vec", &[("float", "x"), ("float", "y")])]);
+        let r = Reconstruct::new(&old, &new);
+        // Two structs of data, a header claiming four billion.
+        let out = r.reconstruct(1, 4_000_000_000, &[0u8; 8]).unwrap();
+        assert_eq!(out.len(), 16);
     }
 
     #[test]

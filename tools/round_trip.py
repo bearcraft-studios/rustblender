@@ -17,13 +17,15 @@ read: the parity count, which only goes down. Floats compare exactly for asis/pl
 a relative 1e-5 for upgrade (versioning computes them).
 
 Blender runs one process per batch of files; when a process dies, the files it left undone are
-run one per process, so a file that crashes Blender is found and counted.
+run one per process, so a file that crashes Blender is found and counted. The original is read
+from a copy in the same folder as ours, so paths relative to the file resolve alike.
 """
 
 import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -139,7 +141,12 @@ def main():
              "upgrade-raw": ["--upgrade", "--no-versioning"]}
     for i, path in enumerate(files):
         key = "%05d_%s" % (i, os.path.splitext(os.path.basename(path))[0])
-        jobs.append((key + ".orig", os.path.abspath(path)))
+        # The original is read from a copy beside our files, so paths relative to the file
+        # (images, libraries, caches: `//...`) resolve the same way for both.
+        orig_copy = os.path.join(out_dir, key + ".orig.blend")
+        if not os.path.exists(orig_copy):
+            shutil.copyfile(path, orig_copy)
+        jobs.append((key + ".orig", orig_copy))
         for m in modes:
             target = os.path.join(out_dir, "%s.%s.blend" % (key, m))
             if not os.path.exists(target):
