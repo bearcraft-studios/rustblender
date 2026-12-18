@@ -99,6 +99,16 @@ const XR_VIEWFINDER_HAND_RIGHT: i8 = 1;
 const SO_FLAG_UNUSED_4: i16 = 1 << 4;
 const SO_SORT_ALPHA: i16 = 1;
 const SO_SORT_CUSTOM: i16 = 2;
+/// `RV3D_CAMOB`, `RV3D_CAMZOOM_MIN`, `RV3D_CAMZOOM_MAX`, `RGN_TYPE_WINDOW`, `OB_CAMERA`,
+/// `CAMERA_SENSOR_FIT_AUTO`, `CAMERA_SENSOR_FIT_HOR`, `CAMERA_SENSOR_FIT_VERT`.
+const RV3D_CAMOB: i8 = 2;
+const RV3D_CAMZOOM_MIN: f32 = -30.0;
+const RV3D_CAMZOOM_MAX: f32 = 600.0;
+const RGN_TYPE_WINDOW: i16 = 0;
+const OB_CAMERA: i16 = 11;
+const CAMERA_SENSOR_FIT_AUTO: i32 = 0;
+const CAMERA_SENSOR_FIT_HOR: i32 = 1;
+const CAMERA_SENSOR_FIT_VERT: i32 = 2;
 
 /// `do_versions`: the ported steps, in the original's order: every version's steps, then the
 /// steps that run after linking (`do_versions_after_linking`).
@@ -466,6 +476,9 @@ fn do_versions_503(main: &mut Main<'_>) {
 
 /// `do_versions_after_linking_503`.
 fn do_versions_after_linking_503(main: &mut Main<'_>) {
+    if !main.version_file_atleast(503, 19) {
+        camera_view_zoom(main);
+    }
     if !main.version_file_atleast(503, 23) {
         // Collections keep their children's and objects' order in sort indices; objects only
         // when an outliner skipped alphabetical sorting (the flag that sort methods replace).
@@ -497,6 +510,111 @@ fn do_versions_after_linking_503(main: &mut Main<'_>) {
                     if skip_alpha && so.flag & SO_FLAG_UNUSED_4 == 0 { SO_SORT_ALPHA } else { SO_SORT_CUSTOM };
                 so.flag &= !SO_FLAG_UNUSED_4;
             });
+        }
+    }
+}
+
+/// `BKE_camera_sensor_fit`.
+fn camera_sensor_fit(sensor_fit: i32, sizex: f32, sizey: f32) -> i32 {
+    if sensor_fit == CAMERA_SENSOR_FIT_AUTO {
+        if sizex >= sizey { CAMERA_SENSOR_FIT_HOR } else { CAMERA_SENSOR_FIT_VERT }
+    } else {
+        sensor_fit
+    }
+}
+
+/// `version_503_camera_view_viewfac` with `BKE_camera_frame_size`.
+fn camera_view_viewfac(sensor_fit: i32, winx: f32, winy: f32, frame_aspect: f32) -> f32 {
+    let frame_x = winx.min(winy / frame_aspect);
+    if camera_sensor_fit(sensor_fit, 1.0, frame_aspect) == CAMERA_SENSOR_FIT_HOR {
+        frame_x
+    } else {
+        frame_x * frame_aspect
+    }
+}
+
+/// `BKE_screen_view3d_zoom_to_fac`.
+fn view3d_zoom_to_fac(camzoom: f32) -> f32 {
+    (std::f32::consts::SQRT_2 + camzoom / 50.0).powf(2.0) / 4.0
+}
+
+/// `BKE_screen_view3d_zoom_from_fac`.
+fn view3d_zoom_from_fac(zoomfac: f32) -> f32 {
+    ((4.0 * zoomfac).sqrt() - std::f32::consts::SQRT_2) * 50.0
+}
+
+/// `version_503_camera_view_fit`: the camera frame now fits the viewport by the render's aspect
+/// ratio, so camera views keep their framing.
+fn camera_view_fit(rv3d: &mut dna::RegionView3D, sensor_fit: i32, winx: i16, winy: i16, render_aspect: f32) {
+    if rv3d.persp != RV3D_CAMOB && rv3d.camzoom == 0.0 && rv3d.camdx == 0.0 && rv3d.camdy == 0.0 {
+        return;
+    }
+    let (wx, wy) = (f32::from(winx), f32::from(winy));
+    let viewfac_old = camera_view_viewfac(sensor_fit, wx, wy, wy / wx);
+    let viewfac_new = camera_view_viewfac(sensor_fit, wx, wy, render_aspect);
+    let zoomfac_old = view3d_zoom_to_fac(rv3d.camzoom);
+    rv3d.camzoom =
+        view3d_zoom_from_fac(zoomfac_old * viewfac_old / viewfac_new).clamp(RV3D_CAMZOOM_MIN, RV3D_CAMZOOM_MAX);
+    let zoomfac_new = view3d_zoom_to_fac(rv3d.camzoom);
+    rv3d.camdx = (rv3d.camdx * zoomfac_old / zoomfac_new).clamp(-1.0, 1.0);
+    rv3d.camdy = (rv3d.camdy * zoomfac_old / zoomfac_new).clamp(-1.0, 1.0);
+}
+
+/// `do_versioning_camera_view_zoom` (5.3.19): every 3D view's camera framing, by the scene of
+/// the window showing the screen (else the first scene) and the camera's sensor fit.
+fn camera_view_zoom(main: &mut Main<'_>) {
+    let scenes = main.ids(*b"SC");
+    let mut windows = Vec::new();
+    for wm in main.ids(*b"WM") {
+        let Some(w) = main.get::<dna::wmWindowManager>(wm, 0) else { continue };
+        for win in main.list(wm, w.windows.first_) {
+            if let Some(win) = main.get::<dna::wmWindow>(win, 0) {
+                windows.push((win.winid, main.resolve(wm, win.scene)));
+            }
+        }
+    }
+    for sr in main.ids(*b"SN") {
+        let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
+        let mut scene_block = scenes.first().copied();
+        for &(winid, scene) in &windows {
+            if winid == i32::from(screen.winid) {
+                scene_block = scene;
+            }
+        }
+        let Some(sc) = scene_block else { continue };
+        let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+        let render_aspect = (scene.r.ysch as f32 * scene.r.yasp) / (scene.r.xsch as f32 * scene.r.xasp);
+        for area in main.list(sr, screen.areabase.first_) {
+            let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
+            for (n, space) in main.list(sr, a.spacedata.first_).into_iter().enumerate() {
+                let Some(v3d) = main.get::<dna::View3D>(space, 0) else { continue };
+                let camera =
+                    if v3d.camera.is_null() { main.resolve(sc, scene.camera) } else { main.resolve(sr, v3d.camera) };
+                let sensor_fit = camera
+                    .and_then(|ob| main.get::<dna::Object>(ob, 0).map(|o| (ob, o)))
+                    .filter(|(_, o)| o.r#type == OB_CAMERA)
+                    .and_then(|(ob, o)| main.resolve(ob, o.data))
+                    .and_then(|ca| main.get::<dna::Camera>(ca, 0))
+                    .map_or(CAMERA_SENSOR_FIT_AUTO, |c| i32::from(c.sensor_fit));
+                let regions = if n == 0 { a.regionbase.first_ } else { v3d.regionbase.first_ };
+                for region in main.list(sr, regions) {
+                    let Some(r) = main.get::<dna::ARegion>(region, 0) else { continue };
+                    if r.regiontype != RGN_TYPE_WINDOW || r.winx <= 1 || r.winy <= 1 {
+                        continue;
+                    }
+                    let Some(rv3d_block) = main.resolve(sr, r.regiondata) else { continue };
+                    let mut localvd = Ptr::NULL;
+                    main.modify::<dna::RegionView3D>(rv3d_block, 0, |rv3d| {
+                        camera_view_fit(rv3d, sensor_fit, r.winx, r.winy, render_aspect);
+                        localvd = rv3d.localvd;
+                    });
+                    if let Some(local) = main.resolve(sr, localvd) {
+                        main.modify::<dna::RegionView3D>(local, 0, |rv3d| {
+                            camera_view_fit(rv3d, sensor_fit, r.winx, r.winy, render_aspect);
+                        });
+                    }
+                }
+            }
         }
     }
 }
