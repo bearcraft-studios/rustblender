@@ -70,6 +70,8 @@ const GP_MATERIAL_FILL_STYLE_GRADIENT: i16 = 1;
 const GP_MATERIAL_FLIP_FILL: i16 = 1 << 6;
 /// `CUMA_DO_CLIP`, `CUMA_EXTEND_EXTRAPOLATE` (`CurveMapping::flag`).
 const CUMA_DO_CLIP: i32 = 1 << 0;
+/// `GP_DRAWING` (`GreasePencilDrawingBase::type`).
+const GP_DRAWING: i8 = 0;
 const CUMA_EXTEND_EXTRAPOLATE: i32 = 1 << 4;
 const BRUSH_HARDNESS_PRESSURE: u32 = 1 << 0;
 /// `POSE_SELECTED_ROOT`, `POSE_SELECTED_TIP` (`bPoseChannel::flag`).
@@ -463,6 +465,13 @@ fn do_versions_502(main: &mut Main<'_>) {
     if !main.version_file_atleast(502, 25) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_SCROLL_TO_ACTIVE);
     }
+    if !main.version_file_atleast(502, 31) {
+        // The UV seam attribute is no longer hidden.
+        for me in main.ids(*b"ME") {
+            let Some(mesh) = main.get::<dna::Mesh>(me, 0) else { continue };
+            rename_attribute(main, me, &mesh.attribute_storage, ".uv_seam", "uv_seam");
+        }
+    }
     if !main.version_file_atleast(502, 35) {
         for ob in main.ids(*b"OB") {
             main.modify::<dna::Object>(ob, 0, |o| o.parent_bone_head_tail_factor = 1.0);
@@ -616,6 +625,39 @@ fn do_versions_503(main: &mut Main<'_>) {
                 }
                 _ => {}
             });
+        }
+    }
+    if !main.version_file_atleast(503, 13) {
+        // An active attribute index must name an attribute that procedures may use.
+        for me in main.ids(*b"ME") {
+            let Some(m) = main.get::<dna::Mesh>(me, 0) else { continue };
+            let index = valid_active_index(main, me, &m.attribute_storage, m.attributes_active_index);
+            main.modify::<dna::Mesh>(me, 0, |m| m.attributes_active_index = index);
+        }
+        for cv in main.ids(*b"CV") {
+            let Some(c) = main.get::<dna::Curves>(cv, 0) else { continue };
+            let g = c.geometry;
+            let index = valid_active_index(main, cv, &g.attribute_storage, g.attributes_active_index);
+            main.modify::<dna::Curves>(cv, 0, |c| c.geometry.attributes_active_index = index);
+        }
+        for gp in main.ids(*b"GP") {
+            let Some(g) = main.get::<dna::GreasePencil>(gp, 0) else { continue };
+            let index = valid_active_index(main, gp, &g.attribute_storage, g.attributes_active_index);
+            main.modify::<dna::GreasePencil>(gp, 0, |g| g.attributes_active_index = index);
+            for drawing in pointer_array(main, gp, g.drawing_array, g.drawing_array_num) {
+                let Some(d) = main.get::<dna::GreasePencilDrawing>(drawing, 0) else { continue };
+                if d.base.r#type != GP_DRAWING {
+                    continue;
+                }
+                let geo = d.geometry;
+                let index = valid_active_index(main, gp, &geo.attribute_storage, geo.attributes_active_index);
+                main.modify::<dna::GreasePencilDrawing>(drawing, 0, |d| d.geometry.attributes_active_index = index);
+            }
+        }
+        for pt in main.ids(*b"PT") {
+            let Some(p) = main.get::<dna::PointCloud>(pt, 0) else { continue };
+            let index = valid_active_index(main, pt, &p.attribute_storage, p.attributes_active_index);
+            main.modify::<dna::PointCloud>(pt, 0, |p| p.attributes_active_index = index);
         }
     }
     if !main.version_file_atleast(503, 14) {
@@ -937,6 +979,64 @@ fn copy_curve_mapping(main: &mut Main<'_>, owner: usize, ptr: Ptr) -> Ptr {
         };
     }
     main.add_data(owner, &[mapping])
+}
+
+/// The names of the attributes in an `AttributeStorage` (in `owner`'s scope), in order, with
+/// the block of the attribute array.
+fn attribute_names(main: &Main<'_>, owner: usize, storage: &dna::AttributeStorage) -> (Option<usize>, Vec<String>) {
+    let Some(block) = main.resolve(owner, storage.dna_attributes) else { return (None, Vec::new()) };
+    let attrs = main.get_all::<dna::Attribute>(block);
+    let n = usize::try_from(storage.dna_attributes_num).unwrap_or(0).min(attrs.len());
+    let names = attrs
+        .iter()
+        .take(n)
+        .map(|a| main.resolve(owner, a.name).map(|b| dna::str_of(main.data(b)).into_owned()).unwrap_or_default())
+        .collect();
+    (Some(block), names)
+}
+
+/// `MutableAttributeAccessor::rename` without overwriting: `from` becomes `to` unless `to` is
+/// taken.
+fn rename_attribute(main: &mut Main<'_>, owner: usize, storage: &dna::AttributeStorage, from: &str, to: &str) {
+    let (Some(block), names) = attribute_names(main, owner, storage) else { return };
+    if names.iter().any(|n| n == to) {
+        return;
+    }
+    let Some(k) = names.iter().position(|n| n == from) else { return };
+    let mut bytes = to.as_bytes().to_vec();
+    bytes.push(0);
+    let name = main.add_raw(owner, bytes);
+    let mut attrs = main.get_all::<dna::Attribute>(block);
+    if let Some(a) = attrs.get_mut(k) {
+        a.name = name;
+    }
+    main.set_array(block, &attrs);
+}
+
+/// `bke::allow_procedural_attribute_access`.
+fn allow_procedural_attribute_access(name: &str) -> bool {
+    const HIDDEN: [&str; 6] = [".corner", ".edge", ".select", ".sculpt", ".hide", ".uv"];
+    !HIDDEN.iter().any(|p| name.starts_with(p)) && name != ".reference_index" && !name.starts_with(".pn.")
+}
+
+/// 5.3.13's `validate_active_index_fn`: `index` when it names an attribute procedures may use,
+/// else -1.
+fn valid_active_index(main: &Main<'_>, owner: usize, storage: &dna::AttributeStorage, index: i32) -> i32 {
+    let (_, names) = attribute_names(main, owner, storage);
+    let ok =
+        usize::try_from(index).ok().and_then(|i| names.get(i)).is_some_and(|n| allow_procedural_attribute_access(n));
+    if ok { index } else { -1 }
+}
+
+/// The blocks a pointer array (`BLO_write_pointer_array`) at `ptr` in `owner`'s scope points at.
+fn pointer_array(main: &Main<'_>, owner: usize, ptr: Ptr, num: i32) -> Vec<usize> {
+    let Some(block) = main.resolve(owner, ptr) else { return Vec::new() };
+    main.data(block)
+        .chunks_exact(8)
+        .take(usize::try_from(num).unwrap_or(0))
+        .filter_map(|c| c.try_into().ok().map(u64::from_le_bytes))
+        .filter_map(|p| main.resolve(owner, Ptr(p)))
+        .collect()
 }
 
 /// `BKE_colorband_add`/`BKE_colorband_init`: black to white (transparent black first unless
