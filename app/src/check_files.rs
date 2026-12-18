@@ -134,13 +134,49 @@ fn check_one(path: &Path) -> Row {
     row
 }
 
+fn tsv_row(p: &Path, r: &Row) -> String {
+    format!(
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\n",
+        p.display(),
+        r.status,
+        r.version,
+        r.blocks,
+        r.meshes,
+        r.meshes_failed,
+        r.corner_normal_meshes,
+        r.objects,
+        r.objects_untyped,
+        r.rewrite_ok,
+        r.upgrade_ok,
+        r.ms,
+        r.detail.replace(['\t', '\n'], " ")
+    )
+}
+
 pub fn run(target: &Path, args: &Args) -> Result<(), String> {
+    use std::io::Write;
     let files = collect(target)?;
     let t0 = Instant::now();
+    // Rows are written as each file is done, so a file that stops the process is the one after
+    // the last row.
+    let mut out = match args.value("out") {
+        Some(o) => Some(std::fs::File::create(o).map_err(|e| e.to_string())?),
+        None => None,
+    };
+    if let Some(f) = &mut out {
+        f.write_all(
+            b"file\tstatus\tversion\tblocks\tmeshes\tmeshes_failed\tcorner_normal_meshes\tobjects\tobjects_untyped\trewrite_ok\tupgrade_ok\tms\tdetail\n",
+        )
+        .map_err(|e| e.to_string())?;
+    }
     let mut rows = Vec::with_capacity(files.len());
     for path in &files {
         let row = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_one(path)))
             .unwrap_or_else(|_| Row { status: "panic", ..Default::default() });
+        if let Some(f) = &mut out {
+            f.write_all(tsv_row(path, &row).as_bytes()).map_err(|e| e.to_string())?;
+            f.flush().map_err(|e| e.to_string())?;
+        }
         rows.push((path, row));
     }
     let count = |f: &dyn Fn(&Row) -> bool| rows.iter().filter(|(_, r)| f(r)).count();
@@ -163,28 +199,5 @@ pub fn run(target: &Path, args: &Args) -> Result<(), String> {
         count(&|r| r.status == "opened" && !r.rewrite_ok),
         count(&|r| r.status == "opened" && !r.upgrade_ok),
     );
-    if let Some(out) = args.value("out") {
-        let mut text = String::from(
-            "file\tstatus\tversion\tblocks\tmeshes\tmeshes_failed\tobjects\tobjects_untyped\trewrite_ok\tupgrade_ok\tms\tdetail\n",
-        );
-        for (p, r) in &rows {
-            text.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.1}\t{}\n",
-                p.display(),
-                r.status,
-                r.version,
-                r.blocks,
-                r.meshes,
-                r.meshes_failed,
-                r.objects,
-                r.objects_untyped,
-                r.rewrite_ok,
-                r.upgrade_ok,
-                r.ms,
-                r.detail.replace(['\t', '\n'], " ")
-            ));
-        }
-        std::fs::write(out, text).map_err(|e| e.to_string())?;
-    }
     Ok(())
 }
