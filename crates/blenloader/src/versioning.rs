@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenloader/intern/versioning_290.cc (one step so far),
-// versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, the
+// versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1),
+// `do_versions_add_region_if_not_found` (versioning_common.cc) with `BLI_insertlinkafter`, the order of the steps in `do_versions` of readfile.cc, the
 // legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
 // `seq::tool_settings_init`/`tool_settings_ensure` (sequencer/intern/sequencer.cc), and
 // `mesh_convert_customdata_to_storage` of source/blender/blenkernel/intern/
@@ -71,6 +72,16 @@ const GP_MATERIAL_FILL_STYLE_GRADIENT: i16 = 1;
 const GP_MATERIAL_FLIP_FILL: i16 = 1 << 6;
 /// `CUMA_DO_CLIP`, `CUMA_EXTEND_EXTRAPOLATE` (`CurveMapping::flag`).
 const CUMA_DO_CLIP: i32 = 1 << 0;
+/// `eRegion_Type`, `eRegion_Alignment` and `ARegion::flag` values used by the region steps.
+const RGN_TYPE_HEADER: i16 = 1;
+const RGN_TYPE_UI: i16 = 4;
+const RGN_TYPE_FOOTER: i16 = 11;
+const RGN_TYPE_SCRUBBING: i16 = 16;
+const RGN_ALIGN_BOTTOM: i16 = 2;
+const RGN_ALIGN_RIGHT: i16 = 4;
+const RGN_ALIGN_HIDE_WITH_PREV: i16 = 1 << 7;
+const RGN_STACK_ON_PREV: i16 = 1 << 8;
+const RGN_FLAG_HIDDEN: i16 = 1 << 0;
 /// `GP_DRAWING` (`GreasePencilDrawingBase::type`).
 const GP_DRAWING: i8 = 0;
 const CUMA_EXTEND_EXTRAPOLATE: i32 = 1 << 4;
@@ -338,6 +349,111 @@ fn legacy_socket_value(main: &mut Main<'_>, owner: usize, sock: usize) {
             main.modify::<dna::bNodeSocket>(sock, 0, |s| s.default_value = Ptr::NULL);
         }
     }
+}
+
+/// Where an editor's regions are listed: its area's list for the area's first (active) editor,
+/// its own list for the others.
+#[derive(Clone, Copy)]
+enum RegionList {
+    Area(usize),
+    Space(usize),
+}
+
+/// Runs `f` with the region list of every editor of type `T` in every area of every screen
+/// (`(&sl == area.spacedata.first_) ? &area.regionbase : &sl.regionbase`).
+fn each_space_regions<T: DnaStruct>(main: &mut Main<'_>, mut f: impl FnMut(&mut Main<'_>, usize, RegionList)) {
+    for sr in main.ids(*b"SN") {
+        let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
+        for area in main.list(sr, screen.areabase.first_) {
+            let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
+            for (n, space) in main.list(sr, a.spacedata.first_).into_iter().enumerate() {
+                if main.get::<T>(space, 0).is_some() {
+                    f(main, sr, if n == 0 { RegionList::Area(area) } else { RegionList::Space(space) });
+                }
+            }
+        }
+    }
+}
+
+/// The `ListBase` of a region list.
+fn region_list(main: &Main<'_>, list: RegionList) -> Option<dna::ListBase> {
+    match list {
+        RegionList::Area(a) => main.get::<dna::ScrArea>(a, 0).map(|a| a.regionbase),
+        RegionList::Space(s) => {
+            main.get::<dna::SpaceLink>(s, 0).or_else(|| space_link_of(main, s)).map(|s| s.regionbase)
+        }
+    }
+}
+
+/// The `SpaceLink` head of any editor block (every editor struct starts with it).
+fn space_link_of(main: &Main<'_>, block: usize) -> Option<dna::SpaceLink> {
+    main.data(block).get(..size_of::<dna::SpaceLink>()).map(bytemuck::pod_read_unaligned)
+}
+
+/// Sets the `ListBase` of a region list.
+fn set_region_list(main: &mut Main<'_>, list: RegionList, lb: dna::ListBase) {
+    match list {
+        RegionList::Area(a) => {
+            main.modify::<dna::ScrArea>(a, 0, |a| a.regionbase = lb);
+        }
+        RegionList::Space(s) => {
+            // `regionbase` follows `next` and `prev` in every editor struct.
+            main.set_bytes(s, core::mem::offset_of!(dna::SpaceLink, regionbase), bytemuck::bytes_of(&lb));
+        }
+    }
+}
+
+/// `do_versions_add_region_if_not_found`: a new region of `region_type` linked after the last
+/// region of `after_type` (at the head when there is none), unless the list has one of that type
+/// already. Returns the new region's block.
+fn add_region_if_not_found(
+    main: &mut Main<'_>,
+    sr: usize,
+    list: RegionList,
+    region_type: i16,
+    after_type: i16,
+) -> Option<usize> {
+    let mut lb = region_list(main, list)?;
+    let mut after = None;
+    for r in main.list(sr, lb.first_) {
+        let region = main.get::<dna::ARegion>(r, 0)?;
+        if region.regiontype == region_type {
+            return None;
+        }
+        if region.regiontype == after_type {
+            after = Some((r, region));
+        }
+    }
+    let mut new: dna::ARegion = bytemuck::Zeroable::zeroed();
+    new.regiontype = region_type;
+    let ptr = main.add_data(sr, &[new]);
+    let new_block = main.resolve(sr, ptr)?;
+    // `BLI_insertlinkafter`.
+    if lb.first_.is_null() {
+        lb.first_ = ptr;
+        lb.last_ = ptr;
+    } else if let Some((after_block, after_region)) = after {
+        let after_ptr = Ptr(main.blocks.get(after_block)?.old);
+        if lb.last_ == after_ptr {
+            lb.last_ = ptr;
+        }
+        main.modify::<dna::ARegion>(new_block, 0, |r| {
+            r.next = after_region.next;
+            r.prev = after_ptr;
+        });
+        main.modify::<dna::ARegion>(after_block, 0, |r| r.next = ptr);
+        if let Some(next) = main.resolve(sr, after_region.next) {
+            main.modify::<dna::ARegion>(next, 0, |r| r.prev = ptr);
+        }
+    } else {
+        main.modify::<dna::ARegion>(new_block, 0, |r| r.next = lb.first_);
+        if let Some(first) = main.resolve(sr, lb.first_) {
+            main.modify::<dna::ARegion>(first, 0, |r| r.prev = ptr);
+        }
+        lb.first_ = ptr;
+    }
+    set_region_list(main, list, lb);
+    Some(new_block)
 }
 
 /// `blo_do_versions_290`: the steps ported so far.
@@ -616,6 +732,16 @@ fn do_versions_502(main: &mut Main<'_>) {
     }
     if !main.version_file_atleast(502, 25) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_SCROLL_TO_ACTIVE);
+    }
+    if !main.version_file_atleast(502, 29) {
+        // Sequencers get a scrubbing region under their footer.
+        each_space_regions::<dna::SpaceSeq>(main, |main, sr, holder| {
+            if let Some(r) = add_region_if_not_found(main, sr, holder, RGN_TYPE_SCRUBBING, RGN_TYPE_FOOTER) {
+                main.modify::<dna::ARegion>(r, 0, |r| {
+                    r.alignment = RGN_ALIGN_BOTTOM | RGN_STACK_ON_PREV | RGN_ALIGN_HIDE_WITH_PREV;
+                });
+            }
+        });
     }
     if !main.version_file_atleast(502, 31) {
         // The UV seam attribute is no longer hidden.
@@ -903,6 +1029,17 @@ fn do_versions_503(main: &mut Main<'_>) {
     if !main.version_file_atleast(503, 26) {
         each_sequencer_tool_settings(main, |t| {
             t.ripple_flag = SEQ_RIPPLE_ALL_CHANNELS | SEQ_RIPPLE_MARKERS | SEQ_RIPPLE_CLEAR_RANGES;
+        });
+    }
+    if !main.version_file_atleast(503, 28) {
+        // Some old files have node editors without a sidebar.
+        each_space_regions::<dna::SpaceNode>(main, |main, sr, holder| {
+            if let Some(r) = add_region_if_not_found(main, sr, holder, RGN_TYPE_UI, RGN_TYPE_HEADER) {
+                main.modify::<dna::ARegion>(r, 0, |r| {
+                    r.alignment = RGN_ALIGN_RIGHT;
+                    r.flag |= RGN_FLAG_HIDDEN;
+                });
+            }
         });
     }
 }

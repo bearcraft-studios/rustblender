@@ -208,6 +208,14 @@ impl<'a> Main<'a> {
         }
     }
 
+    /// Overwrites `bytes.len()` bytes of block `i` at `offset` (a member of a struct whose type
+    /// the caller knows only by its head).
+    pub fn set_bytes(&mut self, i: usize, offset: usize, bytes: &[u8]) {
+        if let Some(dst) = self.blocks.get_mut(i).and_then(|b| b.data.to_mut().get_mut(offset..offset + bytes.len())) {
+            dst.copy_from_slice(bytes);
+        }
+    }
+
     /// Replaces block `i`'s contents with one struct of DNA struct `sdna_index`, as bytes (same
     /// address).
     pub fn set_raw(&mut self, i: usize, sdna_index: usize, bytes: Vec<u8>) {
