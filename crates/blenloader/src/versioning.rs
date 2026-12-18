@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenloader/intern/versioning_501.cc, versioning_502.cc and
-// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc,
+// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, the
+// legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
 // `seq::tool_settings_init`/`tool_settings_ensure` (sequencer/intern/sequencer.cc), and
 // `mesh_convert_customdata_to_storage` of source/blender/blenkernel/intern/
 // attribute_legacy_convert.cc with `CustomData_update_typemap` (customdata.cc) and
@@ -213,6 +214,127 @@ fn each_node(main: &mut Main<'_>, tree_type: Option<i32>, mut f: impl FnMut(&mut
         }
         for node in main.list(owner, t.nodes.first_) {
             f(main, owner, node);
+        }
+    }
+}
+
+/// `eNodeSocketDatatype` values the legacy socket value reading converts.
+const SOCK_CUSTOM: i16 = -1;
+const SOCK_FLOAT: i16 = 0;
+const SOCK_VECTOR: i16 = 1;
+const SOCK_RGBA: i16 = 2;
+const SOCK_BOOLEAN: i16 = 4;
+const SOCK_INT: i16 = 6;
+const SOCK_STRING: i16 = 7;
+const SOCK_OBJECT: i16 = 8;
+const SOCK_IMAGE: i16 = 9;
+const SOCK_COLLECTION: i16 = 11;
+const SOCK_TEXTURE: i16 = 12;
+const SOCK_MATERIAL: i16 = 13;
+const SOCK_ROTATION: i16 = 14;
+const SOCK_MENU: i16 = 15;
+
+/// What the reader does for files before 3.0 ahead of versioning
+/// (`direct_link_node_socket_default_value`): sockets' default values, once written as raw
+/// buffers, are read in their 4.4 layouts (the `_404` structs) into the current typed structs,
+/// so the file, saved as a current one, holds them typed. Custom and unknown sockets lose
+/// theirs. Files from 3.0 on are read typed and left alone.
+pub fn read_legacy_data(main: &mut Main<'_>) {
+    if main.versionfile >= 300 {
+        return;
+    }
+    for (owner, tree) in node_trees(main) {
+        let Some(t) = main.get::<dna::bNodeTree>(tree, 0) else { continue };
+        let mut sockets = Vec::new();
+        for node in main.list(owner, t.nodes.first_) {
+            if let Some(n) = main.get::<dna::bNode>(node, 0) {
+                sockets.extend(main.list(owner, n.inputs.first_));
+                sockets.extend(main.list(owner, n.outputs.first_));
+            }
+        }
+        sockets.extend(main.list(owner, t.inputs_legacy.first_));
+        sockets.extend(main.list(owner, t.outputs_legacy.first_));
+        for sock in sockets {
+            legacy_socket_value(main, owner, sock);
+        }
+    }
+}
+
+/// One socket of [`read_legacy_data`].
+fn legacy_socket_value(main: &mut Main<'_>, owner: usize, sock: usize) {
+    let Some(s) = main.get::<dna::bNodeSocket>(sock, 0) else { return };
+    let Some(block) = main.resolve(owner, s.default_value) else { return };
+    // The buffer as the `_404` struct reads it (short buffers read as zeros past their end).
+    let mut raw = main.data(block).to_vec();
+    raw.resize(raw.len().max(1032), 0);
+    let word = |o: usize| raw.get(o..o + 4).and_then(|b| b.try_into().ok()).map_or([0; 4], |b: [u8; 4]| b);
+    let int = |o: usize| i32::from_le_bytes(word(o));
+    let float = |o: usize| f32::from_le_bytes(word(o));
+    let ptr = |o: usize| Ptr(raw.get(o..o + 8).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes));
+    let typed: Option<(usize, Vec<u8>)> = match s.r#type {
+        SOCK_FLOAT => {
+            let v = dna::bNodeSocketValueFloat { subtype: int(0), value: float(4), min: float(8), max: float(12) };
+            Some((<dna::bNodeSocketValueFloat as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_VECTOR => {
+            let mut v: dna::bNodeSocketValueVector = bytemuck::Zeroable::zeroed();
+            v.subtype = int(0);
+            v.value = [float(4), float(8), float(12), 0.0];
+            v.min = float(16);
+            v.max = float(20);
+            Some((<dna::bNodeSocketValueVector as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_RGBA => {
+            let v = dna::bNodeSocketValueRGBA { value: [float(0), float(4), float(8), float(12)] };
+            Some((<dna::bNodeSocketValueRGBA as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_BOOLEAN => {
+            let v = dna::bNodeSocketValueBoolean { value: raw.first().map_or(0, |&b| b as i8) };
+            Some((<dna::bNodeSocketValueBoolean as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_INT => {
+            let v = dna::bNodeSocketValueInt { subtype: int(0), value: int(4), min: int(8), max: int(12) };
+            Some((<dna::bNodeSocketValueInt as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_STRING => {
+            let mut v: dna::bNodeSocketValueString = bytemuck::Zeroable::zeroed();
+            v.subtype = int(0);
+            // `STRNCPY`: up to the first zero, always terminated.
+            let text = raw.get(8..8 + 1023).unwrap_or(&[]);
+            let n = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+            if let (Some(dst), Some(src)) = (v.value.get_mut(..n), text.get(..n)) {
+                dst.copy_from_slice(src);
+            }
+            Some((<dna::bNodeSocketValueString as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_OBJECT => Some((<dna::bNodeSocketValueObject as DnaStruct>::SDNA_INDEX, ptr(0).0.to_le_bytes().to_vec())),
+        SOCK_IMAGE => Some((<dna::bNodeSocketValueImage as DnaStruct>::SDNA_INDEX, ptr(0).0.to_le_bytes().to_vec())),
+        SOCK_COLLECTION => {
+            Some((<dna::bNodeSocketValueCollection as DnaStruct>::SDNA_INDEX, ptr(0).0.to_le_bytes().to_vec()))
+        }
+        SOCK_TEXTURE => {
+            Some((<dna::bNodeSocketValueTexture as DnaStruct>::SDNA_INDEX, ptr(0).0.to_le_bytes().to_vec()))
+        }
+        SOCK_MATERIAL => {
+            Some((<dna::bNodeSocketValueMaterial as DnaStruct>::SDNA_INDEX, ptr(0).0.to_le_bytes().to_vec()))
+        }
+        SOCK_ROTATION => {
+            let v = dna::bNodeSocketValueRotation { value_euler: [float(0), float(4), float(8)] };
+            Some((<dna::bNodeSocketValueRotation as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        SOCK_MENU => {
+            let v = dna::bNodeSocketValueMenu { value: int(0), runtime_flag: 0, enum_items: Ptr::NULL };
+            Some((<dna::bNodeSocketValueMenu as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
+        }
+        // Custom sockets keep values in custom properties.
+        SOCK_CUSTOM => None,
+        // Kinds that had no value then, and unknown kinds.
+        _ => None,
+    };
+    match typed {
+        Some((sdna, bytes)) => main.set_raw(block, sdna, bytes),
+        None => {
+            main.modify::<dna::bNodeSocket>(sock, 0, |s| s.default_value = Ptr::NULL);
         }
     }
 }

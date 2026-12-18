@@ -289,6 +289,7 @@ fn versioning_5_0_meets_the_originals_5_3() {
     let old = BlendFile::open(path("v500")).unwrap();
     let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
     let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    blenloader::versioning::read_legacy_data(&mut main);
     blenloader::versioning::do_versions(&mut main);
     let pieces = write_blocks(&upgrade::current_header(), main.into_blocks());
     let mut out = Vec::new();
@@ -304,4 +305,55 @@ fn versioning_5_0_meets_the_originals_5_3() {
     assert_eq!(s.r.scemode & (1 << 22), t.r.scemode & (1 << 22), "R_USE_TEXTURE_CACHE");
     assert_eq!(s.r.anisotropic_filter, t.r.anisotropic_filter);
     assert_eq!(s.eevee.direct_light_intensity, t.eevee.direct_light_intensity);
+}
+
+/// A 2.80 file's socket default values were raw buffers; read as the original reads files before
+/// 3.0, each becomes its socket kind's current struct, big enough for a typed read (the
+/// original refuses a current file whose block is smaller: "unexpected data size").
+#[test]
+fn legacy_socket_values_become_typed() {
+    use blenloader::bmain::Main;
+    use dna::DnaStruct;
+    let old = BlendFile::open(path("v280")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    let raw_before = socket_values(&main).iter().filter(|(_, sdna, _)| *sdna == 0).count();
+    blenloader::versioning::read_legacy_data(&mut main);
+    let after = socket_values(&main);
+    assert!(raw_before > 10, "{raw_before} raw socket values in the 2.80 file");
+    let sizes = [
+        (0, dna::bNodeSocketValueFloat::SDNA_INDEX, size_of::<dna::bNodeSocketValueFloat>()),
+        (1, dna::bNodeSocketValueVector::SDNA_INDEX, size_of::<dna::bNodeSocketValueVector>()),
+        (2, dna::bNodeSocketValueRGBA::SDNA_INDEX, size_of::<dna::bNodeSocketValueRGBA>()),
+    ];
+    for (kind, sdna, len) in &after {
+        let want = sizes.iter().find(|(k, _, _)| k == kind);
+        if let Some((_, want_sdna, want_len)) = want {
+            assert_eq!((sdna, len), (want_sdna, want_len), "socket kind {kind}");
+        } else {
+            assert_ne!(*sdna, 0, "socket kind {kind} left raw");
+        }
+    }
+    // Values of the kinds that had one then stay; none is left raw.
+    let known = [0, 1, 2, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15];
+    assert!(after.iter().all(|(kind, _, _)| known.contains(kind)));
+    assert!(after.len() > 10);
+}
+
+/// (socket kind, DNA struct, length) of every socket default value block among `main`'s blocks.
+fn socket_values(main: &blenloader::bmain::Main<'_>) -> Vec<(i16, u32, usize)> {
+    use dna::DnaStruct;
+    let mut out = Vec::new();
+    for b in &main.blocks {
+        if b.sdna_index as usize != dna::bNodeSocket::SDNA_INDEX {
+            continue;
+        }
+        for s in b.data.chunks_exact(size_of::<dna::bNodeSocket>()) {
+            let s: dna::bNodeSocket = bytemuck::pod_read_unaligned(s);
+            if let Some(v) = main.blocks.iter().find(|v| !s.default_value.is_null() && v.old == s.default_value.0) {
+                out.push((s.r#type, v.sdna_index, v.data.len()));
+            }
+        }
+    }
+    out
 }

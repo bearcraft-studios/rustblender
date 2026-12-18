@@ -42,6 +42,8 @@ pub fn save_file(
         let (blocks, s) = upgrade::upgraded_blocks(&file).map_err(|e| e.to_string())?;
         // The ported versioning steps, then written as a current file.
         let mut main = Main::new(file.header.version, file.subversion(), blocks);
+        // What reading an old file does before versioning, so the file reads as a current one.
+        versioning::read_legacy_data(&mut main);
         if do_versioning {
             versioning::do_versions(&mut main);
         }

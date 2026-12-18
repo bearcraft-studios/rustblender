@@ -208,6 +208,16 @@ impl<'a> Main<'a> {
         }
     }
 
+    /// Replaces block `i`'s contents with one struct of DNA struct `sdna_index`, as bytes (same
+    /// address).
+    pub fn set_raw(&mut self, i: usize, sdna_index: usize, bytes: Vec<u8>) {
+        if let Some(b) = self.blocks.get_mut(i) {
+            b.sdna_index = sdna_index as u32;
+            b.nr = 1;
+            b.data = Cow::Owned(bytes);
+        }
+    }
+
     /// The structs in block `i` as `T`s (copies), when it holds `T`s.
     #[must_use]
     pub fn get_all<T: DnaStruct>(&self, i: usize) -> Vec<T> {
