@@ -51,6 +51,11 @@ const BRUSH_USE_UNIFIED_PAINT_SIZE: i32 = 1 << 0;
 const BRUSH_USE_UNIFIED_PAINT_COLOR: i32 = 1 << 3;
 /// `BRUSH_PAINT_UNUSED_1` (`Brush::paint_flags`), `BRUSH_HARDNESS_PRESSURE` (`Brush::flag`).
 const BRUSH_PAINT_UNUSED_1: i32 = 1 << 0;
+/// `BRUSH_PAINT_UNUSED_2` (once "hardness curve inverted").
+const BRUSH_PAINT_UNUSED_2: i32 = 1 << 1;
+/// `CUMA_DO_CLIP`, `CUMA_EXTEND_EXTRAPOLATE` (`CurveMapping::flag`).
+const CUMA_DO_CLIP: i32 = 1 << 0;
+const CUMA_EXTEND_EXTRAPOLATE: i32 = 1 << 4;
 const BRUSH_HARDNESS_PRESSURE: u32 = 1 << 0;
 /// `POSE_SELECTED_ROOT`, `POSE_SELECTED_TIP` (`bPoseChannel::flag`).
 const POSE_SELECTED_ROOT: i16 = 1 << 7;
@@ -485,8 +490,65 @@ fn do_versions_503(main: &mut Main<'_>) {
     if !main.version_file_atleast(503, 4) {
         each_space::<dna::SpaceAction>(main, |s| s.cache_display |= TIME_CACHE_COMPOSITOR);
     }
+    if !main.version_file_atleast(503, 6) {
+        // Weight and vertex paint brushes and modes get automasking settings.
+        for br in main.ids(*b"BR") {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if brush.ob_mode & (OB_MODE_WEIGHT_PAINT | OB_MODE_VERTEX_PAINT) == 0
+                || main.resolve(br, brush.mesh_automasking_settings).is_some()
+            {
+                continue;
+            }
+            let mut settings = mesh_automasking_defaults();
+            settings.cavity_curve = sculpt_default_cavity_curve(main, br);
+            let ptr = main.add_data(br, &[settings]);
+            main.modify::<dna::Brush>(br, 0, |b| b.mesh_automasking_settings = ptr);
+        }
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts) = main.resolve(sc, scene.toolsettings).and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+            else {
+                continue;
+            };
+            for paint in [ts.vpaint, ts.wpaint] {
+                let Some(vp) = main.resolve(sc, paint) else { continue };
+                let Some(v) = main.get::<dna::VPaint>(vp, 0) else { continue };
+                if main.resolve(sc, v.paint.mesh_automasking_settings).is_some() {
+                    continue;
+                }
+                let mut settings = mesh_automasking_defaults();
+                settings.cavity_curve = sculpt_default_cavity_curve(main, sc);
+                settings.cavity_curve_op = sculpt_default_cavity_curve(main, sc);
+                let ptr = main.add_data(sc, &[settings]);
+                main.modify::<dna::VPaint>(vp, 0, |v| v.paint.mesh_automasking_settings = ptr);
+            }
+        }
+    }
     if !main.version_file_atleast(503, 7) {
         view_layers_denoising(main);
+    }
+    if !main.version_file_atleast(503, 9) {
+        // Brushes get their hardness, auto-smooth and spacing curves.
+        for br in main.ids(*b"BR") {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            let hardness = match main.resolve(br, brush.curve_hardness) {
+                Some(_) => brush.curve_hardness,
+                None => line_curve(main, br, brush.paint_flags & BRUSH_PAINT_UNUSED_2 == 0, |_| {}),
+            };
+            let auto_smooth = match main.resolve(br, brush.curve_auto_smooth) {
+                Some(_) => brush.curve_auto_smooth,
+                None => line_curve(main, br, false, |_| {}),
+            };
+            let spacing = match main.resolve(br, brush.curve_spacing) {
+                Some(_) => brush.curve_spacing,
+                None => line_curve(main, br, true, |_| {}),
+            };
+            main.modify::<dna::Brush>(br, 0, |b| {
+                b.curve_hardness = hardness;
+                b.curve_auto_smooth = auto_smooth;
+                b.curve_spacing = spacing;
+            });
+        }
     }
     if !main.version_file_atleast(503, 11) {
         // Zeroed sculpt settings take the struct's defaults (`const Sculpt defaults = {}`).
@@ -793,6 +855,52 @@ fn copy_curve_mapping(main: &mut Main<'_>, owner: usize, ptr: Ptr) -> Ptr {
         };
     }
     main.add_data(owner, &[mapping])
+}
+
+/// A new `MeshAutomaskingSettings` (`MEM_new`: the struct's defaults).
+fn mesh_automasking_defaults() -> dna::MeshAutomaskingSettings {
+    let mut s: dna::MeshAutomaskingSettings = bytemuck::Zeroable::zeroed();
+    s.boundary_edges_propagation_steps = 1;
+    s.cavity_blur_steps = 2;
+    s.cavity_factor = 0.5;
+    s.start_normal_limit = 0.349_065_85;
+    s.start_normal_falloff = 0.25;
+    s.view_normal_limit = 1.570_796;
+    s.view_normal_falloff = 0.25;
+    s
+}
+
+/// `BKE_curvemapping_add(1, 0, 0, 1, 1)` with `BKE_curvemap_reset(.., CURVE_PRESET_LINE, ..)`
+/// (`BKE_paint_default_curve` rising, `BKE_paint_default_curve_inverted` falling): one straight
+/// curve over the unit square, `edit` applied, added to `owner`'s scope. The lookup table and
+/// the ranges it sets are made when the curve is first used (the table is never written).
+fn line_curve(main: &mut Main<'_>, owner: usize, rising: bool, edit: impl FnOnce(&mut dna::CurveMapping)) -> Ptr {
+    let mut m: dna::CurveMapping = bytemuck::Zeroable::zeroed();
+    m.flag = CUMA_DO_CLIP | CUMA_EXTEND_EXTRAPOLATE;
+    m.curr = dna::rctf { xmin: 0.0, xmax: 1.0, ymin: 0.0, ymax: 1.0 };
+    m.clipr = m.curr;
+    m.white = [1.0; 3];
+    m.bwmul = [1.0; 3];
+    m.cm[0].totpoint = 2;
+    edit(&mut m);
+    let (y0, y1) = if rising { (0.0, 1.0) } else { (1.0, 0.0) };
+    let point = |x: f32, y: f32| dna::CurveMapPoint { x, y, flag: 0, shorty: 0 };
+    // The mapping is written before its points, as `BKE_curvemapping_blend_write` does.
+    let mapping = main.add_data(owner, &[m]);
+    let points = main.add_data(owner, &[point(0.0, y0), point(1.0, y1)]);
+    if let Some(b) = main.resolve(owner, mapping) {
+        main.modify::<dna::CurveMapping>(b, 0, |m| m.cm[0].curve = points);
+    }
+    mapping
+}
+
+/// `BKE_sculpt_default_cavity_curve`: a rising line that does not extrapolate, changed once
+/// (`BKE_curvemapping_changed`).
+fn sculpt_default_cavity_curve(main: &mut Main<'_>, owner: usize) -> Ptr {
+    line_curve(main, owner, true, |m| {
+        m.flag &= !CUMA_EXTEND_EXTRAPOLATE;
+        m.changed_timestamp += 1;
+    })
 }
 
 /// `seq::tool_settings_init`.
