@@ -89,12 +89,24 @@ const OB_MODE_SCULPT_GREASE_PENCIL: i16 = 1 << 9;
 const OB_MODE_WEIGHT_GREASE_PENCIL: i16 = 1 << 10;
 const OB_MODE_VERTEX_GREASE_PENCIL: i16 = 1 << 11;
 const OB_MODE_SCULPT_CURVES: i16 = 1 << 12;
+/// `GP_BRUSH_FILL_INTERNAL_GAPS` (`BrushGpencilSettings::flag`).
+const GP_BRUSH_FILL_INTERNAL_GAPS: i32 = 1 << 22;
+/// `SEQ_PREVIEW_SHOW_COMPOSITION_GUIDES` (`SequencerPreviewOverlay::flag`).
+const SEQ_PREVIEW_SHOW_COMPOSITION_GUIDES: i32 = 1 << 11;
+/// `XR_VIEWFINDER_HAND_RIGHT`.
+const XR_VIEWFINDER_HAND_RIGHT: i8 = 1;
+/// `SO_FLAG_UNUSED_4` (once "skip alphabetical sorting"), `SO_SORT_ALPHA`, `SO_SORT_CUSTOM`.
+const SO_FLAG_UNUSED_4: i16 = 1 << 4;
+const SO_SORT_ALPHA: i16 = 1;
+const SO_SORT_CUSTOM: i16 = 2;
 
-/// `do_versions`: the ported steps, in the original's order.
+/// `do_versions`: the ported steps, in the original's order: every version's steps, then the
+/// steps that run after linking (`do_versions_after_linking`).
 pub fn do_versions(main: &mut Main<'_>) {
     do_versions_501(main);
     do_versions_502(main);
     do_versions_503(main);
+    do_versions_after_linking_503(main);
 }
 
 /// Runs `f` on every scene.
@@ -290,6 +302,28 @@ fn do_versions_502(main: &mut Main<'_>) {
             main.modify::<dna::Sculpt>(sculpt_block, 0, |sd| sd.paint.mesh_automasking_settings = ptr);
         }
     }
+    if !main.version_file_atleast(502, 20) {
+        // The same for sculpt brushes, without the second cavity curve.
+        for br in main.ids(*b"BR") {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if brush.ob_mode != OB_MODE_SCULPT {
+                continue;
+            }
+            let mut settings: dna::MeshAutomaskingSettings = bytemuck::Zeroable::zeroed();
+            settings.flags = brush.automasking_flags;
+            settings.boundary_edges_propagation_steps = brush.automasking_boundary_edges_propagation_steps;
+            settings.cavity_blur_steps = brush.automasking_cavity_blur_steps;
+            settings.cavity_factor = brush.automasking_cavity_factor;
+            settings.start_normal_falloff = brush.automasking_start_normal_falloff;
+            settings.start_normal_limit = brush.automasking_start_normal_limit;
+            settings.view_normal_falloff = brush.automasking_view_normal_falloff;
+            settings.view_normal_limit = brush.automasking_view_normal_limit;
+            settings.cavity_curve = copy_curve_mapping(main, br, brush.automasking_cavity_curve);
+            settings.cavity_curve_op = Ptr::NULL;
+            let ptr = main.add_data(br, &[settings]);
+            main.modify::<dna::Brush>(br, 0, |b| b.mesh_automasking_settings = ptr);
+        }
+    }
     if !main.version_file_atleast(502, 21) {
         each_gp_style(main, |g| {
             g.random_size_factor = 0.0;
@@ -303,6 +337,41 @@ fn do_versions_502(main: &mut Main<'_>) {
     }
     if !main.version_file_atleast(502, 25) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_SCROLL_TO_ACTIVE);
+    }
+    if !main.version_file_atleast(502, 35) {
+        for ob in main.ids(*b"OB") {
+            main.modify::<dna::Object>(ob, 0, |o| o.parent_bone_head_tail_factor = 1.0);
+        }
+    }
+    if !main.version_file_atleast(502, 38) {
+        for br in brushes_with_gpencil_settings(main) {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if let Some(gs) = main.resolve(br, brush.gpencil_settings) {
+                main.modify::<dna::BrushGpencilSettings>(gs, 0, |g| {
+                    g.fill_gap_factor = 0.4;
+                    g.flag |= GP_BRUSH_FILL_INTERNAL_GAPS;
+                });
+            }
+        }
+    }
+    if !main.version_file_atleast(502, 39) {
+        each_space::<dna::SpaceSeq>(main, |s| {
+            s.preview_overlay.flag |= SEQ_PREVIEW_SHOW_COMPOSITION_GUIDES;
+            s.preview_overlay.composition_guide_color = [0.5, 0.5, 0.5, 1.0];
+        });
+    }
+    if !main.version_file_atleast(502, 40) {
+        for wm in main.ids(*b"WM") {
+            main.modify::<dna::wmWindowManager>(wm, 0, |w| {
+                let x = &mut w.xr.session_settings;
+                x.viewfinder_enabled = 0;
+                x.viewfinder_crosshair_enabled = 1;
+                x.viewfinder_hand = XR_VIEWFINDER_HAND_RIGHT;
+                x.viewfinder_scale = 1.0;
+                x.viewfinder_passepartout_overscan = 0.5;
+                x.viewfinder_passepartout_opacity = 0.5;
+            });
+        }
     }
 }
 
@@ -391,6 +460,86 @@ fn do_versions_503(main: &mut Main<'_>) {
     if !main.version_file_atleast(503, 26) {
         each_sequencer_tool_settings(main, |t| {
             t.ripple_flag = SEQ_RIPPLE_ALL_CHANNELS | SEQ_RIPPLE_MARKERS | SEQ_RIPPLE_CLEAR_RANGES;
+        });
+    }
+}
+
+/// `do_versions_after_linking_503`.
+fn do_versions_after_linking_503(main: &mut Main<'_>) {
+    if !main.version_file_atleast(503, 23) {
+        // Collections keep their children's and objects' order in sort indices; objects only
+        // when an outliner skipped alphabetical sorting (the flag that sort methods replace).
+        let mut outliners = Vec::new();
+        for sr in main.ids(*b"SN") {
+            let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
+            for area in main.list(sr, screen.areabase.first_) {
+                let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
+                for space in main.list(sr, a.spacedata.first_) {
+                    if let Some(so) = main.get::<dna::SpaceOutliner>(space, 0) {
+                        outliners.push((space, so.flag));
+                    }
+                }
+            }
+        }
+        let skip_alpha = outliners.iter().any(|&(_, flag)| flag & SO_FLAG_UNUSED_4 != 0);
+        for gr in main.ids(*b"GR") {
+            version_collection_sort_index(main, gr, gr, skip_alpha);
+        }
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            if let Some(master) = main.resolve(sc, scene.master_collection) {
+                version_collection_sort_index(main, sc, master, skip_alpha);
+            }
+        }
+        for (space, _) in outliners {
+            main.modify::<dna::SpaceOutliner>(space, 0, |so| {
+                so.sort_method =
+                    if skip_alpha && so.flag & SO_FLAG_UNUSED_4 == 0 { SO_SORT_ALPHA } else { SO_SORT_CUSTOM };
+                so.flag &= !SO_FLAG_UNUSED_4;
+            });
+        }
+    }
+}
+
+/// 5.3.23 for one collection (at block `collection`, in `owner`'s scope): children numbered in
+/// order; objects numbered after them and, per parent, among their siblings when `skip_alpha`,
+/// else -1.
+fn version_collection_sort_index(main: &mut Main<'_>, owner: usize, collection: usize, skip_alpha: bool) {
+    let Some(c) = main.get::<dna::Collection>(collection, 0) else { return };
+    let mut index = 0;
+    for child in main.list(owner, c.children.first_) {
+        main.modify::<dna::CollectionChild>(child, 0, |ch| ch.sort_index = index);
+        index += 1;
+    }
+    let mut per_parent: Vec<(usize, i32)> = Vec::new();
+    for cob_block in main.list(owner, c.gobject.first_) {
+        let Some(cob) = main.get::<dna::CollectionObject>(cob_block, 0) else { continue };
+        let sort_index = if skip_alpha {
+            index += 1;
+            index - 1
+        } else {
+            -1
+        };
+        // The object's parent, when both are there (after linking, a missing one is null).
+        let parent = main
+            .resolve(owner, cob.ob)
+            .and_then(|ob| main.get::<dna::Object>(ob, 0).and_then(|o| main.resolve(ob, o.parent)));
+        let parented_sort_index = match parent {
+            Some(p) if skip_alpha => match per_parent.iter_mut().find(|(k, _)| *k == p) {
+                Some((_, n)) => {
+                    *n += 1;
+                    *n - 1
+                }
+                None => {
+                    per_parent.push((p, 1));
+                    0
+                }
+            },
+            _ => -1,
+        };
+        main.modify::<dna::CollectionObject>(cob_block, 0, |o| {
+            o.sort_index = sort_index;
+            o.parented_sort_index = parented_sort_index;
         });
     }
 }
