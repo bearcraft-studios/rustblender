@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 BlenderCraft authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Make the .blend test files and their expected values with a real Blender.
+r"""Make the .blend test files and their expected values with a real Blender.
 
 Run inside Blender, in the background, from the factory start-up file:
 
@@ -10,6 +10,10 @@ Run inside Blender, in the background, from the factory start-up file:
 Writes OUT_DIR/TAG_scene.blend (compressed) and OUT_DIR/TAG_scene.json: the counts, a position
 checksum and the world matrix of every mesh object as Blender computes them. The Rust tests read
 both, so Blender itself is the oracle. Must run on every Blender from 2.80 on (Python 3.7).
+
+`... -- OUT_DIR TAG normals` (5.3 only) writes OUT_DIR/TAG_normals.blend and .json instead: meshes
+with sharp edges, mixed flat and smooth faces, and custom normals, with Blender's normal domain
+and corner normals for each.
 
 The files are committed, so they must not carry anyone's folder names. Blender stores the save
 path, its file browser's default folder (from the home folder) and paths relative to its own
@@ -169,9 +173,68 @@ def build_big(kind):
     bpy.context.view_layer.update()
 
 
+def build_normals():
+    """Meshes whose corner normals need fans: sharp edges, mixed flat/smooth faces, custom normals."""
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    # A smooth cube with three sharp edges around one corner.
+    bpy.ops.mesh.primitive_cube_add(location=(0.0, 0.0, 0.0))
+    cube = bpy.context.active_object
+    cube.name = "SharpCube"
+    cube.data.name = "SharpCube"
+    for p in cube.data.polygons:
+        p.use_smooth = True
+    sharp = cube.data.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
+    corner = 0
+    for e in cube.data.edges:
+        sharp.data[e.index].value = corner in e.vertices
+    # A sphere with every third face flat, the rest smooth (no sharp edges).
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, location=(3.0, 0.0, 0.0))
+    sphere = bpy.context.active_object
+    sphere.name = "MixedSphere"
+    sphere.data.name = "MixedSphere"
+    for p in sphere.data.polygons:
+        p.use_smooth = p.index % 3 != 0
+    # A monkey with custom normals: each corner's normal bent toward +Z.
+    bpy.ops.mesh.primitive_monkey_add(location=(-3.0, 0.0, 0.0))
+    monkey = bpy.context.active_object
+    monkey.name = "CustomMonkey"
+    monkey.data.name = "CustomMonkey"
+    for p in monkey.data.polygons:
+        p.use_smooth = True
+    me = monkey.data
+    normals = []
+    for lp in me.loops:
+        n = me.vertices[lp.vertex_index].normal.copy()
+        n.z += 0.5
+        n.normalize()
+        normals.append(n)
+    me.normals_split_custom_set(normals)
+    bpy.context.view_layer.update()
+
+
+def expected_normals():
+    out = {"blender_version": list(bpy.app.version), "meshes": {}}
+    for me in bpy.data.meshes:
+        if not me.users:
+            continue
+        out["meshes"][me.name] = {
+            "domain": me.normals_domain,
+            "corner_normals": [list(v.vector) for v in me.corner_normals],
+        }
+    return out
+
+
 def main():
     out_dir, tag, extra = args()
     os.makedirs(out_dir, exist_ok=True)
+    if extra == ["normals"]:
+        build_normals()
+        path = os.path.join(out_dir, tag + "_normals.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
+        with open(os.path.join(out_dir, tag + "_normals.json"), "w") as f:
+            json.dump(expected_normals(), f, indent=1, sort_keys=True)
+        return
     if extra:
         build_big(extra[0])
         for compress in (False, True):

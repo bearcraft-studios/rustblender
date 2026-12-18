@@ -47,6 +47,11 @@ pub struct Mesh<'a> {
     pub material_indices: Option<Cow<'a, [i32]>>,
     /// Material ID blocks per slot (`None` for an empty slot).
     pub materials: Vec<Option<u32>>,
+    /// Per edge: sharp (the "sharp_edge" attribute, 4.1 on). `None` means no edge is sharp.
+    pub sharp_edges: Option<Vec<bool>>,
+    /// Per corner: custom normals in the corner's fan space ("custom_normal", or the older
+    /// custom loop normal layer, 4.1 on).
+    pub custom_normals: Option<Cow<'a, [[i16; 2]]>>,
     pub format: MeshFormat,
 }
 
@@ -229,6 +234,32 @@ impl<'a> Mesh<'a> {
                 None
             };
 
+        // Sharp edges and custom normals, as 4.1 on stores them (older files keep the auto
+        // smooth settings their 4.1 versioning turns into these).
+        let modern_normals = file.header.version >= 401;
+        let sharp_edges = if modern_normals {
+            customdata::find_layer(&me, "edata", cd::PROP_BOOL, Some("sharp_edge")).map(|l| {
+                let d = l.block.data();
+                // A single stored value stands for every edge.
+                if d.len() < edges_num {
+                    vec![d.first().is_some_and(|&b| b != 0); edges_num]
+                } else {
+                    d.iter().take(edges_num).map(|&b| b != 0).collect()
+                }
+            })
+        } else {
+            None
+        };
+        let custom_normals = if modern_normals {
+            customdata::find_layer(&me, "ldata", cd::PROP_INT16_2D, Some("custom_normal"))
+                .or_else(|| customdata::find_layer(&me, "ldata", cd::CUSTOMLOOPNORMAL, None))
+                .map(|l| l.block.data())
+                .filter(|d| d.len() == corners_num * 4)
+                .map(cast_slice::<[i16; 2]>)
+        } else {
+            None
+        };
+
         let materials = material_slots(file, &me, "mat", count(&me, "totcol"));
         let format = match (modern, legacy) {
             (_, 0) => MeshFormat::Attributes,
@@ -246,6 +277,8 @@ impl<'a> Mesh<'a> {
             sharp_faces,
             material_indices,
             materials,
+            sharp_edges,
+            custom_normals,
             format,
         };
         mesh.check_counts(verts_num, edges_num, faces_num, corners_num)?;

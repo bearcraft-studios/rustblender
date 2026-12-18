@@ -81,8 +81,10 @@ fn original_block_header_files() {
 /// they are made from neutral folders (see `tools/make_test_blends.py`).
 #[test]
 fn test_files_carry_no_user_paths() {
-    for tag in ["v280", "v293", "v306", "v402", "v405", "v500", "v503"] {
-        let f = BlendFile::open(path(tag)).unwrap();
+    let normals = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/v503_normals.blend");
+    let files = ["v280", "v293", "v306", "v402", "v405", "v500", "v503"].map(|t| (t, path(t)));
+    for (tag, file) in files.into_iter().chain([("v503 normals", normals)]) {
+        let f = BlendFile::open(file).unwrap();
         let d = f.bytes();
         let needle = b"\\Users\\";
         let mut at = 0;

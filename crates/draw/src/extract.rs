@@ -11,7 +11,7 @@
 //! the index buffer), which cuts vertex memory by about 4x on quad meshes.
 
 use blenkernel::Mesh;
-use blenkernel::mesh_normals::{face_normals, vert_normals};
+use blenkernel::mesh_normals::{NormalsDomain, corner_normals, face_normals, normals_domain, vert_normals};
 use blenkernel::mesh_tessellate::{corner_tris, tri_offsets};
 use bytemuck::{Pod, Zeroable};
 use rayon::prelude::*;
@@ -63,9 +63,11 @@ pub fn extract(mesh: &Mesh<'_>, slots: usize) -> MeshBatch {
     let slots = slots.max(1);
     let t0 = Instant::now();
     let fnor = face_normals(mesh);
-    let all_smooth = mesh.sharp_faces.as_ref().is_none_or(|s| s.iter().all(|&x| !x));
-    let any_smooth = mesh.sharp_faces.as_ref().is_none_or(|s| s.iter().any(|&x| !x));
-    let vnor = if any_smooth { vert_normals(mesh, &fnor) } else { Vec::new() };
+    // The original draws vertex, face or corner normals by `Mesh::normals_domain`.
+    let domain = normals_domain(mesh);
+    let all_smooth = domain == NormalsDomain::Point;
+    let vnor = if all_smooth { vert_normals(mesh, &fnor) } else { Vec::new() };
+    let cnor = if domain == NormalsDomain::Corner { corner_normals(mesh, &fnor) } else { Vec::new() };
     let normals = t0.elapsed();
 
     let t1 = Instant::now();
@@ -82,10 +84,10 @@ pub fn extract(mesh: &Mesh<'_>, slots: usize) -> MeshBatch {
             .map(|c| {
                 let v = mesh.corner_verts.get(c).copied().unwrap_or(0);
                 let f = c2f.get(c).copied().unwrap_or(0) as usize;
-                let n = if mesh.is_sharp(f) {
-                    fnor.get(f).copied().unwrap_or([0.0, 0.0, 1.0])
+                let n = if domain == NormalsDomain::Corner {
+                    cnor.get(c).copied().unwrap_or([0.0, 0.0, 1.0])
                 } else {
-                    usize::try_from(v).ok().and_then(|v| vnor.get(v)).copied().unwrap_or([0.0, 0.0, 1.0])
+                    fnor.get(f).copied().unwrap_or([0.0, 0.0, 1.0])
                 };
                 Vertex { pos: mesh.position(v), nor: pack_normal(n) }
             })
@@ -166,13 +168,17 @@ mod tests {
                 [1.0, 1.0, 0.0],
                 [2.0, 1.0, 0.0],
             ]),
-            edges: Cow::Owned(Vec::new()),
+            // With its edges: a mesh with faces and no edges has its normals in the corner
+            // domain in the original (no edge is known to be smooth).
+            edges: Cow::Owned(vec![[0, 1], [1, 4], [4, 3], [3, 0], [1, 2], [2, 5], [5, 4]]),
             face_offsets: Cow::Owned(vec![0, 4, 8]),
             corner_verts: Cow::Owned(vec![0, 1, 4, 3, 1, 2, 5, 4]),
             corner_edges: Cow::Owned(Vec::new()),
             sharp_faces: sharp,
             material_indices: Some(Cow::Owned(vec![1, 0])),
             materials: Vec::new(),
+            sharp_edges: None,
+            custom_normals: None,
             format: MeshFormat::Attributes,
         }
     }

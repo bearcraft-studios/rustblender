@@ -144,3 +144,66 @@ fn saved_views_are_found() {
         assert!(scene.camera.is_some(), "{tag}: scene camera");
     }
 }
+
+/// Every face split into the same triangles, corner for corner, as the original's tessellation
+/// (`tests/data/v503_scene_tris.json`, from `tools/dump_corner_tris.py`): quads by the original's
+/// flip rule, n-gons (the circle, the cone's cap) by the port of `BLI_polyfill_calc`.
+#[test]
+fn corner_tris_match_the_original() {
+    let file = BlendFile::open(data_dir().join("v503_scene.blend")).unwrap();
+    let expect: Value =
+        serde_json::from_str(&std::fs::read_to_string(data_dir().join("v503_scene_tris.json")).unwrap()).unwrap();
+    let mut meshes = 0;
+    for b in file.ids(*b"ME") {
+        let mesh = Mesh::read(b).unwrap();
+        let tris = corner_tris(&mesh, &face_normals(&mesh));
+        let want: Vec<[u32; 3]> = expect["meshes"][&mesh.name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| [0, 1, 2].map(|k| t[k].as_u64().unwrap() as u32))
+            .collect();
+        assert_eq!(tris.len(), want.len(), "{}", mesh.name);
+        if let Some(i) = tris.iter().zip(&want).position(|(a, b)| a != b) {
+            panic!("{}: triangle {i} is {:?}, the original's {:?}", mesh.name, tris[i], want[i]);
+        }
+        meshes += 1;
+    }
+    assert_eq!(meshes, 5);
+}
+
+/// Sharp edges, mixed flat and smooth faces, and custom normals give the original's normal
+/// domain and corner normals (`tests/data/v503_normals.blend` and `.json`, made by
+/// `tools/make_test_blends.py ... v503 normals`).
+#[test]
+fn corner_normals_match_the_original() {
+    use blenkernel::mesh_normals::{NormalsDomain, corner_normals, normals_domain};
+    let file = BlendFile::open(data_dir().join("v503_normals.blend")).unwrap();
+    let expect: Value =
+        serde_json::from_str(&std::fs::read_to_string(data_dir().join("v503_normals.json")).unwrap()).unwrap();
+    let mut meshes = 0;
+    for b in file.ids(*b"ME") {
+        let mesh = Mesh::read(b).unwrap();
+        let want = &expect["meshes"][&mesh.name];
+        let domain = match normals_domain(&mesh) {
+            NormalsDomain::Point => "POINT",
+            NormalsDomain::Face => "FACE",
+            NormalsDomain::Corner => "CORNER",
+        };
+        assert_eq!(domain, want["domain"].as_str().unwrap(), "{}", mesh.name);
+        let got = corner_normals(&mesh, &face_normals(&mesh));
+        let want = want["corner_normals"].as_array().unwrap();
+        assert_eq!(got.len(), want.len(), "{}", mesh.name);
+        let mut worst = 0.0f64;
+        for (c, (g, w)) in got.iter().zip(want).enumerate() {
+            for k in 0..3 {
+                let d = (f64::from(g[k]) - w[k].as_f64().unwrap()).abs();
+                worst = worst.max(d);
+                assert!(d < 1e-5, "{} corner {c}: {g:?} vs {w}", mesh.name);
+            }
+        }
+        eprintln!("{}: {} corners, largest difference {worst:e}", mesh.name, got.len());
+        meshes += 1;
+    }
+    assert_eq!(meshes, 3);
+}
