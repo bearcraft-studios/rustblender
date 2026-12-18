@@ -357,3 +357,30 @@ fn socket_values(main: &blenloader::bmain::Main<'_>) -> Vec<(i16, u32, usize)> {
     }
     out
 }
+
+/// Files before 2.91 tie workspace layouts to windows by the address of the window's hook;
+/// versioned, every relation names its window by id (the original drops one without, and its
+/// window is left with no layout to show).
+#[test]
+fn workspace_relations_name_their_windows() {
+    use blenloader::bmain::Main;
+    use dna::DnaStruct;
+    let old = BlendFile::open(path("v280")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    blenloader::versioning::read_legacy_data(&mut main);
+    blenloader::versioning::do_versions(&mut main);
+    let all = |sdna: usize| -> Vec<Vec<u8>> {
+        main.blocks.iter().filter(|b| b.sdna_index as usize == sdna).map(|b| b.data.to_vec()).collect()
+    };
+    let winids: Vec<i32> = all(dna::wmWindow::SDNA_INDEX)
+        .iter()
+        .map(|d| bytemuck::pod_read_unaligned::<dna::wmWindow>(&d[..size_of::<dna::wmWindow>()]).winid)
+        .collect();
+    let relations: Vec<i32> = all(dna::WorkSpaceDataRelation::SDNA_INDEX)
+        .iter()
+        .map(|d| bytemuck::pod_read_unaligned::<dna::WorkSpaceDataRelation>(d).parentid)
+        .collect();
+    assert!(!winids.is_empty() && relations.len() >= 5, "{winids:?} {relations:?}");
+    assert!(relations.iter().all(|id| winids.contains(id)), "{winids:?} {relations:?}");
+}

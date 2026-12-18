@@ -3,8 +3,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Ported from source/blender/blenloader/intern/versioning_501.cc, versioning_502.cc and
-// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, the
+// Ported from source/blender/blenloader/intern/versioning_290.cc (one step so far),
+// versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, the
 // legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
 // `seq::tool_settings_init`/`tool_settings_ensure` (sequencer/intern/sequencer.cc), and
 // `mesh_convert_customdata_to_storage` of source/blender/blenkernel/intern/
@@ -144,6 +144,7 @@ const FN_NODE_INPUT_VECTOR: i16 = 1207;
 /// `do_versions`: the ported steps, in the original's order: every version's steps, then the
 /// steps that run after linking (`do_versions_after_linking`).
 pub fn do_versions(main: &mut Main<'_>) {
+    do_versions_290(main);
     do_versions_501(main);
     do_versions_502(main);
     do_versions_503(main);
@@ -335,6 +336,35 @@ fn legacy_socket_value(main: &mut Main<'_>, owner: usize, sock: usize) {
         Some((sdna, bytes)) => main.set_raw(block, sdna, bytes),
         None => {
             main.modify::<dna::bNodeSocket>(sock, 0, |s| s.default_value = Ptr::NULL);
+        }
+    }
+}
+
+/// `blo_do_versions_290`: the steps ported so far.
+fn do_versions_290(main: &mut Main<'_>) {
+    if !main.version_file_atleast(291, 8) {
+        // Workspace layouts find their window by its id instead of the address of its hook; a
+        // relation left without one is dropped on reading, and its window with no layout.
+        let mut hooks = Vec::new();
+        for wm in main.ids(*b"WM") {
+            let Some(w) = main.get::<dna::wmWindowManager>(wm, 0) else { continue };
+            for win in main.list(wm, w.windows.first_) {
+                if let Some(win) = main.get::<dna::wmWindow>(win, 0).filter(|w| !w.workspace_hook.is_null()) {
+                    hooks.push((win.workspace_hook, win.winid));
+                }
+            }
+        }
+        for ws in main.ids(*b"WS") {
+            let Some(w) = main.get::<dna::WorkSpace>(ws, 0) else { continue };
+            for rel in main.list(ws, w.hook_layout_relations.first_) {
+                main.modify::<dna::WorkSpaceDataRelation>(rel, 0, |r| {
+                    if r.parentid == 0 && !r.parent.is_null() {
+                        if let Some(&(_, winid)) = hooks.iter().find(|(hook, _)| *hook == r.parent) {
+                            r.parentid = winid;
+                        }
+                    }
+                });
+            }
         }
     }
 }
