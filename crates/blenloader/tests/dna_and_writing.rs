@@ -322,9 +322,9 @@ fn legacy_socket_values_become_typed() {
     let after = socket_values(&main);
     assert!(raw_before > 10, "{raw_before} raw socket values in the 2.80 file");
     let sizes = [
-        (0, dna::bNodeSocketValueFloat::SDNA_INDEX, size_of::<dna::bNodeSocketValueFloat>()),
-        (1, dna::bNodeSocketValueVector::SDNA_INDEX, size_of::<dna::bNodeSocketValueVector>()),
-        (2, dna::bNodeSocketValueRGBA::SDNA_INDEX, size_of::<dna::bNodeSocketValueRGBA>()),
+        (0, dna::bNodeSocketValueFloat::SDNA_INDEX as u32, size_of::<dna::bNodeSocketValueFloat>()),
+        (1, dna::bNodeSocketValueVector::SDNA_INDEX as u32, size_of::<dna::bNodeSocketValueVector>()),
+        (2, dna::bNodeSocketValueRGBA::SDNA_INDEX as u32, size_of::<dna::bNodeSocketValueRGBA>()),
     ];
     for (kind, sdna, len) in &after {
         let want = sizes.iter().find(|(k, _, _)| k == kind);
