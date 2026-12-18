@@ -1,0 +1,584 @@
+// SPDX-FileCopyrightText: 2025 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/blenloader/intern/versioning_501.cc, versioning_502.cc and
+// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, and
+// `mesh_convert_customdata_to_storage` of source/blender/blenkernel/intern/
+// attribute_legacy_convert.cc with `CustomData_update_typemap` (customdata.cc) and
+// `BLI_uniquename_cb` (blenlib/intern/string_utils.cc).
+
+//! `do_versions`: changing an old file's values into what the current version expects, step by
+//! step in the original's order. Each step runs for files older than its version and
+//! subversion (`MAIN_VERSION_FILE_ATLEAST`).
+//!
+//! Ported so far: the steps of 5.1 to 5.3 that change values in place in scenes, tool settings,
+//! view layers, the window manager, brushes and the editors of screens, naming meshes' UV maps
+//! and moving their generic attributes from `CustomData` to `AttributeStorage` (5.1). Steps that
+//! add data (new regions, strip and paint settings), convert node trees, strips and other kinds of
+//! geometry are still to come (the round trip counts what they leave different).
+
+use crate::bmain::Main;
+use dna::{DnaStruct, Ptr};
+
+/// `R_SAVE_OUTPUT` (`RenderData::mode`).
+const R_SAVE_OUTPUT: i32 = 1 << 28;
+/// `R_USE_TEXTURE_CACHE` (`RenderData::scemode`).
+const R_USE_TEXTURE_CACHE: i32 = 1 << 22;
+/// `SCE_SNAP_TO_GEOM`: vertex (point | edge endpoint) | edge | face | face midpoint | edge
+/// midpoint | edge perpendicular.
+const SCE_SNAP_TO_GEOM: i16 = 1 | 4 | 16 | 32 | 2048 | 2 | 8;
+/// `EEVEE_DENOISING_PASS_USE_ALBEDO_ROUGHNESS_WEIGHTING`.
+const EEVEE_DENOISING_PASS_USE_ALBEDO_ROUGHNESS_WEIGHTING: i32 = 1 << 1;
+/// `SN_OVERLAY_SHOW_RENDER_REGION`.
+const SN_OVERLAY_SHOW_RENDER_REGION: i32 = 1 << 8;
+/// `SO_SCROLL_TO_ACTIVE`.
+const SO_SCROLL_TO_ACTIVE: i16 = 1 << 7;
+/// `TIME_CACHE_COMPOSITOR`.
+const TIME_CACHE_COMPOSITOR: u16 = 1 << 8;
+/// `SO_EXPAND_ON_FOCUS`.
+const SO_EXPAND_ON_FOCUS: i16 = 1 << 8;
+/// `SEQ_TIMELINE_STRIP_END_THUMBNAILS`, `..._CONTINUOUS_THUMBNAILS`, `..._MIDDLE_THUMBNAILS`,
+/// `..._SHOW_THUMBNAILS`.
+const SEQ_TIMELINE_STRIP_END_THUMBNAILS: i32 = 1 << 2;
+const SEQ_TIMELINE_CONTINUOUS_THUMBNAILS: i32 = 1 << 19;
+const SEQ_TIMELINE_MIDDLE_THUMBNAILS: i32 = 1 << 20;
+const SEQ_TIMELINE_SHOW_THUMBNAILS: i32 = 1 << 21;
+/// `BRUSH_USE_UNIFIED_PAINT_SIZE`, `BRUSH_USE_UNIFIED_PAINT_COLOR`.
+const BRUSH_USE_UNIFIED_PAINT_SIZE: i32 = 1 << 0;
+const BRUSH_USE_UNIFIED_PAINT_COLOR: i32 = 1 << 3;
+/// `BRUSH_PAINT_UNUSED_1` (`Brush::paint_flags`), `BRUSH_HARDNESS_PRESSURE` (`Brush::flag`).
+const BRUSH_PAINT_UNUSED_1: i32 = 1 << 0;
+const BRUSH_HARDNESS_PRESSURE: u32 = 1 << 0;
+/// `POSE_SELECTED_ROOT`, `POSE_SELECTED_TIP` (`bPoseChannel::flag`).
+const POSE_SELECTED_ROOT: i16 = 1 << 7;
+const POSE_SELECTED_TIP: i16 = 1 << 8;
+/// `UNIFIED_PAINT_SIZE_DEPRECATED`, `UNIFIED_PAINT_ALPHA_DEPRECATED`,
+/// `UNIFIED_PAINT_COLOR_DEPRECATED`.
+const UNIFIED_PAINT_DEPRECATED: i32 = (1 << 0) | (1 << 1) | (1 << 6);
+/// `CURVE_TYPE_POLY`.
+const CURVE_TYPE_POLY: i8 = 1;
+/// `GP_MATERIAL_PLACEMENT_COUNT`.
+const GP_MATERIAL_PLACEMENT_COUNT: i32 = 0;
+/// `eObjectMode` values used by the brush steps.
+const OB_MODE_SCULPT: i16 = 1 << 1;
+const OB_MODE_VERTEX_PAINT: i16 = 1 << 2;
+const OB_MODE_WEIGHT_PAINT: i16 = 1 << 3;
+const OB_MODE_TEXTURE_PAINT: i16 = 1 << 4;
+const OB_MODE_SCULPT_GREASE_PENCIL: i16 = 1 << 9;
+const OB_MODE_WEIGHT_GREASE_PENCIL: i16 = 1 << 10;
+const OB_MODE_VERTEX_GREASE_PENCIL: i16 = 1 << 11;
+const OB_MODE_SCULPT_CURVES: i16 = 1 << 12;
+
+/// `do_versions`: the ported steps, in the original's order.
+pub fn do_versions(main: &mut Main<'_>) {
+    do_versions_501(main);
+    do_versions_502(main);
+    do_versions_503(main);
+}
+
+/// Runs `f` on every scene.
+fn each_scene(main: &mut Main<'_>, f: impl Fn(&mut dna::Scene)) {
+    for sc in main.ids(*b"SC") {
+        main.modify::<dna::Scene>(sc, 0, &f);
+    }
+}
+
+/// Runs `f` on every scene's tool settings.
+fn each_tool_settings(main: &mut Main<'_>, f: impl Fn(&mut dna::ToolSettings)) {
+    for sc in main.ids(*b"SC") {
+        let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+        if let Some(ts) = main.resolve(sc, scene.toolsettings) {
+            main.modify::<dna::ToolSettings>(ts, 0, &f);
+        }
+    }
+}
+
+/// Runs `f` on every editor of type `T` in every area of every screen (`for (bScreen &screen
+/// : bmain->screens) for (ScrArea &area : screen.areabase) for (SpaceLink &sl : area.spacedata)
+/// if (sl.spacetype == ...)`: the space's struct type says its kind).
+fn each_space<T: DnaStruct>(main: &mut Main<'_>, f: impl Fn(&mut T)) {
+    for sr in main.ids(*b"SR") {
+        let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
+        for area in main.list(sr, screen.areabase.first_) {
+            let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
+            for space in main.list(sr, a.spacedata.first_) {
+                main.modify::<T>(space, 0, &f);
+            }
+        }
+    }
+}
+
+/// `blo_do_versions_501`.
+fn do_versions_501(main: &mut Main<'_>) {
+    if !main.version_file_atleast(501, 7) {
+        version_mesh_uv_map_strings(main);
+    }
+    if !main.version_file_atleast(501, 8) {
+        // Flags that were unused before: cleared to be safe.
+        for ob in main.ids(*b"OB") {
+            let Some(object) = main.get::<dna::Object>(ob, 0) else { continue };
+            let Some(pose) = main.resolve(ob, object.pose).and_then(|b| main.get::<dna::bPose>(b, 0)) else {
+                continue;
+            };
+            for pchan in main.list(ob, pose.chanbase.first_) {
+                main.modify::<dna::bPoseChannel>(pchan, 0, |p| p.flag &= !(POSE_SELECTED_ROOT | POSE_SELECTED_TIP));
+            }
+        }
+    }
+    if !main.version_file_atleast(501, 9) {
+        each_scene(main, |s| s.r.ffcodecdata.custom_constant_rate_factor = 23);
+    }
+    if !main.version_file_atleast(501, 10) {
+        for wm in main.ids(*b"WM") {
+            main.modify::<dna::wmWindowManager>(wm, 0, |w| w.xr.session_settings.view_scale = 1.0);
+        }
+    }
+    if !main.version_file_atleast(501, 14) {
+        each_space::<dna::SpaceImage>(main, |s| s.uv_edge_opacity = s.uv_opacity);
+    }
+    if !main.version_file_atleast(501, 16) {
+        each_tool_settings(main, |ts| {
+            ts.anim_mirror_object = dna::Ptr::NULL;
+            ts.anim_relative_object = dna::Ptr::NULL;
+            if let Some(c) = ts.anim_mirror_bone.first_mut() {
+                *c = 0;
+            }
+        });
+    }
+    if !main.version_file_atleast(501, 19) {
+        for me in main.ids(*b"ME") {
+            mesh_convert_customdata_to_storage(main, me);
+        }
+    }
+    if !main.version_file_atleast(501, 25) {
+        each_scene(main, |s| {
+            s.eevee.direct_light_intensity = 1.0;
+            s.eevee.indirect_light_intensity = 1.0;
+        });
+    }
+    if !main.version_file_atleast(501, 27) {
+        // Vertex | edge | face | edge midpoint | edge perpendicular, as the old default.
+        const SNAP_GEOM_OLD: i16 = 63;
+        each_tool_settings(main, |ts| {
+            if ts.snap_mode_tools == SNAP_GEOM_OLD {
+                ts.snap_mode_tools = SCE_SNAP_TO_GEOM;
+            }
+        });
+    }
+}
+
+/// `blo_do_versions_502`.
+fn do_versions_502(main: &mut Main<'_>) {
+    if !main.version_file_atleast(502, 1) {
+        each_scene(main, |s| s.r.mode |= R_SAVE_OUTPUT);
+    }
+    if !main.version_file_atleast(502, 4) {
+        for br in brushes_with_gpencil_settings(main) {
+            main.modify::<dna::Brush>(br, 0, |b| b.blend = 0);
+        }
+    }
+    if !main.version_file_atleast(502, 7) {
+        each_scene(main, |s| s.r.anisotropic_filter = 2);
+    }
+    if !main.version_file_atleast(502, 10) {
+        each_scene(main, |s| {
+            if s.r.ffcodecdata.codec == 28 {
+                s.r.ffcodecdata.codec = 27;
+            }
+        });
+    }
+    if !main.version_file_atleast(502, 11) {
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts) = main.resolve(sc, scene.toolsettings).and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+            else {
+                continue;
+            };
+            if let Some(gp) = main.resolve(sc, ts.gp_paint) {
+                main.modify::<dna::GpPaint>(gp, 0, |g| {
+                    g.paint.unified_paint_settings.flag &= !UNIFIED_PAINT_DEPRECATED
+                });
+            }
+        }
+    }
+    if !main.version_file_atleast(502, 12) {
+        each_space::<dna::SpaceNode>(main, |s| {
+            s.overlay.flag |= SN_OVERLAY_SHOW_RENDER_REGION;
+            s.overlay.passepartout_alpha = 0.5;
+        });
+    }
+    if !main.version_file_atleast(502, 15) {
+        each_scene(main, |s| s.r.scemode |= R_USE_TEXTURE_CACHE);
+    }
+    if !main.version_file_atleast(502, 16) {
+        for br in brushes_with_gpencil_settings(main) {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            if let Some(gs) = main.resolve(br, brush.gpencil_settings) {
+                main.modify::<dna::BrushGpencilSettings>(gs, 0, |g| {
+                    g.curve_type = CURVE_TYPE_POLY;
+                    g.conversion_threshold = 0.001;
+                });
+            }
+        }
+    }
+    if !main.version_file_atleast(502, 17) {
+        each_gp_style(main, |g| {
+            g.placement_mode = GP_MATERIAL_PLACEMENT_COUNT;
+            g.placement_count = 1;
+            g.placement_density = 10.0;
+            g.placement_radius_spacing = 100.0;
+        });
+    }
+    if !main.version_file_atleast(502, 21) {
+        each_gp_style(main, |g| {
+            g.random_size_factor = 0.0;
+            g.random_strength_factor = 0.0;
+            g.random_rotation_factor = 0.0;
+            g.random_hue_factor = 0.0;
+            g.random_saturation_factor = 0.0;
+            g.random_value_factor = 0.0;
+            g.random_noise_scale = 1.0;
+        });
+    }
+    if !main.version_file_atleast(502, 25) {
+        each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_SCROLL_TO_ACTIVE);
+    }
+}
+
+/// `blo_do_versions_503`.
+fn do_versions_503(main: &mut Main<'_>) {
+    if !main.version_file_atleast(503, 4) {
+        each_space::<dna::SpaceAction>(main, |s| s.cache_display |= TIME_CACHE_COMPOSITOR);
+    }
+    if !main.version_file_atleast(503, 7) {
+        view_layers_denoising(main);
+    }
+    if !main.version_file_atleast(503, 11) {
+        // Zeroed sculpt settings take the struct's defaults (`const Sculpt defaults = {}`).
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts) = main.resolve(sc, scene.toolsettings).and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+            else {
+                continue;
+            };
+            let Some(sculpt) = main.resolve(sc, ts.sculpt) else { continue };
+            main.modify::<dna::Sculpt>(sculpt, 0, |sd| {
+                if sd.detail_percent == 0.0 {
+                    sd.detail_percent = 25.0;
+                }
+                if sd.constant_detail == 0.0 {
+                    sd.constant_detail = 3.0;
+                }
+                if sd.detail_size == 0.0 {
+                    sd.detail_size = 12.0;
+                }
+                for t in &mut sd.paint.tile_offset {
+                    if *t == 0.0 {
+                        *t = 1.0;
+                    }
+                }
+            });
+        }
+    }
+    if !main.version_file_atleast(503, 14) {
+        each_space::<dna::SpaceOutliner>(main, |s| s.flag |= SO_EXPAND_ON_FOCUS);
+    }
+    if !main.version_file_atleast(503, 16) {
+        each_brush(main, |b| {
+            if matches!(
+                b.ob_mode,
+                OB_MODE_SCULPT
+                    | OB_MODE_VERTEX_PAINT
+                    | OB_MODE_TEXTURE_PAINT
+                    | OB_MODE_SCULPT_GREASE_PENCIL
+                    | OB_MODE_VERTEX_GREASE_PENCIL
+            ) {
+                b.unified_paint_flags |= BRUSH_USE_UNIFIED_PAINT_SIZE | BRUSH_USE_UNIFIED_PAINT_COLOR;
+            }
+            if matches!(b.ob_mode, OB_MODE_SCULPT_CURVES | OB_MODE_WEIGHT_PAINT | OB_MODE_WEIGHT_GREASE_PENCIL) {
+                b.unified_paint_flags |= BRUSH_USE_UNIFIED_PAINT_SIZE;
+            }
+        });
+    }
+    if !main.version_file_atleast(503, 19) {
+        each_space::<dna::SpaceSeq>(main, |s| {
+            let f = &mut s.timeline_overlay.flag;
+            let show = *f
+                & (SEQ_TIMELINE_MIDDLE_THUMBNAILS
+                    | SEQ_TIMELINE_STRIP_END_THUMBNAILS
+                    | SEQ_TIMELINE_CONTINUOUS_THUMBNAILS)
+                != 0;
+            // `SET_FLAG_FROM_TEST`.
+            if show {
+                *f |= SEQ_TIMELINE_SHOW_THUMBNAILS;
+            } else {
+                *f &= !SEQ_TIMELINE_SHOW_THUMBNAILS;
+            }
+        });
+    }
+    if !main.version_file_atleast(503, 22) {
+        each_brush(main, |b| {
+            if b.paint_flags & BRUSH_PAINT_UNUSED_1 != 0 {
+                b.paint_flags &= !BRUSH_PAINT_UNUSED_1;
+                b.flag |= BRUSH_HARDNESS_PRESSURE;
+            }
+        });
+    }
+    if !main.version_file_atleast(503, 24) {
+        each_space::<dna::SpaceOutliner>(main, |s| s.flag &= !SO_EXPAND_ON_FOCUS);
+    }
+}
+
+/// The brushes whose grease pencil settings are read (`brush.gpencil_settings != nullptr`).
+fn brushes_with_gpencil_settings(main: &Main<'_>) -> Vec<usize> {
+    main.ids(*b"BR")
+        .into_iter()
+        .filter(|&br| main.get::<dna::Brush>(br, 0).is_some_and(|b| main.resolve(br, b.gpencil_settings).is_some()))
+        .collect()
+}
+
+/// Runs `f` on the grease pencil style of every material that has one.
+fn each_gp_style(main: &mut Main<'_>, f: impl Fn(&mut dna::MaterialGPencilStyle)) {
+    for ma in main.ids(*b"MA") {
+        let Some(material) = main.get::<dna::Material>(ma, 0) else { continue };
+        if let Some(gs) = main.resolve(ma, material.gp_style) {
+            main.modify::<dna::MaterialGPencilStyle>(gs, 0, &f);
+        }
+    }
+}
+
+/// Runs `f` on every brush.
+fn each_brush(main: &mut Main<'_>, f: impl Fn(&mut dna::Brush)) {
+    for br in main.ids(*b"BR") {
+        main.modify::<dna::Brush>(br, 0, &f);
+    }
+}
+
+/// 5.3.7: the view layers' EEVEE denoising passes.
+fn view_layers_denoising(main: &mut Main<'_>) {
+    for sc in main.ids(*b"SC") {
+        let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+        for vl in main.list(sc, scene.view_layers.first_) {
+            main.modify::<dna::ViewLayer>(vl, 0, |v| {
+                v.eevee.denoising_pass_flags = EEVEE_DENOISING_PASS_USE_ALBEDO_ROUGHNESS_WEIGHTING;
+            });
+        }
+    }
+}
+
+/// `version_mesh_uv_map_strings` (5.1.7): a mesh's active and default UV maps named by
+/// attribute, taken from the active and render `CD_PROP_FLOAT2` layers of its corners
+/// (`CustomData_get_active_layer_name`, `CustomData_get_render_layer_name`).
+fn version_mesh_uv_map_strings(main: &mut Main<'_>) {
+    const CD_PROP_FLOAT2: i32 = 49;
+    for me in main.ids(*b"ME") {
+        let Some(mut mesh) = main.get::<dna::Mesh>(me, 0) else { continue };
+        let cd = mesh.corner_data;
+        let layers: Vec<dna::CustomDataLayer> = main
+            .resolve(me, cd.layers)
+            .map(|b| main.get_all(b))
+            .unwrap_or_default()
+            .into_iter()
+            .take(usize::try_from(cd.totlayer).unwrap_or(0))
+            .collect();
+        // `typemap[type]`: the first layer of the type (layers are kept sorted by type).
+        let Some(first) = layers.iter().position(|l| l.r#type == CD_PROP_FLOAT2) else { continue };
+        let name_at = |offset: i32| {
+            usize::try_from(offset).ok().and_then(|o| layers.get(first + o)).map(|l| dna::str_of(&l.name).into_owned())
+        };
+        let (active, render) = layers.get(first).map_or((None, None), |l| (name_at(l.active), name_at(l.active_rnd)));
+        let mut changed = false;
+        if mesh.active_uv_map_attribute.is_null()
+            && let Some(n) = active
+        {
+            let mut bytes = n.into_bytes();
+            bytes.push(0);
+            mesh.active_uv_map_attribute = main.add_raw(me, bytes);
+            changed = true;
+        }
+        if mesh.default_uv_map_attribute.is_null()
+            && let Some(n) = render
+        {
+            let mut bytes = n.into_bytes();
+            bytes.push(0);
+            mesh.default_uv_map_attribute = main.add_raw(me, bytes);
+            changed = true;
+        }
+        if changed {
+            main.modify::<dna::Mesh>(me, 0, |m| *m = mesh);
+        }
+    }
+}
+
+/// `custom_data_type_to_attr_type`: the generic attribute type (`AttrType`) of a `CustomData`
+/// layer type (`eCustomDataType`), for the types that are generic attributes.
+fn attr_type_of(cd_type: i32) -> Option<i16> {
+    Some(match cd_type {
+        10 => 5,  // CD_PROP_FLOAT: Float
+        11 => 3,  // CD_PROP_INT32: Int32
+        12 => 12, // CD_PROP_STRING: String
+        17 => 9,  // CD_PROP_BYTE_COLOR: ColorByte
+        20 => 8,  // CD_PROP_FLOAT4X4: Float4x4
+        22 => 2,  // CD_PROP_INT16_2D: Int16_2D
+        24 => 13, // CD_PROP_FLOAT4: Float4
+        45 => 1,  // CD_PROP_INT8: Int8
+        46 => 4,  // CD_PROP_INT32_2D: Int32_2D
+        47 => 10, // CD_PROP_COLOR: ColorFloat
+        48 => 7,  // CD_PROP_FLOAT3: Float3
+        49 => 6,  // CD_PROP_FLOAT2: Float2
+        50 => 0,  // CD_PROP_BOOL: Bool
+        52 => 11, // CD_PROP_QUATERNION: Quaternion
+        _ => return None,
+    })
+}
+
+/// `BLI_string_split_name_number`: `("name", 1)` for `"name.001"`, `("name", 0)` for `"name"`.
+fn split_name_number(name: &str, delim: char) -> (&str, i32) {
+    if let Some((left, digits)) = name.rsplit_once(delim)
+        && !digits.is_empty()
+        && digits.bytes().all(|c| c.is_ascii_digit())
+        && let Ok(n) = digits.parse::<i32>()
+    {
+        return (left, n);
+    }
+    (name, 0)
+}
+
+/// `AttributeStorage::unique_name_calc` (`BLI_uniquename_cb` with `.`).
+fn unique_name(taken: &[String], name: &str) -> String {
+    let base = if name.is_empty() { "Attribute" } else { name };
+    if !taken.iter().any(|t| t == base) {
+        return base.to_owned();
+    }
+    let (left, mut number) = split_name_number(base, '.');
+    loop {
+        number += 1;
+        let candidate = if left.is_empty() { format!(".{number:03}") } else { format!("{left}.{number:03}") };
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+    }
+}
+
+/// `CustomData_update_typemap`.
+fn update_typemap(cd: &mut dna::CustomData, layers: &[dna::CustomDataLayer]) {
+    cd.typemap.fill(-1);
+    let mut last = -1;
+    for (i, l) in layers.iter().enumerate() {
+        if l.r#type != last {
+            if let Some(slot) = cd.typemap.get_mut(usize::try_from(l.r#type).unwrap_or(usize::MAX)) {
+                *slot = i as i32;
+            }
+            last = l.r#type;
+        }
+    }
+}
+
+/// `mesh_convert_customdata_to_storage` (5.1.19): every generic attribute layer of the mesh's
+/// four `CustomData` moves to its `AttributeStorage` (same data, an `Attribute` with its name and
+/// an `AttributeArray` pointing at it); the other layers stay.
+fn mesh_convert_customdata_to_storage(main: &mut Main<'_>, me: usize) {
+    struct ToAdd {
+        name: String,
+        domain: i8,
+        kind: i16,
+        data: Ptr,
+        size: i64,
+    }
+    let Some(mut mesh) = main.get::<dna::Mesh>(me, 0) else { return };
+    let storage = mesh.attribute_storage;
+    let attrs_block = main.resolve(me, storage.dna_attributes);
+    let mut attrs: Vec<dna::Attribute> = attrs_block
+        .map(|b| main.get_all::<dna::Attribute>(b))
+        .unwrap_or_default()
+        .into_iter()
+        .take(usize::try_from(storage.dna_attributes_num).unwrap_or(0))
+        .collect();
+    let mut names: Vec<String> = attrs
+        .iter()
+        .map(|a| main.resolve(me, a.name).map(|b| dna::str_of(main.data(b)).into_owned()).unwrap_or_default())
+        .collect();
+
+    let mut to_add = Vec::new();
+    let mut changed = false;
+    for domain in 0..4i8 {
+        let (cd, size) = match domain {
+            0 => (mesh.vert_data, mesh.verts_num),
+            1 => (mesh.edge_data, mesh.edges_num),
+            2 => (mesh.face_data, mesh.faces_num),
+            _ => (mesh.corner_data, mesh.corners_num),
+        };
+        let Some(lb) = main.resolve(me, cd.layers) else { continue };
+        let layers: Vec<dna::CustomDataLayer> =
+            main.get_all(lb).into_iter().take(usize::try_from(cd.totlayer).unwrap_or(0)).collect();
+        let mut keep = Vec::new();
+        for l in layers {
+            match attr_type_of(l.r#type) {
+                Some(kind) => to_add.push(ToAdd {
+                    name: dna::str_of(&l.name).into_owned(),
+                    domain,
+                    kind,
+                    data: l.data,
+                    size: i64::from(size),
+                }),
+                None => keep.push(l),
+            }
+        }
+        if keep.len() as i32 == cd.totlayer {
+            continue;
+        }
+        changed = true;
+        let mut new_cd = cd;
+        if keep.is_empty() {
+            new_cd.layers = Ptr::NULL;
+        } else {
+            main.set_array(lb, &keep);
+        }
+        new_cd.totlayer = keep.len() as i32;
+        new_cd.maxlayer = keep.len() as i32;
+        update_typemap(&mut new_cd, &keep);
+        match domain {
+            0 => mesh.vert_data = new_cd,
+            1 => mesh.edge_data = new_cd,
+            2 => mesh.face_data = new_cd,
+            _ => mesh.corner_data = new_cd,
+        }
+    }
+    if !changed {
+        return;
+    }
+    for a in to_add {
+        if let Some(k) = names.iter().position(|n| *n == a.name) {
+            attrs.remove(k);
+            names.remove(k);
+        }
+        let name = unique_name(&names, &a.name);
+        let mut bytes = name.clone().into_bytes();
+        bytes.push(0);
+        let name_ptr = main.add_raw(me, bytes);
+        let mut array: dna::AttributeArray = bytemuck::Zeroable::zeroed();
+        array.data = a.data;
+        array.size = a.size;
+        let array_ptr = main.add_data(me, &[array]);
+        let mut attr: dna::Attribute = bytemuck::Zeroable::zeroed();
+        attr.name = name_ptr;
+        attr.data_type = a.kind;
+        attr.domain = a.domain;
+        attr.storage_type = 0;
+        attr.data = array_ptr;
+        attrs.push(attr);
+        names.push(name);
+    }
+    mesh.attribute_storage.dna_attributes_num = attrs.len() as i32;
+    mesh.attribute_storage.dna_attributes = match attrs_block {
+        Some(b) if !attrs.is_empty() => {
+            main.set_array(b, &attrs);
+            storage.dna_attributes
+        }
+        _ if attrs.is_empty() => Ptr::NULL,
+        _ => main.add_data(me, &attrs),
+    };
+    main.modify::<dna::Mesh>(me, 0, |m| *m = mesh);
+}

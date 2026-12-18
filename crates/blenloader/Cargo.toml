@@ -12,7 +12,7 @@ name = "blenloader"
 
 [dependencies]
 makesdna.workspace = true
-rustc-hash.workspace = true
+dna.workspace = true
 rayon.workspace = true
 flate2.workspace = true
 zstd.workspace = true

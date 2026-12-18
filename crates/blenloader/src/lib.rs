@@ -20,16 +20,26 @@
 //! pointers, this reader keeps the whole file in one buffer and hands out views into it
 //! (zero-copy): opening a file is reading it, decompressing it and indexing its blocks.
 
+mod addresses;
+mod align;
+pub mod bmain;
 mod compress;
 mod mmap;
+mod typed;
+pub mod upgrade;
+pub mod versioning;
+mod versioning_dna;
+pub mod writefile;
 
 pub use compress::Compression;
+pub use makesdna::genfile::{Compare, Reconstruct};
 pub use makesdna::{Member, Prim, Sdna, Struct};
 
-use rustc_hash::FxHashMap;
+use addresses::AddressMap;
 use std::borrow::Cow;
 use std::fmt;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 #[derive(Debug)]
@@ -156,17 +166,26 @@ impl Storage {
 }
 
 /// Uncompressed files at least this big are memory mapped rather than read.
-const MMAP_MIN: usize = 64 << 20;
+const MMAP_MIN: usize = 1 << 20;
 
 /// How long each step of opening took.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OpenTimings {
     pub read: Duration,
     pub decompress: Duration,
+    /// Everything after reading and decompressing: the four steps below.
     pub index: Duration,
+    /// Reading the block headers.
+    pub bheads: Duration,
+    /// Copying blocks to aligned places (only for files whose blocks are not aligned in place).
+    pub copy: Duration,
+    /// Decoding the SDNA.
+    pub sdna: Duration,
+    /// Building the address lookups.
+    pub lookup: Duration,
 }
 
-const NO_SCOPE: u32 = u32::MAX;
+pub use addresses::NO_SCOPE;
 
 /// An open .blend file.
 pub struct BlendFile {
@@ -174,21 +193,19 @@ pub struct BlendFile {
     pub compression: Compression,
     pub timings: OpenTimings,
     pub sdna: Sdna,
-    /// The decompressed file, from `base` on (the bytes before are alignment padding).
+    /// The header and the blocks' data, from `base` on (the bytes before are alignment padding).
     data: Storage,
     base: usize,
     blocks: Vec<BHead>,
-    /// Per block: the block index of the ID (or other top-level block) owning it.
-    scope: Vec<u32>,
-    ids_by_old: FxHashMap<u64, u32>,
-    data_by_scope_old: FxHashMap<(u32, u64), u32>,
-    /// Fallback for pointers that cross ID scopes (unique addresses in older files).
-    data_by_old: FxHashMap<u64, u32>,
+    addresses: AddressMap,
+    /// Built on first use by [`BlendFile::reconstruct`].
+    reconstruct: OnceLock<Option<Reconstruct>>,
 }
 
 impl BlendFile {
-    /// Reads, decompresses and indexes a file. An uncompressed file is read straight into an
-    /// aligned buffer (no second copy).
+    /// Reads, decompresses and indexes a file. A big uncompressed file is mapped, not read; its
+    /// blocks are used in place when they are aligned there, else copied in parallel to aligned
+    /// places in one buffer.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, BlendError> {
         use std::io::{Read, Seek, SeekFrom};
         let t0 = Instant::now();
@@ -197,16 +214,10 @@ impl BlendFile {
         let mut head = Vec::with_capacity(17);
         f.by_ref().take(17).read_to_end(&mut head)?;
         f.seek(SeekFrom::Start(0))?;
-        // Only files whose blocks all land 4-byte aligned in place can be used mapped: the
-        // 12-byte header with padded blocks, up to 4.4 (4.5 stopped padding strings, 5.0 has a
-        // 17-byte header). Others are read and their blocks realigned (see `realign_blocks`).
-        let mappable = compress::header_len(&head) == 12
-            && head.get(9..12).and_then(|v| std::str::from_utf8(v).ok()?.parse::<u32>().ok()).is_some_and(|v| v < 405);
-        if head.starts_with(b"BLENDER") && len >= MMAP_MIN && mappable {
+        if head.starts_with(b"BLENDER") && len >= MMAP_MIN {
             let map = mmap::Mapped::new(&f)?;
             let read = t0.elapsed();
-            let timings = OpenTimings { read, ..Default::default() };
-            return Self::index(Storage::Mapped(map), 0, Compression::None, timings);
+            return Self::index(Storage::Mapped(map), 0, Compression::None, OpenTimings { read, ..Default::default() });
         }
         if head.starts_with(b"BLENDER") {
             let (mut buf, base) = compress::aligned_buffer(len, compress::header_len(&head));
@@ -235,9 +246,9 @@ impl BlendFile {
         Self::index(Storage::Owned(data), base, compression, OpenTimings { decompress, ..Default::default() })
     }
 
-    /// Indexes the blocks of a decompressed file held in `data` from `base` on.
+    /// Indexes the blocks of a decompressed file held in `storage` from `base` on.
     fn index(
-        mut storage: Storage,
+        storage: Storage,
         base: usize,
         compression: Compression,
         timings: OpenTimings,
@@ -248,9 +259,25 @@ impl BlendFile {
             let header = decode_header(data.get(base..).unwrap_or(&[]))?;
             (header, read_bheads(data, base + header.size, &header)?)
         };
-        if let Storage::Owned(v) = &mut storage {
-            realign_blocks(v, &mut blocks);
-        }
+        let bheads = t1.elapsed();
+
+        // Blocks are used in place when aligned enough: 4 bytes in a mapped file (arrays of
+        // floats and ints borrow; structs are read by value), 8 in a buffer of our own. Otherwise
+        // they are copied to 16-byte aligned places, in parallel.
+        let t2 = Instant::now();
+        let addr = storage.bytes().as_ptr() as usize;
+        let need = if matches!(storage, Storage::Mapped(_)) { 4 } else { 8 };
+        let (storage, base) = if align::misaligned(addr, &blocks, need) {
+            let (v, b) = align::copy_blocks_aligned(storage.bytes(), base, header.size, &mut blocks);
+            // The mapping (or the decompressed buffer) is let go before indexing goes on.
+            drop(storage);
+            (Storage::Owned(v), b)
+        } else {
+            (storage, base)
+        };
+        let copy = t2.elapsed();
+
+        let t3 = Instant::now();
         let data = storage.bytes();
         let dna = blocks
             .iter()
@@ -261,39 +288,21 @@ impl BlendFile {
             .get(dna.data_offset..dna.data_offset + dna.len)
             .ok_or_else(|| BlendError::Corrupt("DNA1 out of range".into()))?;
         let sdna = Sdna::parse(dna_bytes, header.pointer_size).map_err(|e| BlendError::Corrupt(e.to_string()))?;
+        let sdna_time = t3.elapsed();
 
-        let mut scope = Vec::with_capacity(blocks.len());
-        let mut ids_by_old = FxHashMap::default();
-        let mut data_by_scope_old = FxHashMap::default();
-        let mut data_by_old = FxHashMap::default();
-        let mut owner = NO_SCOPE;
-        for (i, b) in blocks.iter().enumerate() {
-            let i = i as u32;
-            if &b.code == b"DATA" {
-                scope.push(owner);
-                data_by_scope_old.insert((owner, b.old), i);
-                data_by_old.entry(b.old).or_insert(i);
-            } else {
-                owner = i;
-                scope.push(i);
-                if b.is_id() {
-                    ids_by_old.insert(b.old, i);
-                }
-            }
-        }
-        let index = t1.elapsed();
+        let t4 = Instant::now();
+        let addresses = AddressMap::new(&blocks);
+        let lookup = t4.elapsed();
         Ok(Self {
             header,
             compression,
-            timings: OpenTimings { index, ..timings },
+            timings: OpenTimings { index: t1.elapsed(), bheads, copy, sdna: sdna_time, lookup, ..timings },
             sdna,
             data: storage,
             base,
             blocks,
-            scope,
-            ids_by_old,
-            data_by_scope_old,
-            data_by_old,
+            addresses,
+            reconstruct: OnceLock::new(),
         })
     }
 
@@ -329,50 +338,19 @@ impl BlendFile {
     /// Follows a pointer written inside the block scope `scope`.
     #[must_use]
     pub fn resolve(&self, scope: u32, ptr: u64) -> Option<BlockRef<'_>> {
-        if ptr == 0 {
-            return None;
-        }
-        let index = self
-            .data_by_scope_old
-            .get(&(scope, ptr))
-            .or_else(|| self.ids_by_old.get(&ptr))
-            .or_else(|| self.data_by_old.get(&ptr))?;
-        Some(BlockRef { file: self, index: *index })
+        let index = self.addresses.resolve(scope, ptr)?;
+        Some(BlockRef { file: self, index })
     }
-}
 
-/// Block data alignment after [`realign_blocks`].
-const BLOCK_ALIGN: usize = 16;
-
-/// Moves every block's data to a 16-byte aligned position in the buffer, when any is not. From
-/// 4.5 on, strings are written unpadded, so the blocks after the first odd-length one sit at any
-/// byte offset; the original copies every block into its own allocation anyway. Here one pass
-/// moves the data in place (back to front, so nothing is overwritten before it moves), and from
-/// then on arrays in blocks can be borrowed as `f32`/`i32` slices.
-fn realign_blocks(v: &mut Vec<u8>, blocks: &mut [BHead]) {
-    let misaligned = |addr: usize, b: &BHead| b.len > 0 && !(addr + b.data_offset).is_multiple_of(BLOCK_ALIGN);
-    if !blocks.iter().any(|b| misaligned(v.as_ptr() as usize, b)) {
-        return;
-    }
-    // Room for the padding first: the address must not change after the offsets are chosen.
-    v.reserve(blocks.len() * BLOCK_ALIGN);
-    let addr = v.as_ptr() as usize;
-    let mut shift = 0usize;
-    let mut moves = Vec::with_capacity(blocks.len());
-    for b in blocks.iter_mut() {
-        let old = b.data_offset;
-        let want = old + shift;
-        let new = want + (BLOCK_ALIGN - (addr + want) % BLOCK_ALIGN) % BLOCK_ALIGN;
-        shift = new - old;
-        moves.push((old, new, b.len));
-        b.data_offset = new;
-    }
-    let end = moves.iter().map(|&(_, new, len)| new + len).max().unwrap_or(0).max(v.len());
-    v.resize(end, 0);
-    for &(old, new, len) in moves.iter().rev() {
-        if new != old {
-            v.copy_within(old..old + len, new);
-        }
+    /// The SDNA block (`DNA1`) bytes as stored in the file.
+    #[must_use]
+    pub fn sdna_bytes(&self) -> &[u8] {
+        self.blocks
+            .iter()
+            .rev()
+            .find(|b| &b.code == b"DNA1")
+            .and_then(|b| self.data.bytes().get(b.data_offset..b.data_offset + b.len))
+            .unwrap_or(&[])
     }
 }
 
@@ -447,7 +425,7 @@ impl<'a> BlockRef<'a> {
     /// The block index of the ID this block belongs to.
     #[must_use]
     pub fn scope(&self) -> u32 {
-        self.file.scope.get(self.index as usize).copied().unwrap_or(NO_SCOPE)
+        self.file.addresses.scope.get(self.index as usize).copied().unwrap_or(NO_SCOPE)
     }
 
     /// The struct type the block holds, by its SDNA index.
@@ -674,22 +652,6 @@ pub fn cast_slice<T: bytemuck::Pod>(bytes: &[u8]) -> Cow<'_, [T]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn realigns_misaligned_blocks_in_place() {
-        let mut v = vec![0u8; 3];
-        v.extend_from_slice(&[1, 2, 3, 4, 5]);
-        v.extend_from_slice(&[0; 7]);
-        v.extend_from_slice(&[9, 8, 7, 6]);
-        let block = |data_offset, len| BHead { code: *b"DATA", sdna_index: 0, old: 0, len, nr: 1, data_offset };
-        let mut blocks = vec![block(3, 5), block(15, 4)];
-        realign_blocks(&mut v, &mut blocks);
-        for b in &blocks {
-            assert_eq!((v.as_ptr() as usize + b.data_offset) % BLOCK_ALIGN, 0);
-        }
-        assert_eq!(&v[blocks[0].data_offset..][..5], &[1, 2, 3, 4, 5]);
-        assert_eq!(&v[blocks[1].data_offset..][..4], &[9, 8, 7, 6]);
-    }
 
     #[test]
     fn decodes_both_header_forms() {

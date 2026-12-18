@@ -1,0 +1,307 @@
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The generated DNA structs against the original's files: the SDNA our `makesdna` port makes
+//! from the headers equals the one the original writes, blocks read as typed structs (in place
+//! or rebuilt from older layouts) agree with reads by name, and writing a file again gives the
+//! original's bytes.
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use blenloader::writefile::{self, file_blocks, write_blocks};
+use blenloader::{BlendFile, Compare, upgrade};
+use std::borrow::Cow;
+use std::io::Read;
+use std::path::PathBuf;
+
+const VERSIONS: [&str; 7] = ["v280", "v293", "v306", "v402", "v405", "v500", "v503"];
+
+fn path(tag: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/data/{tag}_scene.blend"))
+}
+
+/// The first difference between two SDNAs, by struct.
+fn sdna_difference(ours: &makesdna::Sdna, theirs: &makesdna::Sdna) -> String {
+    if ours.structs.len() != theirs.structs.len() {
+        let names: Vec<_> = ours.structs.iter().map(|s| s.name.as_str()).collect();
+        let missing: Vec<_> =
+            theirs.structs.iter().map(|s| s.name.as_str()).filter(|n| !names.contains(n)).take(10).collect();
+        let theirs_names: Vec<_> = theirs.structs.iter().map(|s| s.name.as_str()).collect();
+        let extra: Vec<_> = names.iter().filter(|n| !theirs_names.contains(n)).take(10).collect();
+        return format!(
+            "{} structs vs {}; missing {missing:?}; extra {extra:?}",
+            ours.structs.len(),
+            theirs.structs.len()
+        );
+    }
+    for (i, (a, b)) in ours.structs.iter().zip(&theirs.structs).enumerate() {
+        if a.name != b.name || a.size != b.size || a.members.len() != b.members.len() {
+            return format!(
+                "struct {i}: ours {} ({} bytes, {} members), theirs {} ({} bytes, {} members)",
+                a.name,
+                a.size,
+                a.members.len(),
+                b.name,
+                b.size,
+                b.members.len()
+            );
+        }
+        for (ma, mb) in a.members.iter().zip(&b.members) {
+            let (ta, tb) = (ours.type_name(ma.type_index), theirs.type_name(mb.type_index));
+            if ma.full_name != mb.full_name || ta != tb {
+                return format!("struct {}: ours `{ta} {}`, theirs `{tb} {}`", a.name, ma.full_name, mb.full_name);
+            }
+        }
+    }
+    if ours.types != theirs.types {
+        let i = ours.types.iter().zip(&theirs.types).position(|(a, b)| a != b).unwrap_or(0);
+        return format!(
+            "type {i}: ours {:?}, theirs {:?} ({} vs {} types)",
+            ours.types.get(i),
+            theirs.types.get(i),
+            ours.types.len(),
+            theirs.types.len()
+        );
+    }
+    if ours.type_sizes != theirs.type_sizes {
+        let i = ours.type_sizes.iter().zip(&theirs.type_sizes).position(|(a, b)| a != b).unwrap_or(0);
+        return format!(
+            "size of type {:?}: ours {:?}, theirs {:?}",
+            ours.types.get(i),
+            ours.type_sizes.get(i),
+            theirs.type_sizes.get(i)
+        );
+    }
+    "same structs and types; member name order differs".to_owned()
+}
+
+/// Our `makesdna` port, run over the original's DNA headers, makes byte for byte the SDNA the
+/// original 5.3.1 writes into its files.
+#[test]
+fn generated_sdna_equals_the_originals() {
+    let f = BlendFile::open(path("v503")).unwrap();
+    let theirs = f.sdna_bytes();
+    let ours = dna::SDNA;
+    if ours != theirs {
+        let detail = match makesdna::Sdna::parse(ours, 8) {
+            Ok(o) => sdna_difference(&o, &f.sdna),
+            Err(e) => format!("ours does not decode: {e}"),
+        };
+        let at = ours.iter().zip(theirs).position(|(a, b)| a != b).unwrap_or(ours.len().min(theirs.len()));
+        panic!("SDNA differs: {} bytes vs {}, first at byte {at}: {detail}", ours.len(), theirs.len());
+    }
+    assert_eq!(dna::STRUCT_NAMES.len() + 1, f.sdna.structs.len());
+}
+
+/// Blocks read as typed structs agree with reads through the file's own SDNA by name, in every
+/// version: in place for the current version, rebuilt member by member for older ones.
+#[test]
+fn typed_reads_match_named_reads_in_every_version() {
+    for tag in VERSIONS {
+        let f = BlendFile::open(path(tag)).unwrap();
+        let mut objects = 0;
+        for ob in f.ids(*b"OB") {
+            let t: dna::Object = ob.typed_first().unwrap_or_else(|| panic!("{tag}: object not typed"));
+            let s = ob.first().unwrap();
+            let name = s.sub("id").unwrap().string("name").unwrap().to_string();
+            assert_eq!(dna::str_of(&t.id.name), name, "{tag}");
+            assert_eq!(t.loc, s.floats::<3>("loc").unwrap(), "{tag} {name} loc");
+            assert_eq!(t.rot, s.floats::<3>("rot").unwrap(), "{tag} {name} rot");
+            assert_eq!(t.scale, s.floats::<3>("size").unwrap(), "{tag} {name} scale");
+            assert_eq!(i64::from(t.rotmode), s.int("rotmode").unwrap(), "{tag} {name} rotmode");
+            assert_eq!(t.data.0, s.ptr("data").unwrap(), "{tag} {name} data pointer");
+            if tag == "v503" {
+                assert!(matches!(ob.typed::<dna::Object>(), Some(Cow::Borrowed(_))), "{tag}: object copied");
+            }
+            objects += 1;
+        }
+        assert_eq!(objects, 9, "{tag}");
+        for me in f.ids(*b"ME") {
+            let t: dna::Mesh = me.typed_first().unwrap_or_else(|| panic!("{tag}: mesh not typed"));
+            let s = me.first().unwrap();
+            assert_eq!(i64::from(t.verts_num), s.int("totvert").unwrap(), "{tag} verts");
+            assert_eq!(i64::from(t.faces_num), s.int("totpoly").unwrap(), "{tag} faces");
+        }
+        // A block of another struct is not a mesh.
+        let ob = f.ids(*b"OB").next().unwrap();
+        assert!(ob.typed::<dna::Mesh>().is_none(), "{tag}");
+    }
+}
+
+/// The original's file, decompressed.
+fn original_bytes(tag: &str) -> Vec<u8> {
+    let raw = std::fs::read(path(tag)).unwrap();
+    if raw.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
+        zstd::stream::decode_all(raw.as_slice()).unwrap()
+    } else if raw.starts_with(&[0x1f, 0x8b]) {
+        let mut out = Vec::new();
+        flate2::read::MultiGzDecoder::new(raw.as_slice()).read_to_end(&mut out).unwrap();
+        out
+    } else {
+        raw
+    }
+}
+
+/// The uncompressed sizes of the frames in a seekable zstd file.
+fn frame_sizes(raw: &[u8]) -> Vec<u32> {
+    let n = raw.len();
+    let u32_at = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+    if n < 17 || u32_at(n - 4) != 0x8F92_EAB1 {
+        return Vec::new();
+    }
+    let frames = u32_at(n - 9) as usize;
+    let entry = if raw[n - 5] & 0x80 != 0 { 12 } else { 8 };
+    let start = n - 9 - frames * entry;
+    (0..frames).map(|i| u32_at(start + i * entry + 4)).collect()
+}
+
+/// Writing an opened file again gives the original's bytes, uncompressed, and the original's
+/// frames when compressed.
+#[test]
+fn rewriting_gives_the_originals_bytes() {
+    for tag in VERSIONS {
+        let f = BlendFile::open(path(tag)).unwrap();
+        let pieces = write_blocks(&f.header, file_blocks(&f, &|_| None));
+        let mut plain = Vec::new();
+        writefile::encode(&pieces, false, &mut plain).unwrap();
+        let original = original_bytes(tag);
+        // Everything up to the end block's header, which older versions filled differently.
+        let endb = if f.header.format_version == 1 { 32 } else { 24 };
+        assert_eq!(plain.len(), original.len(), "{tag}: size");
+        let n = plain.len() - endb;
+        if plain[..n] != original[..n] {
+            let at = plain.iter().zip(&original).position(|(a, b)| a != b).unwrap();
+            panic!("{tag}: rewrite differs from byte {at}");
+        }
+        assert_eq!(&plain[n..n + 4], b"ENDB", "{tag}");
+        // Compressed: the frames fall where the original's fall (for the version we port).
+        let raw = std::fs::read(path(tag)).unwrap();
+        let theirs = frame_sizes(&raw);
+        let ours: Vec<u32> = pieces.iter().map(|p| p.len() as u32).collect();
+        let mut zstd_out = Vec::new();
+        writefile::encode(&pieces, true, &mut zstd_out).unwrap();
+        eprintln!(
+            "{tag}: {} frames ({} in the original), compressed bytes {}",
+            ours.len(),
+            theirs.len(),
+            if zstd_out == raw { "identical to the original's" } else { "differ from the original's" }
+        );
+        if tag == "v503" {
+            assert_eq!(ours, theirs, "{tag}: frame sizes");
+        }
+        let back = BlendFile::from_bytes(zstd_out).unwrap();
+        assert_eq!(back.blocks().len(), f.blocks().len(), "{tag}");
+    }
+}
+
+/// Old files in the current DNA: every struct rebuilt, read back with nothing left to convert.
+#[test]
+fn upgraded_files_read_back_in_the_current_dna() {
+    for tag in VERSIONS {
+        let f = BlendFile::open(path(tag)).unwrap();
+        let (blocks, stats) = upgrade::upgraded_blocks(&f).unwrap();
+        let pieces = write_blocks(&upgrade::current_header(), blocks);
+        let mut out = Vec::new();
+        writefile::encode(&pieces, false, &mut out).unwrap();
+        let g = BlendFile::from_bytes(out).unwrap();
+        assert_eq!((g.header.version, g.subversion()), (503, 31), "{tag}");
+        assert_eq!(g.sdna_bytes(), dna::SDNA, "{tag}");
+        let plan = g.reconstruct().unwrap();
+        assert!(plan.compare.iter().all(|c| *c == Compare::Equal), "{tag}: a struct still differs");
+        for (a, b) in f.ids(*b"OB").zip(g.ids(*b"OB")) {
+            let (a, b) = (a.typed_first::<dna::Object>().unwrap(), b.typed_first::<dna::Object>().unwrap());
+            assert_eq!(dna::str_of(&a.id.name), dna::str_of(&b.id.name), "{tag}");
+            assert_eq!((a.loc, a.rot, a.scale), (b.loc, b.rot, b.scale), "{tag}");
+        }
+        if tag == "v503" {
+            assert_eq!((stats.rebuilt, stats.removed), (0, 0), "{tag}: {stats:?}");
+        } else {
+            assert!(stats.rebuilt > 0, "{tag}: {stats:?}");
+        }
+    }
+}
+
+/// A change made through a typed struct is written back: the edited object moves, every other
+/// block stays byte for byte as it was.
+#[test]
+fn typed_edits_are_written() {
+    let f = BlendFile::open(path("v503")).unwrap();
+    let cube =
+        f.ids(*b"OB").find(|b| dna::str_of(&b.typed_first::<dna::Object>().unwrap().id.name) == "OBCube").unwrap();
+    let mut ob: dna::Object = cube.typed_first().unwrap();
+    ob.loc = [1.5, -2.0, 3.25];
+    let edited = bytemuck::bytes_of(&ob).to_vec();
+    let index = cube.index;
+    let pieces = write_blocks(&f.header, file_blocks(&f, &|i| (i == index).then(|| edited.clone())));
+    let mut out = Vec::new();
+    writefile::encode(&pieces, true, &mut out).unwrap();
+    let g = BlendFile::from_bytes(out).unwrap();
+    assert_eq!(g.blocks().len(), f.blocks().len());
+    for i in 0..f.blocks().len() as u32 {
+        let (a, b) = (f.block(i).unwrap(), g.block(i).unwrap());
+        if i == index {
+            assert_eq!(b.typed_first::<dna::Object>().unwrap().loc, [1.5, -2.0, 3.25]);
+        } else {
+            assert_eq!(a.data(), b.data(), "block {i}");
+        }
+    }
+}
+
+/// Mesh attributes in `AttributeStorage`: `(domain, name, type)` sorted, and the generic layers
+/// still in the four `CustomData`.
+fn mesh_attributes(f: &BlendFile) -> Vec<(String, Vec<(i8, String, i16)>, usize)> {
+    let mut out = Vec::new();
+    for me in f.ids(*b"ME") {
+        let m: dna::Mesh = me.typed_first().unwrap();
+        let scope = me.index;
+        let mut attrs = Vec::new();
+        if let Some(b) = f.resolve(scope, m.attribute_storage.dna_attributes.0) {
+            for a in b.typed::<dna::Attribute>().unwrap().iter() {
+                let name = f.resolve(scope, a.name.0).map(|n| dna::str_of(n.data()).into_owned()).unwrap_or_default();
+                attrs.push((a.domain, name, a.data_type));
+            }
+        }
+        attrs.sort();
+        let mut generic_layers = 0;
+        for cd in [m.vert_data, m.edge_data, m.face_data, m.corner_data] {
+            if let Some(b) = f.resolve(scope, cd.layers.0) {
+                let layers = b.typed::<dna::CustomDataLayer>().unwrap();
+                generic_layers += layers
+                    .iter()
+                    .take(cd.totlayer as usize)
+                    .filter(|l| matches!(l.r#type, 10 | 11 | 12 | 17 | 20 | 22 | 24 | 45..=50 | 52))
+                    .count();
+            }
+        }
+        out.push((me.id_name(), attrs, generic_layers));
+    }
+    out.sort();
+    out
+}
+
+/// The same scene saved by 5.0 and 5.3: after our upgrade and the ported versioning, the 5.0
+/// file's meshes hold the same attributes as the original 5.3.1 wrote, and its scenes the values
+/// the ported steps set.
+#[test]
+fn versioning_5_0_meets_the_originals_5_3() {
+    use blenloader::bmain::Main;
+    let old = BlendFile::open(path("v500")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    blenloader::versioning::do_versions(&mut main);
+    let pieces = write_blocks(&upgrade::current_header(), main.blocks);
+    let mut out = Vec::new();
+    writefile::encode(&pieces, false, &mut out).unwrap();
+    let ours = BlendFile::from_bytes(out).unwrap();
+    let theirs = BlendFile::open(path("v503")).unwrap();
+    let (a, b) = (mesh_attributes(&ours), mesh_attributes(&theirs));
+    assert!(a.iter().all(|(_, _, generic)| *generic == 0), "generic layers left in CustomData: {a:?}");
+    assert_eq!(a, b, "mesh attributes");
+    let scene = |f: &BlendFile| f.ids(*b"SC").next().unwrap().typed_first::<dna::Scene>().unwrap();
+    let (s, t) = (scene(&ours), scene(&theirs));
+    assert_eq!(s.r.mode & (1 << 28), t.r.mode & (1 << 28), "R_SAVE_OUTPUT");
+    assert_eq!(s.r.scemode & (1 << 22), t.r.scemode & (1 << 22), "R_USE_TEXTURE_CACHE");
+    assert_eq!(s.r.anisotropic_filter, t.r.anisotropic_filter);
+    assert_eq!(s.eevee.direct_light_intensity, t.eevee.direct_light_intensity);
+}
