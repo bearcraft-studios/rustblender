@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenloader/intern/versioning_501.cc, versioning_502.cc and
-// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc, and
+// versioning_503.cc (v5.3.1), the order of the steps in `do_versions` of readfile.cc,
+// `seq::tool_settings_init`/`tool_settings_ensure` (sequencer/intern/sequencer.cc), and
 // `mesh_convert_customdata_to_storage` of source/blender/blenkernel/intern/
 // attribute_legacy_convert.cc with `CustomData_update_typemap` (customdata.cc) and
 // `BLI_uniquename_cb` (blenlib/intern/string_utils.cc).
@@ -61,6 +62,24 @@ const UNIFIED_PAINT_DEPRECATED: i32 = (1 << 0) | (1 << 1) | (1 << 6);
 const CURVE_TYPE_POLY: i8 = 1;
 /// `GP_MATERIAL_PLACEMENT_COUNT`.
 const GP_MATERIAL_PLACEMENT_COUNT: i32 = 0;
+/// `eSequencerSnapMode`, `eSequencerSnapFlag`, `eSeqRippleFlag` and the other defaults of
+/// `seq::tool_settings_init`.
+const SEQ_SNAP_TO_STRIPS: i16 = 1 << 0;
+const SEQ_SNAP_TO_CURRENT_FRAME: i16 = 1 << 1;
+const SEQ_SNAP_TO_STRIP_HOLD: i16 = 1 << 2;
+const SEQ_SNAP_TO_MARKERS: i16 = 1 << 3;
+const SEQ_SNAP_TO_PREVIEW_BORDERS: i16 = 1 << 4;
+const SEQ_SNAP_TO_PREVIEW_CENTER: i16 = 1 << 5;
+const SEQ_SNAP_TO_STRIPS_PREVIEW: i16 = 1 << 6;
+const SEQ_SNAP_TO_RETIMING: i16 = 1 << 7;
+const SEQ_SNAP_TO_FRAME_RANGE: i16 = 1 << 9;
+const SEQ_SNAP_TO_ALL_CHANNEL_STRIPS: i16 = 1 << 3;
+const SEQ_RIPPLE_ALL_CHANNELS: i32 = 1 << 0;
+const SEQ_RIPPLE_MARKERS: i32 = 1 << 1;
+const SEQ_RIPPLE_CLEAR_RANGES: i32 = 1 << 3;
+const SEQ_SCALE_TO_FIT: i32 = 0;
+const SEQ_OVERLAP_SHUFFLE: i32 = 2;
+const V3D_AROUND_CENTER_MEDIAN: i32 = 3;
 /// `eObjectMode` values used by the brush steps.
 const OB_MODE_SCULPT: i16 = 1 << 1;
 const OB_MODE_VERTEX_PAINT: i16 = 1 << 2;
@@ -153,6 +172,16 @@ fn do_versions_501(main: &mut Main<'_>) {
             mesh_convert_customdata_to_storage(main, me);
         }
     }
+    if !main.version_file_atleast(501, 20) {
+        // Snap to frame range was bit 8, now bit 9 (bit 8 is snap to increment).
+        const SEQ_SNAP_TO_FRAME_RANGE_OLD: i16 = 1 << 8;
+        each_sequencer_tool_settings(main, |t| {
+            if t.snap_mode & SEQ_SNAP_TO_FRAME_RANGE_OLD != 0 {
+                t.snap_mode &= !SEQ_SNAP_TO_FRAME_RANGE_OLD;
+                t.snap_mode |= SEQ_SNAP_TO_FRAME_RANGE;
+            }
+        });
+    }
     if !main.version_file_atleast(501, 25) {
         each_scene(main, |s| {
             s.eevee.direct_light_intensity = 1.0;
@@ -179,6 +208,9 @@ fn do_versions_502(main: &mut Main<'_>) {
         for br in brushes_with_gpencil_settings(main) {
             main.modify::<dna::Brush>(br, 0, |b| b.blend = 0);
         }
+    }
+    if !main.version_file_atleast(502, 6) {
+        each_sequencer_tool_settings(main, |t| t.snap_flag |= SEQ_SNAP_TO_ALL_CHANNEL_STRIPS);
     }
     if !main.version_file_atleast(502, 7) {
         each_scene(main, |s| s.r.anisotropic_filter = 2);
@@ -356,6 +388,11 @@ fn do_versions_503(main: &mut Main<'_>) {
     if !main.version_file_atleast(503, 24) {
         each_space::<dna::SpaceOutliner>(main, |s| s.flag &= !SO_EXPAND_ON_FOCUS);
     }
+    if !main.version_file_atleast(503, 26) {
+        each_sequencer_tool_settings(main, |t| {
+            t.ripple_flag = SEQ_RIPPLE_ALL_CHANNELS | SEQ_RIPPLE_MARKERS | SEQ_RIPPLE_CLEAR_RANGES;
+        });
+    }
 }
 
 /// The brushes whose grease pencil settings are read (`brush.gpencil_settings != nullptr`).
@@ -394,6 +431,48 @@ fn copy_curve_mapping(main: &mut Main<'_>, owner: usize, ptr: Ptr) -> Ptr {
         };
     }
     main.add_data(owner, &[mapping])
+}
+
+/// `seq::tool_settings_init`.
+fn sequencer_tool_settings_init() -> dna::SequencerToolSettings {
+    let mut t: dna::SequencerToolSettings = bytemuck::Zeroable::zeroed();
+    t.fit_method = SEQ_SCALE_TO_FIT;
+    t.snap_mode = SEQ_SNAP_TO_STRIPS
+        | SEQ_SNAP_TO_CURRENT_FRAME
+        | SEQ_SNAP_TO_STRIP_HOLD
+        | SEQ_SNAP_TO_MARKERS
+        | SEQ_SNAP_TO_RETIMING
+        | SEQ_SNAP_TO_PREVIEW_BORDERS
+        | SEQ_SNAP_TO_PREVIEW_CENTER
+        | SEQ_SNAP_TO_STRIPS_PREVIEW
+        | SEQ_SNAP_TO_FRAME_RANGE;
+    t.snap_flag = SEQ_SNAP_TO_ALL_CHANNEL_STRIPS;
+    t.snap_distance = 15;
+    t.overlap_mode = SEQ_OVERLAP_SHUFFLE;
+    t.ripple_flag = SEQ_RIPPLE_ALL_CHANNELS | SEQ_RIPPLE_MARKERS | SEQ_RIPPLE_CLEAR_RANGES;
+    t.pivot_point = V3D_AROUND_CENTER_MEDIAN;
+    t
+}
+
+/// Runs `f` on every scene's sequencer tool settings, made first where missing
+/// (`seq::tool_settings_ensure`).
+fn each_sequencer_tool_settings(main: &mut Main<'_>, f: impl Fn(&mut dna::SequencerToolSettings)) {
+    for sc in main.ids(*b"SC") {
+        let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+        let Some(ts_block) = main.resolve(sc, scene.toolsettings) else { continue };
+        let Some(ts) = main.get::<dna::ToolSettings>(ts_block, 0) else { continue };
+        let seq = match main.resolve(sc, ts.sequencer_tool_settings) {
+            Some(b) => Some(b),
+            None => {
+                let ptr = main.add_data(sc, &[sequencer_tool_settings_init()]);
+                main.modify::<dna::ToolSettings>(ts_block, 0, |t| t.sequencer_tool_settings = ptr);
+                main.resolve(sc, ptr)
+            }
+        };
+        if let Some(b) = seq {
+            main.modify::<dna::SequencerToolSettings>(b, 0, &f);
+        }
+    }
 }
 
 /// Runs `f` on every brush.
