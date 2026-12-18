@@ -379,9 +379,7 @@ fn each_space_regions<T: DnaStruct>(main: &mut Main<'_>, mut f: impl FnMut(&mut 
 fn region_list(main: &Main<'_>, list: RegionList) -> Option<dna::ListBase> {
     match list {
         RegionList::Area(a) => main.get::<dna::ScrArea>(a, 0).map(|a| a.regionbase),
-        RegionList::Space(s) => {
-            main.get::<dna::SpaceLink>(s, 0).or_else(|| space_link_of(main, s)).map(|s| s.regionbase)
-        }
+        RegionList::Space(s) => space_link_of(main, s).map(|s| s.regionbase),
     }
 }
 
