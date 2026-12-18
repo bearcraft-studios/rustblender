@@ -5,7 +5,8 @@
 //
 // Ported from source/blender/makesdna/intern/dna_genfile.cc and dna_utils.cc (v5.3.1): decoding
 // the `DNA1` block (the file's own description of every struct it holds) and the member layout
-// rules (pointer and array sizes, member name stripping).
+// rules (pointer and array sizes, member name stripping). The parser and generator (`makesdna`)
+// and the reconstruct steps are in their own modules.
 
 //! The structure DNA ("SDNA") of a .blend file.
 //!
@@ -15,6 +16,10 @@
 //!
 //! Member names are the file's *static* names (the original keeps renamed members under their
 //! old names on disk, e.g. `Mesh.totvert` for what the code calls `verts_num`).
+
+pub mod generate;
+pub mod genfile;
+pub mod parse;
 
 use rustc_hash::FxHashMap;
 use std::fmt;
@@ -106,6 +111,13 @@ impl Struct {
     pub fn member(&self, name: &str) -> Option<&Member> {
         self.by_name.get(name).and_then(|&i| self.members.get(i))
     }
+
+    pub(crate) fn rebuild_member_index(&mut self) {
+        self.by_name.clear();
+        for (i, m) in self.members.iter().enumerate() {
+            self.by_name.entry(m.name.clone()).or_insert(i);
+        }
+    }
 }
 
 /// A decoded SDNA table.
@@ -120,27 +132,63 @@ pub struct Sdna {
     struct_by_type: Vec<Option<usize>>,
 }
 
-/// `DNA_elem_id_strip`: the identifier part of a member name.
-#[must_use]
-pub fn strip_member_name(full: &str) -> &str {
-    let s = full.trim_start_matches(['*', '(']);
-    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
-    s.get(..end).unwrap_or(s)
+fn is_identifier(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
 }
 
-/// `DNA_elem_array_size`: the product of all `[N]` in a member name.
+/// `DNA_member_id_offset_start`: where the identifier starts in a full member name.
+#[must_use]
+pub fn member_id_offset(full: &str) -> usize {
+    full.bytes().position(is_identifier).unwrap_or(full.len())
+}
+
+/// `DNA_member_id_string_ref`: the identifier part of a full member name (`"co"` for
+/// `"co[3]"`, `"next"` for `"*next"`, `"func"` for `"(*func)()"`).
+#[must_use]
+pub fn member_id(full: &str) -> &str {
+    let rest = full.get(member_id_offset(full)..).unwrap_or("");
+    let len = rest.bytes().position(|c| !is_identifier(c)).unwrap_or(rest.len());
+    rest.get(..len).unwrap_or(rest)
+}
+
+/// The identifier part of a member name (same as [`member_id`]).
+#[must_use]
+pub fn strip_member_name(full: &str) -> &str {
+    member_id(full)
+}
+
+/// `DNA_member_array_num`: the product of all `[N]` in a member name (1 when there are none).
+#[must_use]
+pub fn member_array_num(full: &str) -> i64 {
+    let mut result: i64 = 1;
+    let mut current: i64 = 0;
+    for c in full.bytes() {
+        match c {
+            b'[' => current = 0,
+            b']' => result = result.saturating_mul(current),
+            b'0'..=b'9' => current = current.saturating_mul(10).saturating_add(i64::from(c - b'0')),
+            _ => {}
+        }
+    }
+    result
+}
+
+/// The product of all `[N]` in a member name, as a count.
 #[must_use]
 pub fn array_len(full: &str) -> usize {
-    let mut len = 1usize;
-    let mut rest = full;
-    while let Some(open) = rest.find('[') {
-        let after = rest.get(open + 1..).unwrap_or("");
-        let Some(close) = after.find(']') else { break };
-        let n: usize = after.get(..close).and_then(|s| s.trim().parse().ok()).unwrap_or(1);
-        len = len.saturating_mul(n);
-        rest = after.get(close + 1..).unwrap_or("");
+    usize::try_from(member_array_num(full)).unwrap_or(0)
+}
+
+/// `DNA_struct_rename_legacy_hack_static_from_alias`: three structs are known under their old
+/// names whatever a file stores (never add to these).
+#[must_use]
+pub fn legacy_static_from_alias(name: &str) -> &str {
+    match name {
+        "bScreen" => "Screen",
+        "Collection" => "Group",
+        "CollectionObject" => "GroupObject",
+        other => other,
     }
-    len
 }
 
 struct Cursor<'a> {
@@ -203,7 +251,7 @@ impl Sdna {
         let types_num = c.count()?;
         let mut types = Vec::with_capacity(types_num.min(1 << 20));
         for _ in 0..types_num {
-            types.push(c.cstr()?.to_owned());
+            types.push(legacy_static_from_alias(c.cstr()?).to_owned());
         }
         c.align4();
         c.tag(b"TLEN")?;
@@ -265,14 +313,23 @@ impl Sdna {
         Ok(Self { pointer_size, types, type_sizes, structs, struct_by_name, struct_by_type })
     }
 
+    /// The struct of a name (the code's name or the one stored in files for the three structs
+    /// of [`legacy_static_from_alias`]).
     #[must_use]
     pub fn struct_by_name(&self, name: &str) -> Option<&Struct> {
-        self.struct_by_name.get(name).and_then(|&i| self.structs.get(i))
+        self.struct_index_by_name(name).and_then(|i| self.structs.get(i))
     }
 
     #[must_use]
     pub fn struct_index_by_name(&self, name: &str) -> Option<usize> {
-        self.struct_by_name.get(name).copied()
+        self.struct_by_name.get(legacy_static_from_alias(name)).copied()
+    }
+
+    pub(crate) fn rebuild_name_index(&mut self) {
+        self.struct_by_name.clear();
+        for (i, st) in self.structs.iter().enumerate() {
+            self.struct_by_name.insert(st.name.clone(), i);
+        }
     }
 
     /// The struct describing a type index, when the type is a struct.
@@ -299,6 +356,8 @@ mod tests {
         assert_eq!(strip_member_name("**mat"), "mat");
         assert_eq!(array_len("mat[4][4]"), 16);
         assert_eq!(array_len("name"), 1);
+        assert_eq!(member_id("*ptrs[2]"), "ptrs");
+        assert_eq!(member_id_offset("(*func)()"), 2);
     }
 
     /// A hand-made table: `struct Pair { int a; float *b; short c[3]; }`.
