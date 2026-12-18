@@ -32,6 +32,9 @@ SKIP = {
     "rna_type", "session_uid", "is_evaluated", "original", "is_runtime_data", "is_editmode",
     "pixels", "bindcode", "has_data", "is_dirty", "preview", "is_missing", "library_weak_reference",
     "depsgraph", "evaluated_depsgraph_get", "bound_box", "users", "use_extra_user",
+    # The file browser's system bookmarks: made at run time from the system and the folder the
+    # file was opened from.
+    "system_bookmarks",
     # Mesh element collections: covered by the attribute hashes below.
     "vertices", "edges", "polygons", "loops", "loop_triangles", "loop_triangle_polygons",
     "polygon_normals", "vertex_normals", "corner_normals", "normals_domain",
@@ -134,8 +137,11 @@ def walk(out, path, obj, depth, seen):
         for key, member, width in (("edges", "vertices", 2), ("loops", "vertex_index", 1), ("polygons", "loop_start", 1)):
             seq = getattr(obj, key)
             buf = [0] * (len(seq) * width)
-            seq.foreach_get(member, buf)
-            out["%s.%s.%s" % (path, key, member)] = hash_floats([float(x) for x in buf])
+            try:
+                seq.foreach_get(member, buf)
+                out["%s.%s.%s" % (path, key, member)] = hash_floats([float(x) for x in buf])
+            except (TypeError, RuntimeError):
+                out["%s.%s.%s" % (path, key, member)] = "<unreadable>"
         attribute_digest(out, path + ".attributes", obj.attributes)
     skip = TYPE_SKIP.get(type(obj).__name__, ())
     for prop in obj.bl_rna.properties:
@@ -197,7 +203,10 @@ def digest_file():
         out["data.%s.len" % coll_name] = len(ids)
         for idb in ids:
             path = 'data.%s["%s"]' % (coll_name, idb.name_full)
-            walk(out, path, idb, 0, set())
+            try:
+                walk(out, path, idb, 0, set())
+            except Exception as e:  # noqa: BLE001 - a data-block that fails to read is a result
+                out[path + ".<error>"] = type(e).__name__
     return out
 
 

@@ -99,7 +99,8 @@ fn each_tool_settings(main: &mut Main<'_>, f: impl Fn(&mut dna::ToolSettings)) {
 /// : bmain->screens) for (ScrArea &area : screen.areabase) for (SpaceLink &sl : area.spacedata)
 /// if (sl.spacetype == ...)`: the space's struct type says its kind).
 fn each_space<T: DnaStruct>(main: &mut Main<'_>, f: impl Fn(&mut T)) {
-    for sr in main.ids(*b"SR") {
+    // Screens are written with the block code `ID_SCRN` ("SN"), not their ID code "SR".
+    for sr in main.ids(*b"SN") {
         let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
         for area in main.list(sr, screen.areabase.first_) {
             let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
