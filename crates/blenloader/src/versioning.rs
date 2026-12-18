@@ -279,7 +279,7 @@ fn legacy_socket_value(main: &mut Main<'_>, owner: usize, sock: usize) {
     // The buffer as the `_404` struct reads it (short buffers read as zeros past their end).
     let mut raw = main.data(block).to_vec();
     raw.resize(raw.len().max(1032), 0);
-    let word = |o: usize| raw.get(o..o + 4).and_then(|b| b.try_into().ok()).map_or([0; 4], |b: [u8; 4]| b);
+    let word = |o: usize| raw.get(o..o + 4).and_then(|b| <[u8; 4]>::try_from(b).ok()).unwrap_or([0; 4]);
     let int = |o: usize| i32::from_le_bytes(word(o));
     let float = |o: usize| f32::from_le_bytes(word(o));
     let ptr = |o: usize| Ptr(raw.get(o..o + 8).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes));
@@ -1347,9 +1347,10 @@ fn mesh_automasking_defaults() -> dna::MeshAutomaskingSettings {
     s.boundary_edges_propagation_steps = 1;
     s.cavity_blur_steps = 2;
     s.cavity_factor = 0.5;
-    s.start_normal_limit = 0.349_065_85;
+    // The header's `0.34906585f` (20 degrees) and `1.570796` (90 degrees), bit for bit.
+    s.start_normal_limit = f32::from_bits(0x3EB2_B8C2);
     s.start_normal_falloff = 0.25;
-    s.view_normal_limit = 1.570_796;
+    s.view_normal_limit = f32::from_bits(0x3FC9_0FD8);
     s.view_normal_falloff = 0.25;
     s
 }
