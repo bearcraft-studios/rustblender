@@ -379,7 +379,10 @@ fn workspace_relations_name_their_windows() {
         .collect();
     let relations: Vec<i32> = all(dna::WorkSpaceDataRelation::SDNA_INDEX)
         .iter()
-        .map(|d| bytemuck::pod_read_unaligned::<dna::WorkSpaceDataRelation>(d).parentid)
+        .map(|d| {
+            bytemuck::pod_read_unaligned::<dna::WorkSpaceDataRelation>(&d[..size_of::<dna::WorkSpaceDataRelation>()])
+                .parentid
+        })
         .collect();
     assert!(!winids.is_empty() && relations.len() >= 5, "{winids:?} {relations:?}");
     assert!(relations.iter().all(|id| winids.contains(id)), "{winids:?} {relations:?}");
