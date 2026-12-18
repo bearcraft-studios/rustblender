@@ -13,6 +13,8 @@ name = "blenkernel"
 [dependencies]
 blenlib.workspace = true
 blenloader.workspace = true
+dna.workspace = true
+bytemuck.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
