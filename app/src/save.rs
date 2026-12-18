@@ -55,7 +55,7 @@ pub fn save_file(
             s.raw,
             if do_versioning { "versioned" } else { "not versioned" }
         );
-        (upgrade::current_header(), main.blocks, note)
+        (upgrade::current_header(), main.into_blocks(), note)
     } else {
         (file.header, file_blocks(&file, &|_| None), String::from("as it was"))
     };

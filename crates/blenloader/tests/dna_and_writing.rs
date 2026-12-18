@@ -290,7 +290,7 @@ fn versioning_5_0_meets_the_originals_5_3() {
     let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
     let mut main = Main::new(old.header.version, old.subversion(), blocks);
     blenloader::versioning::do_versions(&mut main);
-    let pieces = write_blocks(&upgrade::current_header(), main.blocks);
+    let pieces = write_blocks(&upgrade::current_header(), main.into_blocks());
     let mut out = Vec::new();
     writefile::encode(&pieces, false, &mut out).unwrap();
     let ours = BlendFile::from_bytes(out).unwrap();

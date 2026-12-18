@@ -109,6 +109,14 @@ const OB_CAMERA: i16 = 11;
 const CAMERA_SENSOR_FIT_AUTO: i32 = 0;
 const CAMERA_SENSOR_FIT_HOR: i32 = 1;
 const CAMERA_SENSOR_FIT_VERT: i32 = 2;
+/// `eNodeTreeType`, `NTREE_VIEWER_BORDER` and the legacy node types the node steps look for.
+const NTREE_SHADER: i32 = 0;
+const NTREE_COMPOSIT: i32 = 1;
+const NTREE_VIEWER_BORDER: i32 = 1 << 4;
+const CMP_NODE_VIEWER: i16 = 201;
+const CMP_NODE_MOVIEDISTORTION: i16 = 265;
+const SH_NODE_RAYCAST: i16 = 718;
+const FN_NODE_INPUT_VECTOR: i16 = 1207;
 
 /// `do_versions`: the ported steps, in the original's order: every version's steps, then the
 /// steps that run after linking (`do_versions_after_linking`).
@@ -152,6 +160,41 @@ fn each_space<T: DnaStruct>(main: &mut Main<'_>, f: impl Fn(&mut T)) {
     }
 }
 
+/// `FOREACH_NODETREE`: every node tree as (the ID whose blocks hold it, its block), the node
+/// groups first, then the trees embedded in scenes, materials, textures, lights, worlds and line
+/// styles.
+fn node_trees(main: &Main<'_>) -> Vec<(usize, usize)> {
+    fn embedded<T: DnaStruct>(main: &Main<'_>, code: [u8; 2], tree: impl Fn(&T) -> Ptr, out: &mut Vec<(usize, usize)>) {
+        for id in main.ids(code) {
+            if let Some(t) = main.get::<T>(id, 0).and_then(|v| main.resolve(id, tree(&v))) {
+                out.push((id, t));
+            }
+        }
+    }
+    let mut out: Vec<(usize, usize)> = main.ids(*b"NT").into_iter().map(|nt| (nt, nt)).collect();
+    embedded::<dna::Scene>(main, *b"SC", |v| v.nodetree, &mut out);
+    embedded::<dna::Material>(main, *b"MA", |v| v.nodetree, &mut out);
+    embedded::<dna::Tex>(main, *b"TE", |v| v.nodetree, &mut out);
+    embedded::<dna::Light>(main, *b"LA", |v| v.nodetree, &mut out);
+    embedded::<dna::World>(main, *b"WO", |v| v.nodetree, &mut out);
+    embedded::<dna::FreestyleLineStyle>(main, *b"LS", |v| v.nodetree, &mut out);
+    out
+}
+
+/// Runs `f` on every node (its block, in its owner's scope) of every node tree of type
+/// `tree_type` (any type for `None`).
+fn each_node(main: &mut Main<'_>, tree_type: Option<i32>, mut f: impl FnMut(&mut Main<'_>, usize, usize)) {
+    for (owner, tree) in node_trees(main) {
+        let Some(t) = main.get::<dna::bNodeTree>(tree, 0) else { continue };
+        if tree_type.is_some_and(|want| t.r#type != want) {
+            continue;
+        }
+        for node in main.list(owner, t.nodes.first_) {
+            f(main, owner, node);
+        }
+    }
+}
+
 /// `blo_do_versions_501`.
 fn do_versions_501(main: &mut Main<'_>) {
     if !main.version_file_atleast(501, 7) {
@@ -189,6 +232,15 @@ fn do_versions_501(main: &mut Main<'_>) {
             }
         });
     }
+    if !main.version_file_atleast(501, 17) {
+        each_node(main, Some(NTREE_COMPOSIT), |main, _, node| {
+            main.modify::<dna::bNode>(node, 0, |n| {
+                if n.type_legacy == CMP_NODE_MOVIEDISTORTION {
+                    n.storage = Ptr::NULL;
+                }
+            });
+        });
+    }
     if !main.version_file_atleast(501, 19) {
         for me in main.ids(*b"ME") {
             mesh_convert_customdata_to_storage(main, me);
@@ -203,6 +255,16 @@ fn do_versions_501(main: &mut Main<'_>) {
                 t.snap_mode |= SEQ_SNAP_TO_FRAME_RANGE;
             }
         });
+    }
+    if !main.version_file_atleast(501, 24) {
+        // The "Viewer Region" option left the interface.
+        for (_, tree) in node_trees(main) {
+            main.modify::<dna::bNodeTree>(tree, 0, |t| {
+                if t.r#type == NTREE_COMPOSIT {
+                    t.flag &= !NTREE_VIEWER_BORDER;
+                }
+            });
+        }
     }
     if !main.version_file_atleast(501, 25) {
         each_scene(main, |s| {
@@ -230,6 +292,20 @@ fn do_versions_502(main: &mut Main<'_>) {
         for br in brushes_with_gpencil_settings(main) {
             main.modify::<dna::Brush>(br, 0, |b| b.blend = 0);
         }
+    }
+    if !main.version_file_atleast(502, 5) {
+        each_node(main, None, |main, owner, node| {
+            let Some(n) = main.get::<dna::bNode>(node, 0) else { return };
+            if n.type_legacy != FN_NODE_INPUT_VECTOR {
+                return;
+            }
+            if let Some(storage) = main.resolve(owner, n.storage) {
+                main.modify::<dna::NodeInputVector>(storage, 0, |d| {
+                    d.vector[3] = 0.0;
+                    d.dimensions = 3;
+                });
+            }
+        });
     }
     if !main.version_file_atleast(502, 6) {
         each_sequencer_tool_settings(main, |t| t.snap_flag |= SEQ_SNAP_TO_ALL_CHANNEL_STRIPS);
@@ -343,6 +419,25 @@ fn do_versions_502(main: &mut Main<'_>) {
             g.random_saturation_factor = 0.0;
             g.random_value_factor = 0.0;
             g.random_noise_scale = 1.0;
+        });
+    }
+    if !main.version_file_atleast(502, 23) {
+        // The Viewer node's ID is no longer set to the Viewer image.
+        each_node(main, Some(NTREE_COMPOSIT), |main, _, node| {
+            main.modify::<dna::bNode>(node, 0, |n| {
+                if n.type_legacy == CMP_NODE_VIEWER {
+                    n.id = Ptr::NULL;
+                }
+            });
+        });
+    }
+    if !main.version_file_atleast(502, 24) {
+        each_node(main, Some(NTREE_SHADER), |main, owner, node| {
+            let Some(n) = main.get::<dna::bNode>(node, 0) else { return };
+            if n.type_legacy == SH_NODE_RAYCAST && main.resolve(owner, n.storage).is_none() {
+                let ptr = main.add_data(owner, &[<dna::NodeShaderRaycast as bytemuck::Zeroable>::zeroed()]);
+                main.modify::<dna::bNode>(node, 0, |n| n.storage = ptr);
+            }
         });
     }
     if !main.version_file_atleast(502, 25) {

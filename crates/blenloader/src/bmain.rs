@@ -9,8 +9,12 @@
 //! `DATA` blocks it owns (its scope); pointers are the addresses blocks were written at, so
 //! following one is finding the block with that address in the scope, as the reader does.
 //! Versioning steps read and change typed structs ([`Main::get`], [`Main::modify`]), walk
-//! `ListBase`s ([`Main::list`]) and add data ([`Main::add_data`]); writing the blocks out gives a
-//! current file.
+//! `ListBase`s ([`Main::list`]) and add data ([`Main::add_data`]); writing the blocks out
+//! ([`Main::into_blocks`]) gives a current file.
+//!
+//! Block indices never change while versioning: added blocks go at the end, remember their
+//! owner, and take their place after the owner's scope only in [`Main::into_blocks`], so a step
+//! may add data while it walks indices it collected before.
 
 use crate::writefile::BlockOut;
 use dna::{DnaStruct, Ptr};
@@ -22,6 +26,10 @@ pub struct Main<'a> {
     pub versionfile: u32,
     pub subversionfile: i32,
     pub blocks: Vec<BlockOut<'a>>,
+    /// The number of blocks read from the file; blocks from here on were added.
+    read: usize,
+    /// The owner (ID block) of each added block, in order.
+    added_owner: Vec<usize>,
     /// Next address handed to new data (above every address in the file).
     next_address: u64,
 }
@@ -30,7 +38,39 @@ impl<'a> Main<'a> {
     #[must_use]
     pub fn new(versionfile: u32, subversionfile: i32, blocks: Vec<BlockOut<'a>>) -> Main<'a> {
         let top = blocks.iter().map(|b| b.old).max().unwrap_or(0);
-        Main { versionfile, subversionfile, blocks, next_address: (top | 0xF) + 1 }
+        let read = blocks.len();
+        Main { versionfile, subversionfile, blocks, read, added_owner: Vec::new(), next_address: (top | 0xF) + 1 }
+    }
+
+    /// The blocks in file order: each added block after its owner's scope, in the order added.
+    #[must_use]
+    pub fn into_blocks(self) -> Vec<BlockOut<'a>> {
+        let Main { blocks, read, added_owner, .. } = self;
+        let mut added: Vec<Vec<BlockOut<'a>>> = Vec::new();
+        added.resize_with(read, Vec::new);
+        let mut blocks = blocks.into_iter();
+        let mut out: Vec<BlockOut<'a>> = blocks.by_ref().take(read).collect();
+        for (b, owner) in blocks.zip(added_owner) {
+            if let Some(list) = added.get_mut(owner) {
+                list.push(b);
+            }
+        }
+        // Each owner's scope ends before the next block that is not `DATA`.
+        let mut result = Vec::with_capacity(out.len() + added.iter().map(Vec::len).sum::<usize>());
+        let mut current: Option<usize> = None;
+        for (i, b) in out.drain(..).enumerate() {
+            if &b.code != b"DATA" {
+                if let Some(list) = current.and_then(|o| added.get_mut(o)) {
+                    result.append(list);
+                }
+                current = Some(i);
+            }
+            result.push(b);
+        }
+        if let Some(list) = current.and_then(|o| added.get_mut(o)) {
+            result.append(list);
+        }
+        result
     }
 
     /// `MAIN_VERSION_FILE_ATLEAST`.
@@ -49,22 +89,32 @@ impl<'a> Main<'a> {
     /// The ID block owning block `i` (itself for an ID or other top-level block).
     #[must_use]
     pub fn owner(&self, i: usize) -> usize {
-        (0..=i.min(self.blocks.len().saturating_sub(1)))
+        if let Some(&o) = i.checked_sub(self.read).and_then(|k| self.added_owner.get(k)) {
+            return o;
+        }
+        (0..=i.min(self.read.saturating_sub(1)))
             .rev()
             .find(|&k| self.blocks.get(k).is_some_and(|b| &b.code != b"DATA"))
             .unwrap_or(0)
     }
 
-    /// The block range of an ID's scope: the ID block and the `DATA` blocks after it.
+    /// The block range of an ID's scope as read: the ID block and the `DATA` blocks after it
+    /// (blocks added to it are at the end, see [`Main::added_to`]).
     fn scope(&self, owner: usize) -> std::ops::Range<usize> {
         let end = self
             .blocks
             .iter()
+            .take(self.read)
             .enumerate()
             .skip(owner + 1)
             .find(|(_, b)| &b.code != b"DATA")
-            .map_or(self.blocks.len(), |(k, _)| k);
+            .map_or(self.read, |(k, _)| k);
         owner..end
+    }
+
+    /// The indices of the blocks added to `owner`'s scope.
+    fn added_to(&self, owner: usize) -> impl Iterator<Item = usize> + '_ {
+        self.added_owner.iter().enumerate().filter(move |&(_, &o)| o == owner).map(|(k, _)| self.read + k)
     }
 
     /// The block a pointer written in `owner`'s scope points at: in the scope first, then among
@@ -74,7 +124,8 @@ impl<'a> Main<'a> {
         if ptr.is_null() {
             return None;
         }
-        self.scope(owner).rev().find(|&k| self.blocks.get(k).is_some_and(|b| b.old == ptr.0)).or_else(|| {
+        let here = |k: &usize| self.blocks.get(*k).is_some_and(|b| b.old == ptr.0);
+        self.scope(owner).rev().find(here).or_else(|| self.added_to(owner).find(here)).or_else(|| {
             self.blocks.iter().position(|b| b.old == ptr.0 && b.code[2] == 0 && b.code[3] == 0 && b.code[0] != 0)
         })
     }
@@ -139,10 +190,12 @@ impl<'a> Main<'a> {
     }
 
     fn add_block(&mut self, owner: usize, sdna_index: u32, nr: usize, data: Vec<u8>) -> Ptr {
-        let at = self.scope(owner).end;
+        // Data added to added data belongs to the same ID.
+        let owner = self.owner(owner);
         let old = self.next_address;
         self.next_address += 16 * (data.len() as u64 / 16 + 1);
-        self.blocks.insert(at, BlockOut { code: *b"DATA", sdna_index, old, nr, data: Cow::Owned(data) });
+        self.blocks.push(BlockOut { code: *b"DATA", sdna_index, old, nr, data: Cow::Owned(data) });
+        self.added_owner.push(owner);
         Ptr(old)
     }
 
@@ -170,5 +223,42 @@ impl<'a> Main<'a> {
     #[must_use]
     pub fn data(&self, i: usize) -> &[u8] {
         self.blocks.get(i).map_or(&[] as &[u8], |b| &*b.data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(code: &[u8; 4], old: u64) -> BlockOut<'static> {
+        BlockOut { code: *code, sdna_index: 0, old, nr: 1, data: Cow::Owned(vec![0; 8]) }
+    }
+
+    /// Adding data to one ID leaves every index where it was; the written order puts the new
+    /// blocks at the end of their owners' scopes.
+    #[test]
+    fn added_blocks_keep_indices_and_join_their_owners() {
+        let blocks = vec![
+            block(b"GLOB", 0x10),
+            block(b"SC\0\0", 0x100),
+            block(b"DATA", 0x110),
+            block(b"SC\0\0", 0x200),
+            block(b"DATA", 0x210),
+            block(b"DNA1", 0),
+        ];
+        let mut main = Main::new(503, 0, blocks);
+        let scenes = main.ids(*b"SC");
+        assert_eq!(scenes, [1, 3]);
+        let a = main.add_raw(1, vec![1; 4]);
+        let b = main.add_raw(3, vec![2; 4]);
+        let a2 = main.add_raw(1, vec![3; 4]);
+        // Data added under added data goes to the same ID.
+        let a3 = main.add_raw(main.resolve(1, a).unwrap(), vec![4; 4]);
+        assert_eq!(main.ids(*b"SC"), scenes, "indices moved");
+        assert_eq!(main.resolve(1, a).map(|i| main.owner(i)), Some(1));
+        assert_eq!(main.resolve(3, b).map(|i| main.owner(i)), Some(3));
+        assert!(main.resolve(1, b).is_none(), "another scope's data");
+        let order: Vec<u64> = main.into_blocks().iter().map(|b| b.old).collect();
+        assert_eq!(order, [0x10, 0x100, 0x110, a.0, a2.0, a3.0, 0x200, 0x210, b.0, 0]);
     }
 }
