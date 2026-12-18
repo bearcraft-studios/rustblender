@@ -8,7 +8,8 @@
 
 pub mod engine;
 pub mod extract;
+pub mod pipeline_cache;
 pub mod studiolight;
 pub mod theme;
 
-pub use engine::{FrameSettings, Gpu, GpuScene, Renderer};
+pub use engine::{FrameSettings, Gpu, GpuScene, GpuStart, Renderer};

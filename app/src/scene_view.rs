@@ -8,8 +8,9 @@ use crate::image::write_png;
 use blenkernel::view3d::{self, RV3D_CAMOB, RV3D_PERSP, ViewSetup};
 use blenkernel::{DisplayScene, Mesh};
 use blenloader::BlendFile;
+use draw::engine::GpuStart;
 use draw::engine::Offscreen;
-use draw::{FrameSettings, Gpu, GpuScene, Renderer};
+use draw::{FrameSettings, GpuScene};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -64,16 +65,18 @@ fn parse_size(s: &str) -> Option<(u32, u32)> {
 
 pub fn render(path: &Path, out: &Path, size: Option<&str>, camera: bool) -> Result<(), String> {
     let t0 = Instant::now();
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    // The GPU comes up on another thread while the file opens.
+    let start = GpuStart::headless(format, crate::cache_dir());
     let file = BlendFile::open(path).map_err(|e| e.to_string())?;
     let scene = DisplayScene::read(&file);
     let view = choose_view(&file, &scene, camera);
     let (w, h) = size.and_then(parse_size).unwrap_or((view.size[0].max(1), view.size[1].max(1)));
     let opened = t0.elapsed();
-    let gpu = Gpu::headless()?;
+    let (gpu, mut renderer) = start.wait()?;
+    let gpu_ready = t0.elapsed();
     let t1 = Instant::now();
     let gpu_scene = GpuScene::build(&gpu, &file, &scene)?;
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = Renderer::new(&gpu, format);
     let target = Offscreen::new(&gpu, w, h, format);
     let frame = frame_settings(&view, &scene, camera, w, h);
     renderer.render(&gpu, &gpu_scene, &frame, &target.view, w, h);
@@ -93,8 +96,9 @@ pub fn render(path: &Path, out: &Path, size: Option<&str>, camera: bool) -> Resu
         gpu.describe()
     );
     println!(
-        "open {:.1} ms, meshes read {:.1} ms, extract {:.1} ms, upload {:.1} ms, first frame and read back {:.1} ms -> {}",
+        "open {:.1} ms (GPU ready at {:.1} ms, started beside it), meshes read {:.1} ms, extract {:.1} ms, upload {:.1} ms, first frame and read back {:.1} ms -> {}",
         opened.as_secs_f64() * 1e3,
+        gpu_ready.as_secs_f64() * 1e3,
         s.read.as_secs_f64() * 1e3,
         s.extract.as_secs_f64() * 1e3,
         s.upload.as_secs_f64() * 1e3,

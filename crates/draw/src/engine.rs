@@ -6,6 +6,7 @@
 //! (solid shading, floor grid, outlines and output).
 
 use crate::extract::{MeshBatch, Vertex, extract};
+use crate::pipeline_cache::DiskPipelineCache;
 use crate::studiolight::{self, StudioLight};
 use crate::theme;
 use blenkernel::material::MaterialDisplay;
@@ -17,6 +18,7 @@ use bytemuck::{Pod, Zeroable};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
@@ -27,6 +29,20 @@ pub struct Gpu {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Compiled pipelines kept on disk between starts (Vulkan only), when a folder was given.
+    pub pipeline_cache: Option<DiskPipelineCache>,
+    /// How long bringing the device up took.
+    pub start: GpuStartTimings,
+}
+
+/// The steps of bringing a GPU device up.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GpuStartTimings {
+    pub instance: Duration,
+    pub adapter: Duration,
+    pub device: Duration,
+    /// Loading the pipeline cache from disk.
+    pub cache: Duration,
 }
 
 impl Gpu {
@@ -34,17 +50,23 @@ impl Gpu {
     /// otherwise one backend is brought up at a time, in order of preference, so start-up pays
     /// for one driver, not every driver on the machine.
     pub fn headless() -> Result<Gpu, String> {
+        Gpu::headless_cached(None)
+    }
+
+    /// As [`Gpu::headless`], with compiled pipelines cached in `cache_dir` between starts.
+    pub fn headless_cached(cache_dir: Option<&Path>) -> Result<Gpu, String> {
+        let t = Instant::now();
         if std::env::var_os("WGPU_BACKEND").is_some() {
-            return Gpu::create(
-                wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env()),
-                None,
-            );
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+            return Gpu::create(instance, None, cache_dir, t.elapsed());
         }
         let mut last = String::from("no GPU backend");
         for backends in [wgpu::Backends::VULKAN, wgpu::Backends::METAL, wgpu::Backends::DX12, wgpu::Backends::GL] {
+            let t = Instant::now();
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
             desc.backends = backends;
-            match Gpu::create(wgpu::Instance::new(desc), None) {
+            let instance = wgpu::Instance::new(desc);
+            match Gpu::create(instance, None, cache_dir, t.elapsed()) {
                 Ok(gpu) => return Ok(gpu),
                 Err(e) => last = e,
             }
@@ -54,10 +76,25 @@ impl Gpu {
 
     /// A device that can draw into `surface`, made from `instance`.
     pub fn for_surface(instance: wgpu::Instance, surface: &wgpu::Surface<'_>) -> Result<Gpu, String> {
-        Gpu::create(instance, Some(surface))
+        Gpu::create(instance, Some(surface), None, Duration::ZERO)
     }
 
-    fn create(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Gpu, String> {
+    /// As [`Gpu::for_surface`], with compiled pipelines cached in `cache_dir` between starts.
+    pub fn for_surface_cached(
+        instance: wgpu::Instance,
+        surface: &wgpu::Surface<'_>,
+        cache_dir: Option<&Path>,
+    ) -> Result<Gpu, String> {
+        Gpu::create(instance, Some(surface), cache_dir, Duration::ZERO)
+    }
+
+    fn create(
+        instance: wgpu::Instance,
+        surface: Option<&wgpu::Surface<'_>>,
+        cache_dir: Option<&Path>,
+        instance_time: Duration,
+    ) -> Result<Gpu, String> {
+        let t = Instant::now();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
@@ -65,23 +102,65 @@ impl Gpu {
             apply_limit_buckets: false,
         }))
         .map_err(|e| format!("no GPU: {e}"))?;
+        let adapter_time = t.elapsed();
         let info = adapter.get_info();
         log::info!("GPU: {} ({:?}), driver {} {}", info.name, info.backend, info.driver, info.driver_info);
+        let t = Instant::now();
+        let wanted = if cache_dir.is_some() { wgpu::Features::PIPELINE_CACHE } else { wgpu::Features::empty() };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("blendercraft"),
+            required_features: adapter.features() & wanted,
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,
             ..Default::default()
         }))
         .map_err(|e| format!("the GPU's device: {e}"))?;
         device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("GPU error: {e}")));
-        Ok(Gpu { instance, adapter, device, queue })
+        let device_time = t.elapsed();
+        let t = Instant::now();
+        let pipeline_cache = cache_dir.and_then(|dir| DiskPipelineCache::load(&device, &info, dir));
+        let start =
+            GpuStartTimings { instance: instance_time, adapter: adapter_time, device: device_time, cache: t.elapsed() };
+        Ok(Gpu { instance, adapter, device, queue, pipeline_cache, start })
     }
 
     #[must_use]
     pub fn describe(&self) -> String {
         let i = self.adapter.get_info();
         format!("{} ({:?})", i.name, i.backend)
+    }
+
+    /// Saves newly compiled pipelines to the cache on disk (a no-op without a cache).
+    pub fn save_pipeline_cache(&self) {
+        if let Some(c) = &self.pipeline_cache
+            && let Err(e) = c.save()
+        {
+            log::warn!("could not save the pipeline cache: {e}");
+        }
+    }
+}
+
+/// A headless GPU device and renderer brought up on another thread, so the driver's start-up and
+/// the pipelines' compiling overlap with opening the file (the original starts its GPU context
+/// first, then reads the file).
+pub struct GpuStart(std::thread::JoinHandle<Result<(Gpu, Renderer), String>>);
+
+impl GpuStart {
+    /// Starts bringing up a device and a renderer writing `format`, caching pipelines in
+    /// `cache_dir` when given.
+    #[must_use]
+    pub fn headless(format: wgpu::TextureFormat, cache_dir: Option<PathBuf>) -> GpuStart {
+        GpuStart(std::thread::spawn(move || {
+            let gpu = Gpu::headless_cached(cache_dir.as_deref())?;
+            let renderer = Renderer::new(&gpu, format);
+            gpu.save_pipeline_cache();
+            Ok((gpu, renderer))
+        }))
+    }
+
+    /// Waits for the device and the renderer.
+    pub fn wait(self) -> Result<(Gpu, Renderer), String> {
+        self.0.join().map_err(|_| "the GPU start-up thread stopped".to_owned())?
     }
 }
 
@@ -361,6 +440,11 @@ fn material_roughness_metallic(roughness: f32, metallic: f32) -> [f32; 2] {
     [(r8 * 31.0).trunc() / 31.0, (m8 * 7.0).trunc() / 7.0]
 }
 
+/// The pipeline compiled on a scoped thread (a panic there carries on here).
+fn join_pipeline(h: std::thread::ScopedJoinHandle<'_, wgpu::RenderPipeline>) -> wgpu::RenderPipeline {
+    h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
 impl Renderer {
     /// A renderer whose final pass writes `output_format` (an sRGB format applies the view
     /// transform's display encoding).
@@ -405,10 +489,6 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             })
         };
-        let solid_sm = module("workbench solid", include_str!("shaders/workbench_solid.wgsl"));
-        let grid_sm = module("overlay grid", include_str!("shaders/overlay_grid.wgsl"));
-        let comp_sm = module("composite", include_str!("shaders/composite.wgsl"));
-
         let vertex_layout = wgpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -417,100 +497,117 @@ impl Renderer {
                 wgpu::VertexAttribute { format: wgpu::VertexFormat::Snorm16x4, offset: 12, shader_location: 1 },
             ],
         };
-        let solid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("workbench solid"),
-            layout: Some(&layout(device, "workbench solid", &[&world_bgl, &draw_bgl])),
-            vertex: wgpu::VertexState {
-                module: &solid_sm,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(vertex_layout)],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &solid_sm,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[
-                    Some(wgpu::ColorTargetState {
-                        format: COLOR_FORMAT,
+        let cache = gpu.pipeline_cache.as_ref().map(|c| &c.cache);
+        // The three pipelines compile on three threads: translating the shaders and the driver's
+        // compiler both take time at start-up.
+        let (solid, grid, composite) = std::thread::scope(|sc| {
+            let solid = sc.spawn(|| {
+                let solid_sm = module("workbench solid", include_str!("shaders/workbench_solid.wgsl"));
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("workbench solid"),
+                    layout: Some(&layout(device, "workbench solid", &[&world_bgl, &draw_bgl])),
+                    vertex: wgpu::VertexState {
+                        module: &solid_sm,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(vertex_layout)],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &solid_sm,
+                        entry_point: Some("fs_main"),
+                        compilation_options: Default::default(),
+                        targets: &[
+                            Some(wgpu::ColorTargetState {
+                                format: COLOR_FORMAT,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                            Some(wgpu::ColorTargetState {
+                                format: ID_FORMAT,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            }),
+                        ],
+                    }),
+                    multiview_mask: None,
+                    cache,
+                })
+            });
+            let grid = sc.spawn(|| {
+                let grid_sm = module("overlay grid", include_str!("shaders/overlay_grid.wgsl"));
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("overlay grid"),
+                    layout: Some(&layout(device, "overlay grid", &[&grid_bgl])),
+                    vertex: wgpu::VertexState {
+                        module: &grid_sm,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &grid_sm,
+                        entry_point: Some("fs_main"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: COLOR_FORMAT,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::COLOR,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache,
+                })
+            });
+            let comp_sm = module("composite", include_str!("shaders/composite.wgsl"));
+            let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("composite"),
+                layout: Some(&layout(device, "composite", &[&composite_bgl])),
+                vertex: wgpu::VertexState {
+                    module: &comp_sm,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &comp_sm,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: output_format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
-                    }),
-                    Some(wgpu::ColorTargetState { format: ID_FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL }),
-                ],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let grid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("overlay grid"),
-            layout: Some(&layout(device, "overlay grid", &[&grid_bgl])),
-            vertex: wgpu::VertexState {
-                module: &grid_sm,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &grid_sm,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR_FORMAT,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::COLOR,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("composite"),
-            layout: Some(&layout(device, "composite", &[&composite_bgl])),
-            vertex: wgpu::VertexState {
-                module: &comp_sm,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &comp_sm,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: output_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
+                    })],
+                }),
+                multiview_mask: None,
+                cache,
+            });
+            (join_pipeline(solid), join_pipeline(grid), composite)
         });
         Renderer {
             solid,

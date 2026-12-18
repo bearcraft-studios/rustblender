@@ -114,7 +114,7 @@ fn open(path: &Path, event_loop: &ActiveEventLoop) -> Result<Viewer, String> {
         event_loop.owned_display_handle(),
     )));
     let surface = instance.create_surface(Arc::clone(&window)).map_err(|e| e.to_string())?;
-    let gpu = Gpu::for_surface(instance, &surface)?;
+    let gpu = Gpu::for_surface_cached(instance, &surface, crate::cache_dir().as_deref())?;
     let caps = surface.get_capabilities(&gpu.adapter);
     let format = caps
         .formats
@@ -131,6 +131,7 @@ fn open(path: &Path, event_loop: &ActiveEventLoop) -> Result<Viewer, String> {
     surface.configure(&gpu.device, &config);
     let scene = GpuScene::build(&gpu, &file, &display)?;
     let renderer = Renderer::new(&gpu, format);
+    gpu.save_pipeline_cache();
     let nav = Nav::from_view(&view);
     Ok(Viewer {
         window,
