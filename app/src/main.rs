@@ -9,13 +9,20 @@
 //! blendercraft render FILE --out PNG     draw its 3D view without a window
 //!              [--size WxH] [--camera]   (--camera: through the scene camera, as a render)
 //! blendercraft view FILE                 open it in a window
-//! blendercraft bench FILE [--blender EXE] [--runs N] [--gpu]
-//!                                        time start-up and opening against the original
+//! blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]
+//!                                        time start-up, opening and saving against the original
+//! blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]
+//!                                        write an opened file again (--upgrade: in the current DNA)
+//! blendercraft check-files DIR|LIST [--out TSV]
+//!                                        read, type, write again and read back every file
 //! blendercraft compare A.png B.png       pixel difference of two images
 //! ```
 
 mod bench;
+mod check_files;
 mod image;
+mod memory;
+mod save;
 mod scene_view;
 mod viewer;
 
@@ -25,9 +32,27 @@ use std::process::ExitCode;
 /// The program's name in one place (a working name).
 pub const APP_NAME: &str = "BlenderCraft";
 
+/// Where caches live (compiled GPU pipelines): `BLENDERCRAFT_CACHE_DIR` when set, else the
+/// system's cache folder under the program's name.
+#[must_use]
+pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("BLENDERCRAFT_CACHE_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library").join("Caches"))
+    } else {
+        std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".cache")))
+    };
+    Some(base?.join(APP_NAME).join("cache"))
+}
+
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu]\n  blendercraft compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)
@@ -92,12 +117,20 @@ fn main() -> ExitCode {
             Some(f) => bench::run(&f, &args),
             None => return usage(),
         },
+        "check-files" => match file() {
+            Some(f) => check_files::run(&f, &args),
+            None => return usage(),
+        },
+        "save" => match (args.positional.first(), args.positional.get(1)) {
+            (Some(a), Some(b)) => save::run(&PathBuf::from(a), &PathBuf::from(b), &args),
+            _ => return usage(),
+        },
         "compare" => match (args.positional.first(), args.positional.get(1)) {
             (Some(a), Some(b)) => image::compare_files(&PathBuf::from(a), &PathBuf::from(b)),
             _ => return usage(),
         },
         // Used by `bench` to time start-up: bring up what a session needs, then quit.
-        "startup-probe" => bench::startup_probe(args.flag("no-gpu"), started),
+        "startup-probe" => bench::startup_probe(file().as_deref(), args.flag("no-gpu"), started),
         _ => return usage(),
     };
     match result {
