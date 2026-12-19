@@ -33,8 +33,9 @@ mod tests {
         let here = current().id();
         assert!(parallel_map(1024, 1024, |_| current().id()).iter().all(|&t| t == here));
         parallel_blocks(vec![0], |_| assert_eq!(current().id(), here));
-        // Bigger work leaves it: this thread is not one of the pool's.
-        assert!(parallel_map(1025, 1024, |_| current().id()).iter().all(|&t| t != here));
+        // Work of several grains goes to the pool, which this thread is not in. (Less than two
+        // grains cannot be split, so it stays too.)
+        assert!(parallel_map(64 * 1024, 1024, |_| current().id()).iter().all(|&t| t != here));
     }
 
     #[test]
