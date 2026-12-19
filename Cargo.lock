@@ -193,6 +193,7 @@ version = "0.0.1"
 name = "blendercraft-blenloader"
 version = "0.0.1"
 dependencies = [
+ "blendercraft-blenlib",
  "blendercraft-dna",
  "blendercraft-makesdna",
  "bytemuck",

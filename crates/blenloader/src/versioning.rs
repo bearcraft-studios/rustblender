@@ -5,8 +5,8 @@
 //
 // Ported from source/blender/blenloader/intern/versioning_280.cc, versioning_290.cc and
 // versioning_300.cc (the steps without which the original cannot use the file, so far),
-// versioning_404.cc, versioning_405.cc and versioning_500.cc (value and region steps),
-// `srgb_to_linearrgb` (blenlib/intern/math_color.cc),
+// versioning_403.cc, versioning_404.cc, versioning_405.cc and versioning_500.cc (value and
+// region steps),
 // versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1),
 // `do_versions_add_region_if_not_found` (versioning_common.cc) with `BLI_insertlinkafter`, the order of the steps in `do_versions` of readfile.cc, the
 // legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
@@ -26,6 +26,7 @@
 //! geometry are still to come (the round trip counts what they leave different).
 
 use crate::bmain::Main;
+use blenlib::math_color::srgb_to_linearrgb_v3;
 use dna::{DnaStruct, Ptr};
 
 /// `R_SAVE_OUTPUT` (`RenderData::mode`).
@@ -164,12 +165,14 @@ pub fn do_versions(main: &mut Main<'_>) {
     do_versions_280(main);
     do_versions_290(main);
     do_versions_300(main);
+    do_versions_403(main);
     do_versions_404(main);
     do_versions_405(main);
     do_versions_500(main);
     do_versions_501(main);
     do_versions_502(main);
     do_versions_503(main);
+    do_versions_after_linking_500(main);
     do_versions_after_linking_503(main);
 }
 
@@ -544,6 +547,23 @@ fn do_versions_290(main: &mut Main<'_>) {
     }
 }
 
+/// `blo_do_versions_403`: the steps ported so far.
+fn do_versions_403(main: &mut Main<'_>) {
+    if !main.version_file_atleast(403, 13) {
+        // `DEG2RADF(180.0f)`.
+        let half_turn = 180.0 * (std::f64::consts::PI / 180.0) as f32;
+        for ca in main.ids(*b"CA") {
+            main.modify::<dna::Camera>(ca, 0, |c| {
+                c.central_cylindrical_range_u_min = -half_turn;
+                c.central_cylindrical_range_u_max = half_turn;
+                c.central_cylindrical_range_v_min = -1.0;
+                c.central_cylindrical_range_v_max = 1.0;
+                c.central_cylindrical_radius = 1.0;
+            });
+        }
+    }
+}
+
 /// `blo_do_versions_404`: the steps ported so far.
 fn do_versions_404(main: &mut Main<'_>) {
     if !main.version_file_atleast(404, 26) {
@@ -566,9 +586,29 @@ fn do_versions_404(main: &mut Main<'_>) {
 
 /// `blo_do_versions_405`: the steps ported so far.
 fn do_versions_405(main: &mut Main<'_>) {
+    if !main.version_file_atleast(405, 16) {
+        each_scene(main, |s| {
+            s.grease_pencil_settings.smaa_threshold_render = s.grease_pencil_settings.smaa_threshold;
+            s.grease_pencil_settings.aa_samples = 1;
+        });
+    }
     if !main.version_file_atleast(405, 19) {
         // Every tab of the properties editor shows, later ones too.
         each_space::<dna::SpaceProperties>(main, |s| s.visible_tabs = u32::MAX);
+    }
+    if !main.version_file_atleast(405, 51) {
+        // Shadow terminator offsets. Not ported yet: taking them from Cycles' custom properties
+        // where an object has some.
+        for ob in main.ids(*b"OB") {
+            main.modify::<dna::Object>(ob, 0, |o| {
+                o.shadow_terminator_normal_offset = 0.0;
+                o.shadow_terminator_geometry_offset = 0.1;
+                o.shadow_terminator_shading_offset = 0.0;
+            });
+        }
+    }
+    if !main.version_file_atleast(405, 56) {
+        each_brush(main, sculpt_planar_brush);
     }
     if !main.version_file_atleast(405, 84) {
         // The unified paint settings get their jitter curves.
@@ -587,15 +627,76 @@ fn do_versions_405(main: &mut Main<'_>) {
     }
 }
 
-/// `srgb_to_linearrgb_v3_v3`.
-fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
-    c.map(|c| {
-        if c < 0.04045 {
-            if c < 0.0 { 0.0 } else { c * (1.0 / 12.92) }
-        } else {
-            ((c + 0.055) * (1.0 / 1.055)).powf(2.4)
+/// `version_convert_sculpt_planar_brushes`: flatten, fill and scrape brushes become the plane
+/// brush with settings of the same effect.
+fn sculpt_planar_brush(b: &mut dna::Brush) {
+    const FLATTEN: i8 = 7;
+    const FILL: i8 = 9;
+    const SCRAPE: i8 = 10;
+    const PLANE: i8 = 33;
+    const BRUSH_INVERT_TO_SCRAPE_FILL: u32 = 1 << 1;
+    const BRUSH_ORIGINAL_PLANE: u32 = 1 << 6;
+    const BRUSH_ORIGINAL_NORMAL: u32 = 1 << 15;
+    const BRUSH_PLANE_TRIM: u32 = 1 << 26;
+    // `BRUSH_PLANE_SWAP_HEIGHT_AND_DEPTH` or `BRUSH_PLANE_INVERT_DISPLACEMENT`.
+    let inversion = i32::from(b.flag & BRUSH_INVERT_TO_SCRAPE_FILL != 0);
+    match b.sculpt_brush_type {
+        FLATTEN => {
+            b.plane_height = 1.0;
+            b.plane_depth = 1.0;
+            b.area_radius_factor = 1.0;
+            b.plane_inversion_mode = 0;
         }
-    })
+        FILL => {
+            b.plane_height = 0.0;
+            b.plane_depth = 1.0;
+            b.plane_inversion_mode = inversion;
+        }
+        SCRAPE => {
+            b.plane_height = 1.0;
+            b.plane_depth = 0.0;
+            b.plane_inversion_mode = inversion;
+            b.plane_offset *= -1.0;
+        }
+        _ => return,
+    }
+    if b.flag & BRUSH_PLANE_TRIM != 0 {
+        b.plane_height *= b.plane_trim;
+        b.plane_depth *= b.plane_trim;
+    }
+    b.stabilize_normal = if b.flag & BRUSH_ORIGINAL_NORMAL != 0 { 1.0 } else { 0.0 };
+    b.stabilize_plane = if b.flag & BRUSH_ORIGINAL_PLANE != 0 { 1.0 } else { 0.0 };
+    b.flag &= !(BRUSH_ORIGINAL_NORMAL | BRUSH_ORIGINAL_PLANE);
+    b.sculpt_brush_type = PLANE;
+}
+
+/// `convert_brush_flags_to_type`: the stroke method, once one of these flags, as a value.
+fn brush_flags_to_stroke_method(b: &mut dna::Brush) {
+    // In the original's order of testing, with `eBrushStrokeType`'s values (none set: dots, 0).
+    let methods = [(1 << 0, 1), (1 << 8, 2), (1 << 10, 3), (1 << 23, 4), (1 << 29, 5), (1 << 31, 6)];
+    b.stroke_method = 0;
+    for (flag, method) in methods {
+        if b.flag & flag != 0 {
+            b.flag &= !flag;
+            b.stroke_method = method;
+            return;
+        }
+    }
+}
+
+/// `do_versions_after_linking_500`: the steps ported so far.
+fn do_versions_after_linking_500(main: &mut Main<'_>) {
+    if !main.version_file_atleast(500, 9) {
+        each_scene(main, |s| {
+            if dna::str_of(&s.r.engine) == "BLENDER_EEVEE_NEXT" {
+                dna::set_str(&mut s.r.engine, "BLENDER_EEVEE");
+            }
+        });
+    }
+    if !main.version_file_atleast(500, 101) {
+        // Location, rotation and scale.
+        each_tool_settings(main, |ts| ts.fix_to_cam_flag = 1 | 2 | 4);
+    }
 }
 
 /// `for_each_mode_paint_settings`: runs `f` with the block of every scene and the `Paint` of
@@ -643,6 +744,16 @@ fn do_versions_500(main: &mut Main<'_>) {
         };
         each_tool_settings(main, |ts| double(&mut ts.unified_paint_settings));
         each_mode_paint(main, |_, _, p| double(&mut p.unified_paint_settings));
+    }
+    if !main.version_file_atleast(500, 10) {
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            for vl in main.list(sc, scene.view_layers.first_) {
+                main.modify::<dna::ViewLayer>(vl, 0, |v| {
+                    v.eevee.ambient_occlusion_distance = scene.eevee.gtao_distance;
+                });
+            }
+        }
     }
     if !main.version_file_atleast(500, 20) {
         // Animation editors get a footer (hidden in the graph and NLA editors). The original puts
@@ -696,19 +807,19 @@ fn do_versions_500(main: &mut Main<'_>) {
     if !main.version_file_atleast(500, 65) {
         // Brush and palette colours are kept linear.
         let linear = |ups: &mut dna::UnifiedPaintSettings| {
-            ups.color = srgb_to_linear(ups.rgb);
-            ups.secondary_color = srgb_to_linear(ups.secondary_rgb);
+            ups.color = srgb_to_linearrgb_v3(ups.rgb);
+            ups.secondary_color = srgb_to_linearrgb_v3(ups.secondary_rgb);
         };
         each_brush(main, |b| {
-            b.color = srgb_to_linear(b.rgb);
-            b.secondary_color = srgb_to_linear(b.secondary_rgb);
+            b.color = srgb_to_linearrgb_v3(b.rgb);
+            b.secondary_color = srgb_to_linearrgb_v3(b.secondary_rgb);
         });
         each_tool_settings(main, |ts| linear(&mut ts.unified_paint_settings));
         each_mode_paint(main, |_, _, p| linear(&mut p.unified_paint_settings));
         for pal in main.ids(*b"PL") {
             let Some(palette) = main.get::<dna::Palette>(pal, 0) else { continue };
             for color in main.list(pal, palette.colors.first_) {
-                main.modify::<dna::PaletteColor>(color, 0, |c| c.color = srgb_to_linear(c.rgb));
+                main.modify::<dna::PaletteColor>(color, 0, |c| c.color = srgb_to_linearrgb_v3(c.rgb));
             }
         }
     }
@@ -847,6 +958,9 @@ fn do_versions_501(main: &mut Main<'_>) {
                 t.snap_mode |= SEQ_SNAP_TO_FRAME_RANGE;
             }
         });
+    }
+    if !main.version_file_atleast(501, 23) {
+        each_brush(main, brush_flags_to_stroke_method);
     }
     if !main.version_file_atleast(501, 24) {
         // The "Viewer Region" option left the interface.
@@ -1967,4 +2081,48 @@ fn mesh_convert_customdata_to_storage(main: &mut Main<'_>, me: usize) {
         _ => main.add_data(me, &attrs),
     };
     main.modify::<dna::Mesh>(me, 0, |m| *m = mesh);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn brush(flag: u32, sculpt_brush_type: i8) -> dna::Brush {
+        let mut b: dna::Brush = bytemuck::Zeroable::zeroed();
+        b.flag = flag;
+        b.sculpt_brush_type = sculpt_brush_type;
+        b
+    }
+
+    #[test]
+    fn stroke_flags_become_the_stroke_method() {
+        // No flag: dots. Space (bit 10): 3, its flag cleared, others kept. The first set wins.
+        for (flag, method, left) in
+            [(0, 0, 0), (1 << 10 | 1 << 26, 3, 1 << 26), (1 << 31, 6, 0), (1 | 1 << 10, 1, 1 << 10)]
+        {
+            let mut b = brush(flag, 0);
+            b.stroke_method = 5;
+            brush_flags_to_stroke_method(&mut b);
+            assert_eq!((b.stroke_method, b.flag), (method, left), "flags {flag:#x}");
+        }
+    }
+
+    #[test]
+    fn flatten_fill_and_scrape_become_plane_brushes() {
+        // Scrape with inversion, plane trim and the original normal.
+        let mut b = brush(1 << 1 | 1 << 26 | 1 << 15, 10);
+        (b.plane_trim, b.plane_offset) = (0.5, 0.25);
+        sculpt_planar_brush(&mut b);
+        assert_eq!((b.sculpt_brush_type, b.plane_height, b.plane_depth), (33, 0.5, 0.0));
+        assert_eq!((b.plane_inversion_mode, b.plane_offset), (1, -0.25));
+        assert_eq!((b.stabilize_normal, b.stabilize_plane, b.flag), (1.0, 0.0, 1 << 1 | 1 << 26));
+        // Flatten always inverts the displacement.
+        let mut b = brush(1 << 1, 7);
+        sculpt_planar_brush(&mut b);
+        assert_eq!((b.plane_height, b.plane_depth, b.area_radius_factor, b.plane_inversion_mode), (1.0, 1.0, 1.0, 0));
+        // Others are left alone.
+        let mut b = brush(1 << 15, 1);
+        sculpt_planar_brush(&mut b);
+        assert_eq!((b.sculpt_brush_type, b.flag), (1, 1 << 15));
+    }
 }

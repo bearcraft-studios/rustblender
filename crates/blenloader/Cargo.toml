@@ -11,6 +11,7 @@ license.workspace = true
 name = "blenloader"
 
 [dependencies]
+blenlib.workspace = true
 makesdna.workspace = true
 dna.workspace = true
 rayon.workspace = true
