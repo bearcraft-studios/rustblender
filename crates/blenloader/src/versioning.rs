@@ -3,7 +3,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Ported from source/blender/blenloader/intern/versioning_290.cc (one step so far),
+// Ported from source/blender/blenloader/intern/versioning_280.cc, versioning_290.cc and
+// versioning_300.cc (the steps without which the original cannot use the file, so far),
 // versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1),
 // `do_versions_add_region_if_not_found` (versioning_common.cc) with `BLI_insertlinkafter`, the order of the steps in `do_versions` of readfile.cc, the
 // legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
@@ -155,7 +156,9 @@ const FN_NODE_INPUT_VECTOR: i16 = 1207;
 /// `do_versions`: the ported steps, in the original's order: every version's steps, then the
 /// steps that run after linking (`do_versions_after_linking`).
 pub fn do_versions(main: &mut Main<'_>) {
+    do_versions_280(main);
     do_versions_290(main);
+    do_versions_300(main);
     do_versions_501(main);
     do_versions_502(main);
     do_versions_503(main);
@@ -452,6 +455,55 @@ fn add_region_if_not_found(
     }
     set_region_list(main, list, lb);
     Some(new_block)
+}
+
+/// `blo_do_versions_280`: the steps ported so far.
+fn do_versions_280(main: &mut Main<'_>) {
+    if !main.version_file_atleast(283, 3) {
+        // Every image gets its primary tile (the original reads images through their tiles).
+        // It tests whether the file's `Image` had `tiles`; one that had them has no empty list.
+        for im in main.ids(*b"IM") {
+            let Some(image) = main.get::<dna::Image>(im, 0) else { continue };
+            if !image.tiles.first_.is_null() {
+                continue;
+            }
+            let mut tile: dna::ImageTile = bytemuck::Zeroable::zeroed();
+            tile.tile_number = 1001;
+            let ptr = main.add_data(im, &[tile]);
+            main.modify::<dna::Image>(im, 0, |i| {
+                i.tiles.first_ = ptr;
+                i.tiles.last_ = ptr;
+            });
+        }
+        // Image editors show a grid of one tile.
+        each_space::<dna::SpaceImage>(main, |s| {
+            if s.tile_grid_shape == [0, 0] {
+                s.tile_grid_shape = [1, 1];
+            }
+        });
+    }
+}
+
+/// `blo_do_versions_300`: the steps ported so far.
+fn do_versions_300(main: &mut Main<'_>) {
+    if !main.version_file_atleast(304, 1) {
+        // Generated images' settings move to their tiles (those without a size of their own yet).
+        for im in main.ids(*b"IM") {
+            let Some(image) = main.get::<dna::Image>(im, 0) else { continue };
+            for tile in main.list(im, image.tiles.first_) {
+                main.modify::<dna::ImageTile>(tile, 0, |t| {
+                    if t.gen_x == 0 && t.gen_y == 0 {
+                        t.gen_x = image.gen_x;
+                        t.gen_y = image.gen_y;
+                        t.gen_type = image.gen_type;
+                        t.gen_flag = image.gen_flag;
+                        t.gen_depth = image.gen_depth;
+                        t.gen_color = image.gen_color;
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// `blo_do_versions_290`: the steps ported so far.

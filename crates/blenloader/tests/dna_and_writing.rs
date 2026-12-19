@@ -418,3 +418,27 @@ fn editor_steps_reach_every_screen() {
         assert!(s.sort_method == 1 || s.sort_method == 2, "sort method {}", s.sort_method);
     }
 }
+
+/// Images of files before 2.83 have no tiles, which the original needs to read them (it crashes
+/// on one without); versioned, each has its primary tile with the image's own settings.
+#[test]
+fn old_images_get_their_tile() {
+    use blenloader::bmain::Main;
+    let old = BlendFile::open(path("v280")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    let images = main.ids(*b"IM");
+    assert!(!images.is_empty());
+    let image = |main: &Main<'_>, i: usize| main.get::<dna::Image>(i, 0).unwrap();
+    assert!(images.iter().all(|&i| image(&main, i).tiles.first_.is_null()), "nothing to add");
+    blenloader::versioning::do_versions(&mut main);
+    for &i in &images {
+        let im = image(&main, i);
+        let tiles = main.list(i, im.tiles.first_);
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(im.tiles.first_, im.tiles.last_);
+        let tile = main.get::<dna::ImageTile>(tiles[0], 0).unwrap();
+        assert_eq!(tile.tile_number, 1001);
+        assert_eq!((tile.gen_x, tile.gen_y, tile.gen_type), (im.gen_x, im.gen_y, im.gen_type));
+    }
+}
