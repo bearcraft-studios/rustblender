@@ -12,15 +12,16 @@
 //!   coming up on a thread beside the file.
 //! - Open: inside one process, the median of several opens (ours: read, decompress, index, the
 //!   scene, every mesh; the original: `wm.open_mainfile`).
-//! - Draw-ready: normals and triangles of every mesh (ours also builds the vertex arrays; the
-//!   original: `calc_loop_triangles` and vertex normals on the evaluated meshes).
+//! - Normals + triangles: of every mesh, one mesh after another (the original:
+//!   `calc_loop_triangles` and vertex normals on the evaluated meshes). Draw-ready, ours only:
+//!   the meshes read and their vertex and index arrays built too.
 //! - Save (`--save`): ours writes the open file again; the original `wm.save_as_mainfile`.
 //! - One thread: ours in a one-thread pool, the original with `-t 1`.
 
 use crate::Args;
 use crate::memory;
 use crate::scene_view::{choose_view, frame_settings};
-use blenkernel::{DisplayScene, Mesh};
+use blenkernel::{DisplayScene, Mesh, mesh_normals, mesh_tessellate};
 use blenloader::BlendFile;
 use blenloader::writefile::{file_blocks, write_blocks};
 use draw::engine::{GpuStart, Offscreen, extract_scene, wait_idle};
@@ -232,6 +233,8 @@ fn run_original(
 struct Ours {
     open: f64,
     prep: f64,
+    /// Face and vertex normals and triangles only: the work the original's `prep` times.
+    geometry: f64,
     plain: f64,
     zstd: f64,
     /// The same saves without their wait for the disk, as the original saves.
@@ -245,7 +248,7 @@ struct Ours {
 
 fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, String> {
     let (mut opens, mut preps, mut plain, mut zstd) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut plain_unsynced, mut zstd_unsynced) = (Vec::new(), Vec::new());
+    let (mut plain_unsynced, mut zstd_unsynced, mut geometry) = (Vec::new(), Vec::new(), Vec::new());
     let mut parts = blenloader::OpenTimings::default();
     let (mut mesh_ms, mut tris, mut verts) = (0.0, 0, 0);
     for _ in 0..runs {
@@ -260,6 +263,15 @@ fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, S
         let (batches, stats) = extract_scene(&file, &scene);
         preps.push(ms(t1.elapsed()));
         drop(batches);
+        let meshes: Vec<Mesh<'_>> = file.ids(*b"ME").filter_map(|b| Mesh::read(b).ok()).collect();
+        let t2 = Instant::now();
+        for m in &meshes {
+            let faces = mesh_normals::face_normals(m);
+            std::hint::black_box(mesh_normals::vert_normals(m, &faces));
+            std::hint::black_box(mesh_tessellate::corner_tris(m, &faces));
+        }
+        geometry.push(ms(t2.elapsed()));
+        drop(meshes);
         parts = file.timings;
         tris = stats.triangles;
         if let Some(dir) = save_dir {
@@ -280,6 +292,7 @@ fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, S
     Ok(Ours {
         open: median(opens),
         prep: median(preps),
+        geometry: median(geometry),
         plain: median(plain),
         zstd: median(zstd),
         plain_unsynced: median(plain_unsynced),
@@ -463,7 +476,8 @@ pub fn run(path: &Path, args: &Args) -> Result<(), String> {
             row("  peak memory of that process", pfile, n, o.file_peak, n, "MB");
             row("start-up to first frame of FILE (GPU on a thread)", frame, n, o.file, n, "ms");
             row("open file (to scene and meshes in memory)", all.open, one.open, o.all.open, o.one.open, "ms");
-            row("draw-ready: normals + triangles", all.prep, one.prep, o.all.prep, o.one.prep, "ms");
+            row("normals + triangles", all.geometry, one.geometry, o.all.prep, o.one.prep, "ms");
+            row("draw-ready: also vertex, index arrays (ours only)", all.prep, one.prep, n, n, "ms");
             if save_dir.is_some() {
                 let (op, oz) = ((o.all.plain, o.one.plain), (o.all.zstd, o.one.zstd));
                 row("save, uncompressed", all.plain_unsynced, one.plain_unsynced, op.0, op.1, "ms");
@@ -478,8 +492,8 @@ pub fn run(path: &Path, args: &Args) -> Result<(), String> {
                 "start-up: {sc:.1} ms without GPU, {cold:.1} / {warm:.1} ms with GPU (cold / warm cache); start-up + open {sfile:.1} ms ({pfile:.0} MB peak), to first frame {frame:.1} ms"
             );
             println!(
-                "open {:.1} ms (1 thread {:.1}); draw-ready {:.1} ms (1 thread {:.1}); save plain {:.1} / zstd {:.1} ms",
-                all.open, one.open, all.prep, one.prep, all.plain, all.zstd
+                "open {:.1} ms (1 thread {:.1}); normals + triangles {:.1} ms (1 thread {:.1}); draw-ready {:.1} ms (1 thread {:.1}); save plain {:.1} / zstd {:.1} ms",
+                all.open, one.open, all.geometry, one.geometry, all.prep, one.prep, all.plain, all.zstd
             );
             println!("(pass --blender PATH to time the original the same way)");
         }
