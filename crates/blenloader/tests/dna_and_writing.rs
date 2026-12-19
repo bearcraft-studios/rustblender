@@ -568,3 +568,51 @@ fn old_meshes_keep_their_geometry() {
         }
     }
 }
+
+/// 3.6 to 5.3, the brushes and 3D views: scene-sized grease pencil brushes that draw strokes, one
+/// input sample, no zero tip scale, and an asset shelf with its header after the tool header.
+#[test]
+fn brushes_and_asset_shelves_of_3_6_files() {
+    use blenloader::bmain::Main;
+    use dna::DnaStruct;
+    let old = BlendFile::open(path("v306")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    let sizes: Vec<i32> = main.ids(*b"BR").iter().map(|&b| main.get::<dna::Brush>(b, 0).unwrap().size).collect();
+    blenloader::versioning::do_versions(&mut main);
+    let mut grease = 0;
+    for (br, old_size) in main.ids(*b"BR").into_iter().zip(sizes) {
+        let b = main.get::<dna::Brush>(br, 0).unwrap();
+        assert_eq!(b.size, old_size * 2, "a diameter now");
+        assert_eq!(b.input_samples, 1);
+        assert!(b.tip_scale_x != 0.0);
+        let Some(gs) = main.resolve(br, b.gpencil_settings) else { continue };
+        let g = main.get::<dna::BrushGpencilSettings>(gs, 0).unwrap();
+        grease += 1;
+        assert_ne!(b.flag & (1 << 20), 0, "sized in scene units");
+        assert_eq!(b.unprojected_size, old_size as f32 * (1.0 / 2000.0) * 2.0);
+        assert_eq!(b.alpha, g.draw_strength);
+        assert_ne!(g.flag2 & (1 << 12 | 1 << 13), 0, "draws neither strokes nor fills");
+    }
+    assert!(grease > 10, "{grease} grease pencil brushes");
+    let mut views = 0;
+    for sr in main.ids(*b"SN") {
+        let screen = main.get::<dna::bScreen>(sr, 0).unwrap();
+        for area in main.list(sr, screen.areabase.first_) {
+            let a = main.get::<dna::ScrArea>(area, 0).unwrap();
+            let Some(space) = main.resolve(sr, a.spacedata.first_) else { continue };
+            if main.blocks[space].sdna_index as usize != dna::View3D::SDNA_INDEX {
+                continue;
+            }
+            views += 1;
+            let region = |r: usize| main.get::<dna::ARegion>(r, 0).unwrap();
+            let regions: Vec<_> = main.list(sr, a.regionbase.first_).into_iter().map(region).collect();
+            let at = |kind: i16| regions.iter().position(|r| r.regiontype == kind).unwrap();
+            assert_eq!((at(14), at(15)), (at(12) + 1, at(12) + 2), "shelf and header after the tool header");
+            // Hidden until used; the header goes with it, no longer split off.
+            assert_ne!(regions[at(14)].flag & 1, 0);
+            assert_eq!(regions[at(15)].alignment, 2 | 1 << 7);
+        }
+    }
+    assert!(views > 0);
+}

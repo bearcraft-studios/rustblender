@@ -82,11 +82,13 @@ const RGN_TYPE_HEADER: i16 = 1;
 const RGN_TYPE_UI: i16 = 4;
 const RGN_TYPE_FOOTER: i16 = 11;
 const RGN_TYPE_SCRUBBING: i16 = 16;
+const RGN_TYPE_TOOL_HEADER: i16 = 12;
 const RGN_TYPE_ASSET_SHELF: i16 = 14;
 const RGN_TYPE_ASSET_SHELF_HEADER: i16 = 15;
 const RGN_ALIGN_LEFT: i16 = 3;
 const RGN_ALIGN_BOTTOM: i16 = 2;
 const RGN_ALIGN_RIGHT: i16 = 4;
+const RGN_SPLIT_PREV: i16 = 1 << 5;
 const RGN_ALIGN_HIDE_WITH_PREV: i16 = 1 << 7;
 const RGN_STACK_ON_PREV: i16 = 1 << 8;
 const RGN_FLAG_HIDDEN: i16 = 1 << 0;
@@ -167,6 +169,8 @@ pub fn do_versions(main: &mut Main<'_>) {
     do_versions_290(main);
     do_versions_300(main);
     do_versions_400(main);
+    do_versions_401(main);
+    do_versions_402(main);
     do_versions_403(main);
     do_versions_404(main);
     do_versions_405(main);
@@ -175,6 +179,7 @@ pub fn do_versions(main: &mut Main<'_>) {
     do_versions_502(main);
     do_versions_503(main);
     do_versions_after_linking_500(main);
+    do_versions_after_linking_501(main);
     do_versions_after_linking_503(main);
 }
 
@@ -565,10 +570,208 @@ fn do_versions_400(main: &mut Main<'_>) {
             }
         }
     }
+    if !main.version_file_atleast(400, 14) {
+        // `RAYTRACE_EEVEE_METHOD_SCREEN`.
+        each_scene(main, |s| s.eevee.ray_tracing_method = 1);
+        // 3D views get an asset shelf with its header (files that had shelves have the regions).
+        each_space_regions::<dna::View3D>(main, |main, sr, list| {
+            add_asset_shelf(main, sr, list, 0, RGN_ALIGN_BOTTOM | RGN_SPLIT_PREV);
+        });
+    }
+    if !main.version_file_atleast(400, 28) {
+        // Shelves start hidden. Not ported yet: resetting the asset library of a shelf in use.
+        each_region(main, |r| {
+            if r.regiontype == RGN_TYPE_ASSET_SHELF {
+                r.flag |= RGN_FLAG_HIDDEN;
+            }
+        });
+    }
+}
+
+/// Adds an asset shelf region after the tool header and its header after it, where missing.
+/// Returns the shelf's block when it was added.
+fn add_asset_shelf(
+    main: &mut Main<'_>,
+    sr: usize,
+    list: RegionList,
+    shelf_flag: i16,
+    header_alignment: i16,
+) -> Option<usize> {
+    let shelf = add_region_if_not_found(main, sr, list, RGN_TYPE_ASSET_SHELF, RGN_TYPE_TOOL_HEADER);
+    if let Some(r) = shelf {
+        main.modify::<dna::ARegion>(r, 0, |r| {
+            r.alignment = RGN_ALIGN_BOTTOM;
+            r.flag |= shelf_flag;
+        });
+    }
+    if let Some(r) = add_region_if_not_found(main, sr, list, RGN_TYPE_ASSET_SHELF_HEADER, RGN_TYPE_ASSET_SHELF) {
+        main.modify::<dna::ARegion>(r, 0, |r| r.alignment = header_alignment);
+    }
+    shelf
+}
+
+/// Runs `f` on every region of every editor, as the region loops of the original's steps.
+fn each_region(main: &mut Main<'_>, f: impl Fn(&mut dna::ARegion)) {
+    for sr in main.ids(*b"SN") {
+        let Some(screen) = main.get::<dna::bScreen>(sr, 0) else { continue };
+        for area in main.list(sr, screen.areabase.first_) {
+            let Some(a) = main.get::<dna::ScrArea>(area, 0) else { continue };
+            for (n, space) in main.list(sr, a.spacedata.first_).into_iter().enumerate() {
+                let list = if n == 0 { RegionList::Area(area) } else { RegionList::Space(space) };
+                let Some(lb) = region_list(main, list) else { continue };
+                for region in main.list(sr, lb.first_) {
+                    main.modify::<dna::ARegion>(region, 0, &f);
+                }
+            }
+        }
+    }
+}
+
+/// `blo_do_versions_401`: the steps ported so far.
+fn do_versions_401(main: &mut Main<'_>) {
+    if !main.version_file_atleast(401, 7) {
+        // The original tests whether the file's structs had these members; those it lacked are 0.
+        each_scene(main, |s| {
+            if s.eevee.volumetric_ray_depth == 0 {
+                s.eevee.volumetric_ray_depth = 16;
+            }
+            if s.eevee.fast_gi_bias == 0.0 {
+                s.eevee.fast_gi_bias = 0.05;
+            }
+        });
+        for ma in main.ids(*b"MA") {
+            const MA_BM_BLEND: i8 = 5;
+            main.modify::<dna::Material>(ma, 0, |m| {
+                if m.surface_render_method == 0 {
+                    // `MA_SURFACE_METHOD_FORWARD` or `MA_SURFACE_METHOD_DEFERRED`.
+                    m.surface_render_method = i8::from(m.blend_method == MA_BM_BLEND);
+                }
+            });
+        }
+        each_region(main, |r| {
+            if r.regiontype == RGN_TYPE_ASSET_SHELF_HEADER {
+                r.alignment &= !RGN_SPLIT_PREV;
+                r.alignment |= RGN_ALIGN_HIDE_WITH_PREV;
+            }
+        });
+    }
+    if !main.version_file_atleast(401, 14) {
+        let defaults = mesh_automasking_defaults();
+        each_brush(main, |b| {
+            b.automasking_start_normal_limit = defaults.start_normal_limit;
+            b.automasking_start_normal_falloff = defaults.start_normal_falloff;
+            b.automasking_view_normal_limit = defaults.view_normal_limit;
+            b.automasking_view_normal_falloff = defaults.view_normal_falloff;
+        });
+    }
+    if !main.version_file_atleast(401, 16) {
+        each_scene_sculpt(main, |sd| sd.automasking_boundary_edges_propagation_steps = 1);
+    }
+    if !main.version_file_atleast(401, 17) {
+        // The input samples of the paint modes become one unified value: the first that is not 1.
+        for sc in main.ids(*b"SC") {
+            let samples = unified_input_samples(main, sc);
+            let ts = main.get::<dna::Scene>(sc, 0).and_then(|s| main.resolve(sc, s.toolsettings));
+            if let Some(ts) = ts {
+                main.modify::<dna::ToolSettings>(ts, 0, |t| t.unified_paint_settings.input_samples = samples);
+            }
+        }
+        each_brush(main, |b| b.input_samples = 1);
+    }
+}
+
+/// The value step 4.1.17 finds for a scene: the first of its paint modes' input samples that is
+/// not 1 (texture paint, sculpt, sculpt curves, the grease pencil modes, vertex, weight paint).
+fn unified_input_samples(main: &Main<'_>, sc: usize) -> i32 {
+    let ts = main
+        .get::<dna::Scene>(sc, 0)
+        .and_then(|s| main.resolve(sc, s.toolsettings))
+        .and_then(|b| main.get::<dna::ToolSettings>(b, 0));
+    let Some(ts) = ts else { return 1 };
+    let samples = |mode: Ptr| -> i32 {
+        let head = main.resolve(sc, mode).and_then(|b| main.data(b).get(..size_of::<dna::Paint>()));
+        head.map_or(1, |b| bytemuck::pod_read_unaligned::<dna::Paint>(b).num_input_samples_deprecated)
+    };
+    let modes = [
+        ts.sculpt,
+        ts.curves_sculpt,
+        ts.gp_paint,
+        ts.gp_vertexpaint,
+        ts.gp_sculptpaint,
+        ts.gp_weightpaint,
+        ts.vpaint,
+        ts.wpaint,
+    ];
+    std::iter::once(ts.imapaint.paint.num_input_samples_deprecated)
+        .chain(modes.into_iter().map(samples))
+        .find(|&n| n != 1)
+        .unwrap_or(1)
+}
+
+/// Runs `f` on every scene's sculpt settings.
+fn each_scene_sculpt(main: &mut Main<'_>, f: impl Fn(&mut dna::Sculpt)) {
+    for sc in main.ids(*b"SC") {
+        let sculpt = main
+            .get::<dna::Scene>(sc, 0)
+            .and_then(|s| main.resolve(sc, s.toolsettings))
+            .and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+            .and_then(|ts| main.resolve(sc, ts.sculpt));
+        if let Some(b) = sculpt {
+            main.modify::<dna::Sculpt>(b, 0, &f);
+        }
+    }
+}
+
+/// `LEGACY_RADIUS_CONVERSION_FACTOR` (BKE_grease_pencil.hh).
+const LEGACY_RADIUS_CONVERSION_FACTOR: f32 = 1.0 / 2000.0;
+
+/// `blo_do_versions_402`: the steps ported so far.
+fn do_versions_402(main: &mut Main<'_>) {
+    if !main.version_file_atleast(402, 21) {
+        // Image editors get an asset shelf with its settings.
+        each_space_regions::<dna::SpaceImage>(main, |main, sr, list| {
+            let header = RGN_ALIGN_BOTTOM | RGN_ALIGN_HIDE_WITH_PREV;
+            if let Some(r) = add_asset_shelf(main, sr, list, RGN_FLAG_HIDDEN, header) {
+                let data = main.add_data(sr, &[<dna::RegionAssetShelf as bytemuck::Zeroable>::zeroed()]);
+                main.modify::<dna::ARegion>(r, 0, |r| r.regiondata = data);
+            }
+        });
+    }
+    if !main.version_file_atleast(402, 36) {
+        // Grease pencil brushes are sized in scene units (`BRUSH_LOCK_SIZE`).
+        for br in brushes_with_gpencil_settings(main) {
+            main.modify::<dna::Brush>(br, 0, |b| {
+                b.flag |= 1 << 20;
+                b.unprojected_size = b.size as f32 * LEGACY_RADIUS_CONVERSION_FACTOR;
+            });
+        }
+    }
 }
 
 /// `blo_do_versions_403`: the steps ported so far.
 fn do_versions_403(main: &mut Main<'_>) {
+    if !main.version_file_atleast(403, 3) {
+        // Grease pencil brushes use the common strength; their simplify threshold is in pixels.
+        for br in brushes_with_gpencil_settings(main) {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            let Some(gs) = main.resolve(br, brush.gpencil_settings) else { continue };
+            let Some(settings) = main.get::<dna::BrushGpencilSettings>(gs, 0) else { continue };
+            main.modify::<dna::Brush>(br, 0, |b| b.alpha = settings.draw_strength);
+            main.modify::<dna::BrushGpencilSettings>(gs, 0, |g| {
+                g.simplify_px = g.simplify_f / LEGACY_RADIUS_CONVERSION_FACTOR * 0.1;
+            });
+        }
+    }
+    if !main.version_file_atleast(403, 4) {
+        each_scene(main, |s| {
+            s.view_settings.temperature = 6500.0;
+            s.view_settings.tint = 10.0;
+        });
+    }
+    if !main.version_file_atleast(403, 7) {
+        let preview = SEQ_SNAP_TO_PREVIEW_BORDERS | SEQ_SNAP_TO_PREVIEW_CENTER | SEQ_SNAP_TO_STRIPS_PREVIEW;
+        each_sequencer_tool_settings(main, |t| t.snap_mode |= preview);
+    }
     if !main.version_file_atleast(403, 13) {
         // `DEG2RADF(180.0f)`.
         let half_turn = 180.0 * (std::f64::consts::PI / 180.0) as f32;
@@ -581,6 +784,10 @@ fn do_versions_403(main: &mut Main<'_>) {
                 c.central_cylindrical_radius = 1.0;
             });
         }
+    }
+    if !main.version_file_atleast(403, 16) {
+        // `SCE_EEVEE_FAST_GI_ENABLED`.
+        each_scene(main, |s| s.eevee.flag |= 1 << 28);
     }
 }
 
@@ -629,6 +836,22 @@ fn do_versions_405(main: &mut Main<'_>) {
     }
     if !main.version_file_atleast(405, 56) {
         each_brush(main, sculpt_planar_brush);
+    }
+    if !main.version_file_atleast(405, 68) {
+        each_brush(main, |b| {
+            if b.tip_scale_x == 0.0 {
+                b.tip_scale_x = 1.0;
+            }
+        });
+    }
+    if !main.version_file_atleast(405, 76) {
+        for la in main.ids(*b"LA") {
+            main.modify::<dna::Light>(la, 0, |l| {
+                if l.temperature == 0.0 {
+                    l.temperature = 6500.0;
+                }
+            });
+        }
     }
     if !main.version_file_atleast(405, 84) {
         // The unified paint settings get their jitter curves.
@@ -716,6 +939,49 @@ fn do_versions_after_linking_500(main: &mut Main<'_>) {
     if !main.version_file_atleast(500, 101) {
         // Location, rotation and scale.
         each_tool_settings(main, |ts| ts.fix_to_cam_flag = 1 | 2 | 4);
+    }
+}
+
+/// `do_versions_after_linking_501`: the steps ported so far.
+fn do_versions_after_linking_501(main: &mut Main<'_>) {
+    if !main.version_file_atleast(501, 24) {
+        // Whether a grease pencil material shows strokes and fills becomes a choice of the brush,
+        // and a transparent colour. Not ported yet: the same for drawings
+        // (`material_stroke_fill_toggles_to_attributes`).
+        const GP_MATERIAL_STROKE_SHOW: i16 = 1 << 8;
+        const GP_MATERIAL_FILL_SHOW: i16 = 1 << 9;
+        const GP_BRUSH_USE_STROKE: i32 = 1 << 12;
+        const GP_BRUSH_USE_FILL: i32 = 1 << 13;
+        for br in brushes_with_gpencil_settings(main) {
+            let Some(brush) = main.get::<dna::Brush>(br, 0) else { continue };
+            let Some(gs) = main.resolve(br, brush.gpencil_settings) else { continue };
+            let Some(settings) = main.get::<dna::BrushGpencilSettings>(gs, 0) else { continue };
+            let style = main.resolve(br, settings.material).and_then(|ma| {
+                let material = main.get::<dna::Material>(ma, 0)?;
+                main.get::<dna::MaterialGPencilStyle>(main.resolve(ma, material.gp_style)?, 0)
+            });
+            // Without a material: strokes only.
+            let shown = style.map_or(GP_MATERIAL_STROKE_SHOW, |s| s.flag);
+            main.modify::<dna::BrushGpencilSettings>(gs, 0, |g| {
+                for (show, use_it) in
+                    [(GP_MATERIAL_STROKE_SHOW, GP_BRUSH_USE_STROKE), (GP_MATERIAL_FILL_SHOW, GP_BRUSH_USE_FILL)]
+                {
+                    if shown & show != 0 {
+                        g.flag2 |= use_it;
+                    } else {
+                        g.flag2 &= !use_it;
+                    }
+                }
+            });
+        }
+        each_gp_style(main, |g| {
+            if g.flag & GP_MATERIAL_STROKE_SHOW == 0 {
+                g.stroke_rgba[3] = 0.0;
+            }
+            if g.flag & GP_MATERIAL_FILL_SHOW == 0 {
+                g.fill_rgba[3] = 0.0;
+            }
+        });
     }
 }
 
