@@ -90,7 +90,7 @@ pub fn upgraded_blocks(file: &BlendFile) -> Result<(Vec<BlockOut<'_>>, UpgradeSt
         };
         // The structs the block's data really holds (a damaged header can claim more).
         let old_size = file.sdna.structs.get(old).map_or(0, |s| s.size);
-        let nr = if old_size == 0 { 0 } else { b.nr.min(r.data().len() / old_size) };
+        let nr = r.data().len().checked_div(old_size).map_or(0, |held| b.nr.min(held));
         let mut data = if compare == Compare::Equal {
             stats.equal += 1;
             Cow::Borrowed(r.data())

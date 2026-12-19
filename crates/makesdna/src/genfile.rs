@@ -307,7 +307,7 @@ impl Reconstruct {
         let new_struct = (*self.new_index.get(old_struct)?)?;
         let new_size = *self.new_sizes.get(new_struct)?;
         let old_size = *self.old_sizes.get(old_struct)?;
-        let count = if old_size == 0 { 0 } else { count.min(old_data.len() / old_size) };
+        let count = old_data.len().checked_div(old_size).map_or(0, |held| count.min(held));
         let mut out = vec![0u8; new_size.checked_mul(count)?];
         self.reconstruct_structs(count, old_struct, new_struct, old_data, &mut out, 0);
         Some(out)
