@@ -26,6 +26,7 @@
 //! geometry are still to come (the round trip counts what they leave different).
 
 use crate::bmain::Main;
+use crate::versioning_mesh;
 use blenlib::math_color::srgb_to_linearrgb_v3;
 use dna::{DnaStruct, Ptr};
 
@@ -165,6 +166,7 @@ pub fn do_versions(main: &mut Main<'_>) {
     do_versions_280(main);
     do_versions_290(main);
     do_versions_300(main);
+    do_versions_400(main);
     do_versions_403(main);
     do_versions_404(main);
     do_versions_405(main);
@@ -547,6 +549,24 @@ fn do_versions_290(main: &mut Main<'_>) {
     }
 }
 
+/// `blo_do_versions_400`: the steps ported so far (meshes; not yet automatic smoothing, which
+/// becomes a modifier in 4.1, and face maps).
+fn do_versions_400(main: &mut Main<'_>) {
+    type Step = fn(&mut Main<'_>, usize);
+    let steps: [(i32, Step); 3] = [
+        (1, versioning_mesh::legacy_to_struct_of_arrays),
+        (2, versioning_mesh::bevel_weight_to_generic),
+        (7, versioning_mesh::crease_to_generic),
+    ];
+    for (subversion, step) in steps {
+        if !main.version_file_atleast(400, subversion) {
+            for me in main.ids(*b"ME") {
+                step(main, me);
+            }
+        }
+    }
+}
+
 /// `blo_do_versions_403`: the steps ported so far.
 fn do_versions_403(main: &mut Main<'_>) {
     if !main.version_file_atleast(403, 13) {
@@ -733,6 +753,9 @@ fn each_mode_paint(main: &mut Main<'_>, mut f: impl FnMut(&mut Main<'_>, usize, 
 /// `blo_do_versions_500`: the steps ported so far.
 fn do_versions_500(main: &mut Main<'_>) {
     if !main.version_file_atleast(500, 1) {
+        for me in main.ids(*b"ME") {
+            versioning_mesh::mask_and_normals_to_generic(main, me);
+        }
         // `update_brush_sizes`: sizes were radii, now diameters.
         each_brush(main, |b| {
             b.size = b.size.wrapping_mul(2);
@@ -1914,7 +1937,7 @@ fn version_mesh_uv_map_strings(main: &mut Main<'_>) {
 
 /// `custom_data_type_to_attr_type`: the generic attribute type (`AttrType`) of a `CustomData`
 /// layer type (`eCustomDataType`), for the types that are generic attributes.
-fn attr_type_of(cd_type: i32) -> Option<i16> {
+pub(crate) fn attr_type_of(cd_type: i32) -> Option<i16> {
     Some(match cd_type {
         10 => 5,  // CD_PROP_FLOAT: Float
         11 => 3,  // CD_PROP_INT32: Int32
@@ -1947,7 +1970,7 @@ fn split_name_number(name: &str, delim: char) -> (&str, i32) {
 }
 
 /// `AttributeStorage::unique_name_calc` (`BLI_uniquename_cb` with `.`).
-fn unique_name(taken: &[String], name: &str) -> String {
+pub(crate) fn unique_name(taken: &[String], name: &str) -> String {
     let base = if name.is_empty() { "Attribute" } else { name };
     if !taken.iter().any(|t| t == base) {
         return base.to_owned();
@@ -1963,7 +1986,7 @@ fn unique_name(taken: &[String], name: &str) -> String {
 }
 
 /// `CustomData_update_typemap`.
-fn update_typemap(cd: &mut dna::CustomData, layers: &[dna::CustomDataLayer]) {
+pub(crate) fn update_typemap(cd: &mut dna::CustomData, layers: &[dna::CustomDataLayer]) {
     cd.typemap.fill(-1);
     let mut last = -1;
     for (i, l) in layers.iter().enumerate() {

@@ -22,6 +22,8 @@ pub struct Saved {
     pub gather_ms: f64,
     pub write_ms: f64,
     pub stats: writefile::SaveStats,
+    /// An upgrade of a file older than the ported versioning steps cover.
+    pub incomplete: bool,
     pub note: String,
 }
 
@@ -66,7 +68,9 @@ pub fn save_file(
     let t2 = Instant::now();
     let stats = writefile::save(&pieces, output, compress).map_err(|e| e.to_string())?;
     let write_ms = t2.elapsed().as_secs_f64() * 1e3;
-    Ok(Saved { open_ms, gather_ms, write_ms, stats, note })
+    // Files from 5.0 on are upgraded whole but for one step (node trees of lights without nodes).
+    let incomplete = do_upgrade && (!do_versioning || file.header.version < 500);
+    Ok(Saved { open_ms, gather_ms, write_ms, stats, note, incomplete })
 }
 
 pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
@@ -78,6 +82,11 @@ pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
         None
     };
     let s = save_file(input, output, compress, args.flag("upgrade"), !args.flag("no-versioning"))?;
+    if s.incomplete {
+        println!(
+            "Note: not every step for files this old is ported yet, so parts of the new file can differ from what Blender would make of it. Keep the original."
+        );
+    }
     println!(
         "{} -> {}: {} ({} bytes{}, {} on disk); open {:.1} ms, blocks {:.1} ms, write {:.1} ms",
         input.display(),

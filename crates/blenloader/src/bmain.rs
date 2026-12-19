@@ -19,6 +19,7 @@
 use crate::writefile::BlockOut;
 use dna::{DnaStruct, Ptr};
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 /// A file's blocks, open for versioning.
 pub struct Main<'a> {
@@ -30,6 +31,8 @@ pub struct Main<'a> {
     read: usize,
     /// The owner (ID block) of each added block, in order.
     added_owner: Vec<usize>,
+    /// Blocks whose data was freed: not written (their indices stay taken).
+    removed: HashSet<usize>,
     /// Next address handed to new data (above every address in the file).
     next_address: u64,
 }
@@ -39,18 +42,29 @@ impl<'a> Main<'a> {
     pub fn new(versionfile: u32, subversionfile: i32, blocks: Vec<BlockOut<'a>>) -> Main<'a> {
         let top = blocks.iter().map(|b| b.old).max().unwrap_or(0);
         let read = blocks.len();
-        Main { versionfile, subversionfile, blocks, read, added_owner: Vec::new(), next_address: (top | 0xF) + 1 }
+        Main {
+            versionfile,
+            subversionfile,
+            blocks,
+            read,
+            added_owner: Vec::new(),
+            removed: HashSet::new(),
+            next_address: (top | 0xF) + 1,
+        }
     }
 
     /// The blocks in file order: each added block after its owner's scope, in the order added.
     #[must_use]
     pub fn into_blocks(self) -> Vec<BlockOut<'a>> {
-        let Main { blocks, read, added_owner, .. } = self;
+        let Main { blocks, read, added_owner, removed, .. } = self;
         let mut added: Vec<Vec<BlockOut<'a>>> = Vec::new();
         added.resize_with(read, Vec::new);
         let mut blocks = blocks.into_iter();
         let mut out: Vec<BlockOut<'a>> = blocks.by_ref().take(read).collect();
-        for (b, owner) in blocks.zip(added_owner) {
+        for (k, (b, owner)) in blocks.zip(added_owner).enumerate() {
+            if removed.contains(&(read + k)) {
+                continue;
+            }
             if let Some(list) = added.get_mut(owner) {
                 list.push(b);
             }
@@ -64,6 +78,9 @@ impl<'a> Main<'a> {
                     result.append(list);
                 }
                 current = Some(i);
+            }
+            if removed.contains(&i) {
+                continue;
             }
             result.push(b);
         }
@@ -208,6 +225,26 @@ impl<'a> Main<'a> {
         }
     }
 
+    /// Frees block `i`: it is not written. Pointers to it must be gone too.
+    pub fn remove(&mut self, i: usize) {
+        self.removed.insert(i);
+    }
+
+    /// Puts the elements of block `i` (as many as `order` has, of equal size) in a new order:
+    /// element `order[k]` becomes element `k`.
+    pub fn reorder(&mut self, i: usize, order: &[usize]) {
+        let Some(b) = self.blocks.get_mut(i) else { return };
+        let Some(size) = b.data.len().checked_div(order.len()).filter(|&s| s > 0 && s * order.len() == b.data.len())
+        else {
+            return;
+        };
+        let moved: Vec<u8> =
+            order.iter().filter_map(|&k| b.data.get(k * size..(k + 1) * size)).flatten().copied().collect();
+        if moved.len() == b.data.len() {
+            b.data = Cow::Owned(moved);
+        }
+    }
+
     /// Overwrites `bytes.len()` bytes of block `i` at `offset` (a member of a struct whose type
     /// the caller knows only by its head).
     pub fn set_bytes(&mut self, i: usize, offset: usize, bytes: &[u8]) {
@@ -278,5 +315,22 @@ mod tests {
         assert!(main.resolve(1, b).is_none(), "another scope's data");
         let order: Vec<u64> = main.into_blocks().iter().map(|b| b.old).collect();
         assert_eq!(order, [0x10, 0x100, 0x110, a.0, a2.0, a3.0, 0x200, 0x210, b.0, 0]);
+    }
+
+    #[test]
+    fn freed_blocks_are_not_written_and_elements_move() {
+        let mut main = Main::new(503, 0, vec![block(b"ME\0\0", 0x100), block(b"DATA", 0x110), block(b"DATA", 0x120)]);
+        let a = main.add_raw(0, vec![1, 1, 2, 2, 3, 3]);
+        let b = main.add_raw(0, vec![9]);
+        let i = main.resolve(0, a).unwrap();
+        main.reorder(i, &[2, 0, 1]);
+        assert_eq!(main.data(i), [3, 3, 1, 1, 2, 2]);
+        // Not a whole number of elements: left alone.
+        main.reorder(i, &[0, 1, 2, 3]);
+        assert_eq!(main.data(i), [3, 3, 1, 1, 2, 2]);
+        main.remove(1);
+        main.remove(main.resolve(0, b).unwrap());
+        let order: Vec<u64> = main.into_blocks().iter().map(|b| b.old).collect();
+        assert_eq!(order, [0x100, 0x120, a.0]);
     }
 }

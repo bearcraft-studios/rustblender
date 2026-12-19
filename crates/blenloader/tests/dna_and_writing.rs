@@ -501,3 +501,70 @@ fn paint_settings_and_regions_of_4_5_files() {
     }
     assert!(editors > 0, "no action editor in the file");
 }
+
+/// Files before 4.0 keep meshes as arrays of structs. Versioned, every mesh has its geometry as
+/// the original reads it: positions, edges, corners and face offsets of their own, with the same
+/// values as the old arrays, the flags as attributes in the original's order, and none of the old
+/// arrays left.
+#[test]
+fn old_meshes_keep_their_geometry() {
+    use blenloader::bmain::Main;
+    for tag in ["v280", "v293", "v306"] {
+        let old = BlendFile::open(path(tag)).unwrap();
+        let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+        let mut main = Main::new(old.header.version, old.subversion(), blocks);
+        // The old arrays, through each layer's data.
+        let mut before = Vec::new();
+        for me in main.ids(*b"ME") {
+            let m = main.get::<dna::Mesh>(me, 0).unwrap();
+            let layer = |cd: dna::CustomData, kind: i32| {
+                let layers = main.get_all::<dna::CustomDataLayer>(main.resolve(me, cd.layers).unwrap());
+                main.resolve(me, layers.iter().find(|l| l.r#type == kind).unwrap().data).unwrap()
+            };
+            let co: Vec<_> = main.get_all::<dna::MVert>(layer(m.vert_data, 0)).iter().map(|v| v.co_legacy).collect();
+            let ev: Vec<_> = main.get_all::<dna::MEdge>(layer(m.edge_data, 3)).iter().map(|e| [e.v1, e.v2]).collect();
+            let polys = main.get_all::<dna::MPoly>(layer(m.face_data, 25));
+            let loops = main.get_all::<dna::MLoop>(layer(m.corner_data, 26));
+            let mut offsets: Vec<i32> = polys.iter().map(|p| p.loopstart).collect();
+            offsets.push(m.corners_num);
+            let flat: Vec<bool> = polys.iter().map(|p| p.flag_legacy & 1 == 0).collect();
+            let corners: (Vec<i32>, Vec<i32>) = loops.iter().map(|l| (l.v, l.e)).unzip();
+            before.push((co, ev, offsets, corners, flat));
+        }
+        assert_eq!(before.len(), 5, "{tag}");
+        blenloader::versioning::read_legacy_data(&mut main);
+        blenloader::versioning::do_versions(&mut main);
+        for (me, (co, ev, offsets, corners, flat)) in main.ids(*b"ME").into_iter().zip(before) {
+            let m = main.get::<dna::Mesh>(me, 0).unwrap();
+            let attrs = main.get_all::<dna::Attribute>(main.resolve(me, m.attribute_storage.dna_attributes).unwrap());
+            let name = |a: &dna::Attribute| dna::str_of(main.data(main.resolve(me, a.name).unwrap())).into_owned();
+            let names: Vec<String> = attrs.iter().map(name).collect();
+            let data = |n: &str| -> &[u8] {
+                let i = names.iter().position(|x| x == n).unwrap_or_else(|| panic!("{tag}: no {n} in {names:?}"));
+                let array = main.get::<dna::AttributeArray>(main.resolve(me, attrs[i].data).unwrap(), 0).unwrap();
+                main.data(main.resolve(me, array.data).unwrap())
+            };
+            assert!(!co.is_empty());
+            assert_eq!(data("position"), bytemuck::cast_slice::<_, u8>(&co), "{tag}");
+            assert_eq!(data(".edge_verts"), bytemuck::cast_slice::<_, u8>(&ev), "{tag}");
+            assert_eq!(data(".corner_vert"), bytemuck::cast_slice::<_, u8>(&corners.0), "{tag}");
+            assert_eq!(data(".corner_edge"), bytemuck::cast_slice::<_, u8>(&corners.1), "{tag}");
+            let face_offsets = main.data(main.resolve(me, m.face_offset_indices).unwrap());
+            assert_eq!(face_offsets, bytemuck::cast_slice::<_, u8>(&offsets), "{tag}");
+            if flat.contains(&true) {
+                assert!(data("sharp_face").iter().zip(&flat).all(|(&a, &b)| (a != 0) == b), "{tag}");
+            } else {
+                assert!(!names.iter().any(|n| n == "sharp_face"), "{tag}");
+            }
+            // The geometry arrays come after the flags and in this order, as in the original.
+            let order = ["position", ".edge_verts", ".corner_vert", ".corner_edge"];
+            let at: Vec<usize> = order.iter().map(|n| names.iter().position(|x| x == n).unwrap()).collect();
+            assert!(at.is_sorted(), "{tag}: {names:?}");
+            for cd in [m.vert_data, m.edge_data, m.face_data, m.corner_data] {
+                let left = main.resolve(me, cd.layers).map(|b| main.get_all::<dna::CustomDataLayer>(b));
+                let left: Vec<i32> = left.unwrap_or_default().iter().map(|l| l.r#type).collect();
+                assert!(!left.iter().any(|t| [0, 3, 16, 25, 26].contains(t)), "{tag}: old layers left {left:?}");
+            }
+        }
+    }
+}
