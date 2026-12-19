@@ -387,3 +387,32 @@ fn workspace_relations_name_their_windows() {
     assert!(!winids.is_empty() && relations.len() >= 5, "{winids:?} {relations:?}");
     assert!(relations.iter().all(|id| winids.contains(id)), "{winids:?} {relations:?}");
 }
+
+/// The editor steps reach the editors: screens are stored under the block code `SN` (their ID
+/// code is `SR`, under which a search finds none). Every outliner of the 5.0 file scrolls to
+/// the active item (5.2.25), no longer expands on focus (5.3.24) and has a sort method (5.3.23),
+/// as in the same scene saved by 5.3.1.
+#[test]
+fn editor_steps_reach_every_screen() {
+    use blenloader::bmain::Main;
+    use dna::DnaStruct;
+    const SCROLL_TO_ACTIVE: i16 = 1 << 7;
+    const EXPAND_ON_FOCUS: i16 = 1 << 8;
+    let old = BlendFile::open(path("v500")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    let outliners = |main: &Main<'_>| -> Vec<dna::SpaceOutliner> {
+        let is = |b: &&writefile::BlockOut<'_>| b.sdna_index as usize == dna::SpaceOutliner::SDNA_INDEX;
+        let size = size_of::<dna::SpaceOutliner>();
+        main.blocks.iter().filter(is).map(|b| bytemuck::pod_read_unaligned(&b.data[..size])).collect()
+    };
+    let before = outliners(&main);
+    assert!(before.len() >= 5, "{} outliners", before.len());
+    assert!(before.iter().any(|s| s.flag & SCROLL_TO_ACTIVE == 0), "the step would have nothing to do");
+    blenloader::versioning::do_versions(&mut main);
+    for s in outliners(&main) {
+        assert_ne!(s.flag & SCROLL_TO_ACTIVE, 0);
+        assert_eq!(s.flag & EXPAND_ON_FOCUS, 0);
+        assert!(s.sort_method == 1 || s.sort_method == 2, "sort method {}", s.sort_method);
+    }
+}
