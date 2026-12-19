@@ -6,6 +6,7 @@
 //! the original's conventions (column-major `m[col][row]`, right-handed, Z up), and the geometry
 //! helpers the mesh code needs.
 
+pub mod math_color;
 pub mod math_geom;
 pub mod math_matrix;
 pub mod math_rotation;
