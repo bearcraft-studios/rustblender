@@ -15,6 +15,15 @@ Licences in this repository (texts in LICENSES/):
 - GPL-2.0-or-later: files ported from Blender's source.
 - Apache-2.0, MIT: kept for parts that come under them later (e.g. code ported from Cycles,
   Apache-2.0) and for Rust crates the program links (their own licence files ship with them).
+- BSD-3-Clause: libzstd (below).
+
+The program is written in Rust; none of Blender's C or C++ is compiled or linked into it. Other C
+code comes in only where nothing in Rust does the job as well, and is named here with the reason:
+- libzstd, the Zstandard library (https://github.com/facebook/zstd), Copyright (c) Meta Platforms,
+  Inc. and affiliates. It is offered under BSD-3-Clause or GPL-2.0; we use it under BSD-3-Clause.
+  It is built in by the Rust crates zstd, zstd-safe and zstd-sys (BSD-3-Clause). Why: Blender
+  compresses .blend files with it, and the same library gives files with the same bytes as
+  Blender's, at its speed.
 
 The app icon (assets/app-icon/) is made from:
 - the Blender logo's shape, from Blender's sources (release/freedesktop/icons/scalable/apps/
