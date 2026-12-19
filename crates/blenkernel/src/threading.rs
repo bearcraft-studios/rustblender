@@ -14,6 +14,15 @@ pub fn parallel_map<T: Send>(n: usize, grain: usize, f: impl Fn(usize) -> T + Sy
     if n <= grain { (0..n).map(f).collect() } else { (0..n).into_par_iter().with_min_len(grain).map(f).collect() }
 }
 
+/// Runs `f(0)`, ..., `f(n - 1)`; in parallel, at least `grain` per task, when `n` is bigger.
+pub fn parallel_for(n: usize, grain: usize, f: impl Fn(usize) + Sync + Send) {
+    if n <= grain {
+        (0..n).for_each(f);
+    } else {
+        (0..n).into_par_iter().with_min_len(grain).for_each(f);
+    }
+}
+
 /// Runs `f` on every block of work; in parallel when there is more than one.
 pub fn parallel_blocks<B: Send>(blocks: Vec<B>, f: impl Fn(B) + Sync + Send) {
     if blocks.len() <= 1 {
