@@ -248,9 +248,11 @@ fn typed_edits_are_written() {
     }
 }
 
-/// Mesh attributes in `AttributeStorage`: `(domain, name, type)` sorted, and the generic layers
-/// still in the four `CustomData`.
-fn mesh_attributes(f: &BlendFile) -> Vec<(String, Vec<(i8, String, i16)>, usize)> {
+/// A mesh's name, its attributes in `AttributeStorage` as sorted `(domain, name, type)`, and the
+/// number of generic layers still in its four `CustomData`.
+type MeshAttributes = (String, Vec<(i8, String, i16)>, usize);
+
+fn mesh_attributes(f: &BlendFile) -> Vec<MeshAttributes> {
     let mut out = Vec::new();
     for me in f.ids(*b"ME") {
         let m: dna::Mesh = me.typed_first().unwrap();
@@ -348,7 +350,7 @@ fn socket_values(main: &blenloader::bmain::Main<'_>) -> Vec<(i16, u32, usize)> {
         if b.sdna_index as usize != dna::bNodeSocket::SDNA_INDEX {
             continue;
         }
-        for s in b.data.chunks_exact(size_of::<dna::bNodeSocket>()) {
+        for s in b.data.as_chunks::<{ size_of::<dna::bNodeSocket>() }>().0 {
             let s: dna::bNodeSocket = bytemuck::pod_read_unaligned(s);
             if let Some(v) = main.blocks.iter().find(|v| !s.default_value.is_null() && v.old == s.default_value.0) {
                 out.push((s.r#type, v.sdna_index, v.data.len()));

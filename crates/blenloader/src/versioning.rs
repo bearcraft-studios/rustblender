@@ -472,10 +472,11 @@ fn do_versions_290(main: &mut Main<'_>) {
             let Some(w) = main.get::<dna::WorkSpace>(ws, 0) else { continue };
             for rel in main.list(ws, w.hook_layout_relations.first_) {
                 main.modify::<dna::WorkSpaceDataRelation>(rel, 0, |r| {
-                    if r.parentid == 0 && !r.parent.is_null() {
-                        if let Some(&(_, winid)) = hooks.iter().find(|(hook, _)| *hook == r.parent) {
-                            r.parentid = winid;
-                        }
+                    if r.parentid == 0
+                        && !r.parent.is_null()
+                        && let Some(&(_, winid)) = hooks.iter().find(|(hook, _)| *hook == r.parent)
+                    {
+                        r.parentid = winid;
                     }
                 });
             }
@@ -1319,10 +1320,11 @@ fn valid_active_index(main: &Main<'_>, owner: usize, storage: &dna::AttributeSto
 fn pointer_array(main: &Main<'_>, owner: usize, ptr: Ptr, num: i32) -> Vec<usize> {
     let Some(block) = main.resolve(owner, ptr) else { return Vec::new() };
     main.data(block)
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .take(usize::try_from(num).unwrap_or(0))
-        .filter_map(|c| c.try_into().ok().map(u64::from_le_bytes))
-        .filter_map(|p| main.resolve(owner, Ptr(p)))
+        .filter_map(|&p| main.resolve(owner, Ptr(u64::from_le_bytes(p))))
         .collect()
 }
 
