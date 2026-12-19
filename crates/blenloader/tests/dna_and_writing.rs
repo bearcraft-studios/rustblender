@@ -442,3 +442,62 @@ fn old_images_get_their_tile() {
         assert_eq!((tile.gen_x, tile.gen_y, tile.gen_type), (im.gen_x, im.gen_y, im.gen_type));
     }
 }
+
+/// 4.5 to 5.0: brush sizes become diameters, the scene's unified paint settings (with curves of
+/// their own) go to each paint mode, colours become linear, and animation editors get a footer.
+#[test]
+fn paint_settings_and_regions_of_4_5_files() {
+    use blenloader::bmain::Main;
+    use dna::DnaStruct;
+    let old = BlendFile::open(path("v405")).unwrap();
+    let (blocks, _) = upgrade::upgraded_blocks(&old).unwrap();
+    let mut main = Main::new(old.header.version, old.subversion(), blocks);
+    let sc = main.ids(*b"SC")[0];
+    let tools = |main: &Main<'_>| -> dna::ToolSettings {
+        let scene = main.get::<dna::Scene>(sc, 0).unwrap();
+        main.get(main.resolve(sc, scene.toolsettings).unwrap(), 0).unwrap()
+    };
+    let before = tools(&main).unified_paint_settings;
+    assert!(before.size > 0);
+    blenloader::versioning::do_versions(&mut main);
+    let ts = tools(&main);
+    assert_eq!(ts.unified_paint_settings.size, before.size * 2);
+    let sculpt: dna::Sculpt = main.get(main.resolve(sc, ts.sculpt).unwrap(), 0).unwrap();
+    for ups in [sculpt.paint.unified_paint_settings, ts.imapaint.paint.unified_paint_settings] {
+        assert_eq!((ups.size, ups.weight), (before.size * 2, before.weight));
+        assert_eq!(ups.color, ts.unified_paint_settings.color);
+        assert_ne!(ups.curve_rand_hue, ts.unified_paint_settings.curve_rand_hue, "a shared curve");
+        assert!(main.resolve(sc, ups.curve_rand_hue).is_some());
+    }
+    for pal in main.ids(*b"PL") {
+        let first = main.get::<dna::Palette>(pal, 0).unwrap().colors.first_;
+        for c in main.list(pal, first) {
+            let c = main.get::<dna::PaletteColor>(c, 0).unwrap();
+            let linear = |x: f32| if x < 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) };
+            assert!(c.rgb.iter().zip(c.color).all(|(&s, l)| (linear(s) - l).abs() < 1e-6), "{:?} {:?}", c.rgb, c.color);
+        }
+    }
+    // The region list of each area whose active editor is an action editor ends well linked.
+    let mut editors = 0;
+    for sr in main.ids(*b"SN") {
+        let screen = main.get::<dna::bScreen>(sr, 0).unwrap();
+        for area in main.list(sr, screen.areabase.first_) {
+            let a = main.get::<dna::ScrArea>(area, 0).unwrap();
+            let Some(space) = main.resolve(sr, a.spacedata.first_) else { continue };
+            if main.blocks[space].sdna_index as usize != dna::SpaceAction::SDNA_INDEX {
+                continue;
+            }
+            editors += 1;
+            let regions = main.list(sr, a.regionbase.first_);
+            let types: Vec<i16> = regions.iter().map(|&r| main.get::<dna::ARegion>(r, 0).unwrap().regiontype).collect();
+            assert_eq!(types.iter().filter(|t| **t == 11).count(), 1, "footers in {types:?}");
+            assert_eq!(main.blocks[*regions.last().unwrap()].old, a.regionbase.last_.0);
+            let mut prev = dna::Ptr::NULL;
+            for &r in &regions {
+                assert_eq!(main.get::<dna::ARegion>(r, 0).unwrap().prev, prev);
+                prev = dna::Ptr(main.blocks[r].old);
+            }
+        }
+    }
+    assert!(editors > 0, "no action editor in the file");
+}

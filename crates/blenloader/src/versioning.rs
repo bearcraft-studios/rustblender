@@ -5,6 +5,8 @@
 //
 // Ported from source/blender/blenloader/intern/versioning_280.cc, versioning_290.cc and
 // versioning_300.cc (the steps without which the original cannot use the file, so far),
+// versioning_404.cc, versioning_405.cc and versioning_500.cc (value and region steps),
+// `srgb_to_linearrgb` (blenlib/intern/math_color.cc),
 // versioning_501.cc, versioning_502.cc and versioning_503.cc (v5.3.1),
 // `do_versions_add_region_if_not_found` (versioning_common.cc) with `BLI_insertlinkafter`, the order of the steps in `do_versions` of readfile.cc, the
 // legacy socket value reading of `direct_link_node_socket_default_value` (node.cc),
@@ -78,6 +80,9 @@ const RGN_TYPE_HEADER: i16 = 1;
 const RGN_TYPE_UI: i16 = 4;
 const RGN_TYPE_FOOTER: i16 = 11;
 const RGN_TYPE_SCRUBBING: i16 = 16;
+const RGN_TYPE_ASSET_SHELF: i16 = 14;
+const RGN_TYPE_ASSET_SHELF_HEADER: i16 = 15;
+const RGN_ALIGN_LEFT: i16 = 3;
 const RGN_ALIGN_BOTTOM: i16 = 2;
 const RGN_ALIGN_RIGHT: i16 = 4;
 const RGN_ALIGN_HIDE_WITH_PREV: i16 = 1 << 7;
@@ -159,6 +164,9 @@ pub fn do_versions(main: &mut Main<'_>) {
     do_versions_280(main);
     do_versions_290(main);
     do_versions_300(main);
+    do_versions_404(main);
+    do_versions_405(main);
+    do_versions_500(main);
     do_versions_501(main);
     do_versions_502(main);
     do_versions_503(main);
@@ -533,6 +541,249 @@ fn do_versions_290(main: &mut Main<'_>) {
                 });
             }
         }
+    }
+}
+
+/// `blo_do_versions_404`: the steps ported so far.
+fn do_versions_404(main: &mut Main<'_>) {
+    if !main.version_file_atleast(404, 26) {
+        each_brush(main, |b| {
+            if b.mask_stencil_dimension == [0.0, 0.0] {
+                b.mask_stencil_dimension = [256.0, 256.0];
+            }
+            if b.mask_stencil_pos == [0.0, 0.0] {
+                b.mask_stencil_pos = [256.0, 256.0];
+            }
+        });
+    }
+    if !main.version_file_atleast(404, 28) {
+        each_sequencer_tool_settings(main, |t| t.snap_mode |= SEQ_SNAP_TO_RETIMING);
+    }
+    if !main.version_file_atleast(404, 29) {
+        each_tool_settings(main, |ts| ts.imapaint.clone_alpha = 0.5);
+    }
+}
+
+/// `blo_do_versions_405`: the steps ported so far.
+fn do_versions_405(main: &mut Main<'_>) {
+    if !main.version_file_atleast(405, 19) {
+        // Every tab of the properties editor shows, later ones too.
+        each_space::<dna::SpaceProperties>(main, |s| s.visible_tabs = u32::MAX);
+    }
+    if !main.version_file_atleast(405, 84) {
+        // The unified paint settings get their jitter curves.
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts_block) = main.resolve(sc, scene.toolsettings) else { continue };
+            let Some(ts) = main.get::<dna::ToolSettings>(ts_block, 0) else { continue };
+            let mut ups = ts.unified_paint_settings;
+            for curve in [&mut ups.curve_rand_hue, &mut ups.curve_rand_saturation, &mut ups.curve_rand_value] {
+                if main.resolve(sc, *curve).is_none() {
+                    *curve = line_curve(main, sc, true, |_| {});
+                }
+            }
+            main.modify::<dna::ToolSettings>(ts_block, 0, |ts| ts.unified_paint_settings = ups);
+        }
+    }
+}
+
+/// `srgb_to_linearrgb_v3_v3`.
+fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
+    c.map(|c| {
+        if c < 0.04045 {
+            if c < 0.0 { 0.0 } else { c * (1.0 / 12.92) }
+        } else {
+            ((c + 0.055) * (1.0 / 1.055)).powf(2.4)
+        }
+    })
+}
+
+/// `for_each_mode_paint_settings`: runs `f` with the block of every scene and the `Paint` of
+/// each of its paint modes (which every mode's struct starts with; texture paint keeps its own
+/// inside the tool settings).
+fn each_mode_paint(main: &mut Main<'_>, mut f: impl FnMut(&mut Main<'_>, usize, &mut dna::Paint)) {
+    for sc in main.ids(*b"SC") {
+        let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+        let Some(ts_block) = main.resolve(sc, scene.toolsettings) else { continue };
+        let Some(ts) = main.get::<dna::ToolSettings>(ts_block, 0) else { continue };
+        let modes = [
+            ts.vpaint,
+            ts.wpaint,
+            ts.sculpt,
+            ts.gp_paint,
+            ts.gp_vertexpaint,
+            ts.gp_sculptpaint,
+            ts.gp_weightpaint,
+            ts.curves_sculpt,
+        ];
+        for mode in modes {
+            let Some(block) = main.resolve(sc, mode) else { continue };
+            let head = main.data(block).get(..size_of::<dna::Paint>()).map(bytemuck::pod_read_unaligned);
+            let Some(mut paint) = head else { continue };
+            f(main, sc, &mut paint);
+            main.set_bytes(block, 0, bytemuck::bytes_of(&paint));
+        }
+        let mut paint = ts.imapaint.paint;
+        f(main, sc, &mut paint);
+        main.modify::<dna::ToolSettings>(ts_block, 0, |ts| ts.imapaint.paint = paint);
+    }
+}
+
+/// `blo_do_versions_500`: the steps ported so far.
+fn do_versions_500(main: &mut Main<'_>) {
+    if !main.version_file_atleast(500, 1) {
+        // `update_brush_sizes`: sizes were radii, now diameters.
+        each_brush(main, |b| {
+            b.size = b.size.wrapping_mul(2);
+            b.unprojected_size *= 2.0;
+        });
+        let double = |ups: &mut dna::UnifiedPaintSettings| {
+            ups.size = ups.size.wrapping_mul(2);
+            ups.unprojected_size *= 2.0;
+        };
+        each_tool_settings(main, |ts| double(&mut ts.unified_paint_settings));
+        each_mode_paint(main, |_, _, p| double(&mut p.unified_paint_settings));
+    }
+    if !main.version_file_atleast(500, 20) {
+        // Animation editors get a footer (hidden in the graph and NLA editors). The original puts
+        // it at the top for users whose headers are at the bottom; files do not say.
+        fn footer<T: DnaStruct>(main: &mut Main<'_>, hidden: bool) {
+            each_space_regions::<T>(main, |main, sr, list| {
+                if let Some(r) = add_region_if_not_found(main, sr, list, RGN_TYPE_FOOTER, RGN_TYPE_HEADER) {
+                    main.modify::<dna::ARegion>(r, 0, |r| {
+                        r.alignment = RGN_ALIGN_BOTTOM;
+                        if hidden {
+                            r.flag |= RGN_FLAG_HIDDEN;
+                        }
+                    });
+                }
+            });
+        }
+        footer::<dna::SpaceAction>(main, false);
+        footer::<dna::SpaceGraph>(main, true);
+        footer::<dna::SpaceNla>(main, true);
+        footer::<dna::SpaceSeq>(main, false);
+    }
+    if !main.version_file_atleast(500, 26) {
+        // `copy_unified_paint_settings`: each paint mode gets its own copy of the scene's.
+        each_mode_paint(main, |main, sc, p| {
+            let Some(scene_ups) = main
+                .get::<dna::Scene>(sc, 0)
+                .and_then(|s| main.resolve(sc, s.toolsettings))
+                .and_then(|b| main.get::<dna::ToolSettings>(b, 0))
+                .map(|ts| ts.unified_paint_settings)
+            else {
+                return;
+            };
+            let input_samples = p.unified_paint_settings.input_samples;
+            p.unified_paint_settings = scene_ups;
+            p.unified_paint_settings.input_samples = input_samples;
+            p.unified_paint_settings.curve_rand_hue = copy_curve_mapping(main, sc, scene_ups.curve_rand_hue);
+            p.unified_paint_settings.curve_rand_saturation =
+                copy_curve_mapping(main, sc, scene_ups.curve_rand_saturation);
+            p.unified_paint_settings.curve_rand_value = copy_curve_mapping(main, sc, scene_ups.curve_rand_value);
+        });
+    }
+    if !main.version_file_atleast(500, 32) {
+        for me in main.ids(*b"ME") {
+            main.modify::<dna::Mesh>(me, 0, |m| m.radial_symmetry = [1, 1, 1]);
+        }
+    }
+    if !main.version_file_atleast(500, 62) {
+        const R_BAKE_SPACE_OBJECT: i8 = 2;
+        each_scene(main, |s| s.r.bake.displacement_space = R_BAKE_SPACE_OBJECT);
+    }
+    if !main.version_file_atleast(500, 65) {
+        // Brush and palette colours are kept linear.
+        let linear = |ups: &mut dna::UnifiedPaintSettings| {
+            ups.color = srgb_to_linear(ups.rgb);
+            ups.secondary_color = srgb_to_linear(ups.secondary_rgb);
+        };
+        each_brush(main, |b| {
+            b.color = srgb_to_linear(b.rgb);
+            b.secondary_color = srgb_to_linear(b.secondary_rgb);
+        });
+        each_tool_settings(main, |ts| linear(&mut ts.unified_paint_settings));
+        each_mode_paint(main, |_, _, p| linear(&mut p.unified_paint_settings));
+        for pal in main.ids(*b"PL") {
+            let Some(palette) = main.get::<dna::Palette>(pal, 0) else { continue };
+            for color in main.list(pal, palette.colors.first_) {
+                main.modify::<dna::PaletteColor>(color, 0, |c| c.color = srgb_to_linear(c.rgb));
+            }
+        }
+    }
+    if !main.version_file_atleast(500, 71) {
+        each_tool_settings(main, |ts| ts.uvsculpt.size = ts.uvsculpt.size.wrapping_mul(2));
+    }
+    if !main.version_file_atleast(500, 84) {
+        // The preferences editor gets a sidebar.
+        each_space_regions::<dna::SpaceUserPref>(main, |main, sr, list| {
+            if let Some(r) = add_region_if_not_found(main, sr, list, RGN_TYPE_UI, RGN_TYPE_HEADER) {
+                main.modify::<dna::ARegion>(r, 0, |r| {
+                    r.alignment = RGN_ALIGN_LEFT;
+                    r.flag &= !RGN_FLAG_HIDDEN;
+                });
+            }
+        });
+    }
+    if !main.version_file_atleast(500, 95) {
+        for ca in main.ids(*b"CA") {
+            main.modify::<dna::Camera>(ca, 0, |c| c.composition_guide_color = [0.5, 0.5, 0.5, 1.0]);
+        }
+    }
+    if !main.version_file_atleast(500, 98) {
+        // UV sculpt settings some files never had.
+        const BRUSH_CURVE_SMOOTH: i8 = 1;
+        for sc in main.ids(*b"SC") {
+            let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
+            let Some(ts_block) = main.resolve(sc, scene.toolsettings) else { continue };
+            let Some(ts) = main.get::<dna::ToolSettings>(ts_block, 0) else { continue };
+            let mut uv = ts.uvsculpt;
+            let no_curve = main.resolve(sc, uv.curve_distance_falloff).is_none();
+            if uv.size != 0 && !no_curve {
+                continue;
+            }
+            uv.size = 100;
+            uv.strength = 1.0;
+            uv.curve_distance_falloff_preset = BRUSH_CURVE_SMOOTH;
+            if no_curve {
+                uv.curve_distance_falloff = line_curve(main, sc, true, |_| {});
+            }
+            main.modify::<dna::ToolSettings>(ts_block, 0, |ts| ts.uvsculpt = uv);
+        }
+    }
+    if !main.version_file_atleast(500, 99) {
+        for wm in main.ids(*b"WM") {
+            main.modify::<dna::wmWindowManager>(wm, 0, |w| w.xr.session_settings.fly_speed = 3.0);
+        }
+    }
+    if !main.version_file_atleast(500, 102) {
+        each_scene(main, |s| {
+            s.r.time_jump_delta = 1.0;
+            s.r.time_jump_unit = 1;
+        });
+    }
+    if !main.version_file_atleast(500, 107) {
+        // `MA_BL_LIGHTPROBE_VOLUME_DOUBLE_SIDED` was read the wrong way round.
+        for ma in main.ids(*b"MA") {
+            main.modify::<dna::Material>(ma, 0, |m| m.blend_flag ^= 1 << 4);
+        }
+    }
+    if !main.version_file_atleast(500, 108) {
+        const IMA_SHOW_SEQUENCER_SCENE: i16 = 1 << 1;
+        each_space::<dna::SpaceImage>(main, |s| s.iuser.flag &= !IMA_SHOW_SEQUENCER_SCENE);
+    }
+    if !main.version_file_atleast(501, 2) {
+        // Node editors get an asset shelf and its header.
+        each_space_regions::<dna::SpaceNode>(main, |main, sr, list| {
+            if let Some(r) = add_region_if_not_found(main, sr, list, RGN_TYPE_ASSET_SHELF, RGN_TYPE_HEADER) {
+                main.modify::<dna::ARegion>(r, 0, |r| r.alignment = RGN_ALIGN_BOTTOM);
+            }
+            let (shelf, header) = (RGN_TYPE_ASSET_SHELF, RGN_TYPE_ASSET_SHELF_HEADER);
+            if let Some(r) = add_region_if_not_found(main, sr, list, header, shelf) {
+                main.modify::<dna::ARegion>(r, 0, |r| r.alignment = RGN_ALIGN_BOTTOM | RGN_ALIGN_HIDE_WITH_PREV);
+            }
+        });
     }
 }
 
