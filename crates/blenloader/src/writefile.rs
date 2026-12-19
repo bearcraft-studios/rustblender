@@ -186,6 +186,9 @@ pub struct SaveStats {
     pub written: usize,
     /// zstd frames written (0 when not compressed).
     pub frames: usize,
+    /// The part of [`save`] spent waiting for the disk to hold the file (the original does not
+    /// wait). It depends on what else is writing to the disk.
+    pub sync: std::time::Duration,
 }
 
 /// `ZstdWriteWrap`: every piece compressed as one frame, all frames at once on all cores, then
@@ -201,7 +204,7 @@ pub fn encode(pieces: &[Cow<'_, [u8]>], compress: bool, out: &mut impl Write) ->
         for p in pieces {
             out.write_all(p)?;
         }
-        return Ok(SaveStats { size, written: size, frames: 0 });
+        return Ok(SaveStats { size, written: size, ..Default::default() });
     }
     let frames = compress_frames(pieces)?;
     let mut written = 0;
@@ -223,20 +226,24 @@ pub fn encode(pieces: &[Cow<'_, [u8]>], compress: bool, out: &mut impl Write) ->
     table.extend_from_slice(&0x8F92_EAB1_u32.to_le_bytes());
     out.write_all(&table)?;
     written += table.len();
-    Ok(SaveStats { size, written, frames: frames.len() })
+    Ok(SaveStats { size, written, frames: frames.len(), ..Default::default() })
 }
 
 /// Saves the pieces to `path` as the original does: into `path@` first, then renamed over
-/// `path`, so a failed save never leaves a broken file in its place.
+/// `path`, so a failed save never leaves a broken file in its place. Unlike the original it waits
+/// for the disk before the rename, so a power cut right after cannot leave an empty file either.
 pub fn save(pieces: &[Cow<'_, [u8]>], path: &Path, compress: bool) -> Result<SaveStats, BlendError> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push("@");
     let tmp = PathBuf::from(tmp);
     let stats = {
         let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
-        let stats = encode(pieces, compress, &mut f)?;
+        let mut stats = encode(pieces, compress, &mut f)?;
         f.flush()?;
-        f.into_inner().map_err(|e| BlendError::Io(e.into_error()))?.sync_all()?;
+        let f = f.into_inner().map_err(|e| BlendError::Io(e.into_error()))?;
+        let t = std::time::Instant::now();
+        f.sync_all()?;
+        stats.sync = t.elapsed();
         stats
     };
     std::fs::rename(&tmp, path)?;

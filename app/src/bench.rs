@@ -234,6 +234,9 @@ struct Ours {
     prep: f64,
     plain: f64,
     zstd: f64,
+    /// The same saves without their wait for the disk, as the original saves.
+    plain_unsynced: f64,
+    zstd_unsynced: f64,
     parts: blenloader::OpenTimings,
     mesh_ms: f64,
     tris: usize,
@@ -242,6 +245,7 @@ struct Ours {
 
 fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, String> {
     let (mut opens, mut preps, mut plain, mut zstd) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut plain_unsynced, mut zstd_unsynced) = (Vec::new(), Vec::new());
     let mut parts = blenloader::OpenTimings::default();
     let (mut mesh_ms, mut tris, mut verts) = (0.0, 0, 0);
     for _ in 0..runs {
@@ -259,12 +263,16 @@ fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, S
         parts = file.timings;
         tris = stats.triangles;
         if let Some(dir) = save_dir {
-            for (compress, out) in [(false, &mut plain), (true, &mut zstd)] {
+            for (compress, out, unsynced) in
+                [(false, &mut plain, &mut plain_unsynced), (true, &mut zstd, &mut zstd_unsynced)]
+            {
                 let target = dir.join("ours_save.blend");
                 let t = Instant::now();
                 let pieces = write_blocks(&file.header, file_blocks(&file, &|_| None));
-                blenloader::writefile::save(&pieces, &target, compress).map_err(|e| e.to_string())?;
-                out.push(ms(t.elapsed()));
+                let stats = blenloader::writefile::save(&pieces, &target, compress).map_err(|e| e.to_string())?;
+                let total = t.elapsed();
+                out.push(ms(total));
+                unsynced.push(ms(total.saturating_sub(stats.sync)));
                 let _ = std::fs::remove_file(&target);
             }
         }
@@ -274,6 +282,8 @@ fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, S
         prep: median(preps),
         plain: median(plain),
         zstd: median(zstd),
+        plain_unsynced: median(plain_unsynced),
+        zstd_unsynced: median(zstd_unsynced),
         parts,
         mesh_ms,
         tris,
@@ -455,8 +465,11 @@ pub fn run(path: &Path, args: &Args) -> Result<(), String> {
             row("open file (to scene and meshes in memory)", all.open, one.open, o.all.open, o.one.open, "ms");
             row("draw-ready: normals + triangles", all.prep, one.prep, o.all.prep, o.one.prep, "ms");
             if save_dir.is_some() {
-                row("save, uncompressed", all.plain, one.plain, o.all.plain, o.one.plain, "ms");
-                row("save, zstd", all.zstd, one.zstd, o.all.zstd, o.one.zstd, "ms");
+                let (op, oz) = ((o.all.plain, o.one.plain), (o.all.zstd, o.one.zstd));
+                row("save, uncompressed", all.plain_unsynced, one.plain_unsynced, op.0, op.1, "ms");
+                row("save, zstd", all.zstd_unsynced, one.zstd_unsynced, oz.0, oz.1, "ms");
+                row("save, uncompressed, waiting for the disk (ours only)", all.plain, one.plain, n, n, "ms");
+                row("save, zstd, waiting for the disk (ours only)", all.zstd, one.zstd, n, n, "ms");
             }
             println!("(the original's depsgraph evaluation after open: {:.1} ms, not counted above)", o.all.eval);
         }
