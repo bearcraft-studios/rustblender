@@ -14,6 +14,7 @@ pub mod mesh_normals;
 pub mod mesh_tessellate;
 pub mod object;
 pub mod scene;
+pub mod threading;
 pub mod view3d;
 
 pub use mesh::Mesh;

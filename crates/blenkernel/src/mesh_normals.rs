@@ -12,6 +12,7 @@
 
 use crate::Mesh;
 use crate::mesh_tessellate::split_by_face_blocks;
+use crate::threading::{parallel_blocks, parallel_map};
 use blenlib::math_geom::{normal_poly_newell, safe_acos_approx};
 use blenlib::{Float3, add_v3, cross_v3, dot_v3, mul_v3_fl, normalize_v3, sub_v3};
 use rayon::prelude::*;
@@ -23,16 +24,12 @@ const GRAIN: usize = 1024;
 /// `normals_calc_faces`.
 #[must_use]
 pub fn face_normals(mesh: &Mesh<'_>) -> Vec<[f32; 3]> {
-    (0..mesh.faces_num())
-        .into_par_iter()
-        .with_min_len(GRAIN)
-        .map(|f| {
-            let range = mesh.face(f);
-            let cv = mesh.corner_verts.get(range).unwrap_or(&[]);
-            let last = cv.last().map_or([0.0; 3], |&v| mesh.position(v));
-            normal_poly_newell(cv.iter().map(|&v| mesh.position(v)), last)
-        })
-        .collect()
+    parallel_map(mesh.faces_num(), GRAIN, |f| {
+        let range = mesh.face(f);
+        let cv = mesh.corner_verts.get(range).unwrap_or(&[]);
+        let last = cv.last().map_or([0.0; 3], |&v| mesh.position(v));
+        normal_poly_newell(cv.iter().map(|&v| mesh.position(v)), last)
+    })
 }
 
 /// For each corner, its face (filled in parallel, a block of faces per task).
@@ -40,7 +37,7 @@ pub fn face_normals(mesh: &Mesh<'_>) -> Vec<[f32; 3]> {
 pub fn corner_to_face(mesh: &Mesh<'_>) -> Vec<u32> {
     let mut out = vec![0u32; mesh.corners_num()];
     let start = |f: usize| if f >= mesh.faces_num() { mesh.corners_num() } else { mesh.face(f).start };
-    split_by_face_blocks(&mut out, mesh.faces_num(), start).into_par_iter().for_each(|(faces, dst)| {
+    parallel_blocks(split_by_face_blocks(&mut out, mesh.faces_num(), start), |(faces, dst)| {
         let base = start(faces.start);
         for f in faces {
             let r = mesh.face(f);
@@ -56,10 +53,13 @@ pub fn corner_to_face(mesh: &Mesh<'_>) -> Vec<u32> {
 
 /// The corners around each vertex, as offsets and items (`build_vert_to_corner_map`). Counted
 /// and filled in parallel with atomics, so the order inside a vertex's group is arbitrary;
-/// [`vert_normals`] sorts each group before summing.
+/// [`vert_normals`] sorts each group before summing. Small meshes are done on the calling thread.
 #[must_use]
 pub fn vert_to_corner_map(mesh: &Mesh<'_>) -> (Vec<u32>, Vec<u32>) {
     let n = mesh.verts_num();
+    if mesh.corners_num() <= GRAIN && n <= GRAIN {
+        return vert_to_corner_map_small(mesh, n);
+    }
     let counts: Vec<AtomicU32> = (0..n).into_par_iter().map(|_| AtomicU32::new(0)).collect();
     mesh.corner_verts.par_iter().for_each(|&v| {
         if let Some(c) = usize::try_from(v).ok().and_then(|v| counts.get(v)) {
@@ -86,53 +86,76 @@ pub fn vert_to_corner_map(mesh: &Mesh<'_>) -> (Vec<u32>, Vec<u32>) {
     (offsets, items.into_par_iter().map(AtomicU32::into_inner).collect())
 }
 
+/// [`vert_to_corner_map`] without threads or atomics.
+fn vert_to_corner_map_small(mesh: &Mesh<'_>, n: usize) -> (Vec<u32>, Vec<u32>) {
+    let index = |v: i32| usize::try_from(v).ok().filter(|&v| v < n);
+    let mut offsets = vec![0u32; n + 1];
+    for &v in mesh.corner_verts.iter() {
+        if let Some(c) = index(v).and_then(|v| offsets.get_mut(v + 1)) {
+            *c += 1;
+        }
+    }
+    let mut at = 0;
+    for o in &mut offsets {
+        at += *o;
+        *o = at;
+    }
+    let mut cursor = offsets.clone();
+    let mut items = vec![0u32; at as usize];
+    for (corner, &v) in mesh.corner_verts.iter().enumerate() {
+        if let Some(cur) = index(v).and_then(|v| cursor.get_mut(v)) {
+            if let Some(item) = items.get_mut(*cur as usize) {
+                *item = corner as u32;
+            }
+            *cur += 1;
+        }
+    }
+    (offsets, items)
+}
+
 /// `normals_calc_verts`: each vertex's normal is the sum of its faces' normals weighted by the
 /// face's angle at the vertex; a vertex with no faces points away from the origin.
 #[must_use]
 pub fn vert_normals(mesh: &Mesh<'_>, face_normals: &[[f32; 3]]) -> Vec<[f32; 3]> {
     let (offsets, items) = vert_to_corner_map(mesh);
     let c2f = corner_to_face(mesh);
-    (0..mesh.verts_num())
-        .into_par_iter()
-        .with_min_len(GRAIN)
-        .map(|v| {
-            let pos = mesh.positions.get(v).copied().unwrap_or([0.0; 3]);
-            let a = offsets.get(v).copied().unwrap_or(0) as usize;
-            let b = offsets.get(v + 1).copied().unwrap_or(0) as usize;
-            let corners = items.get(a..b).unwrap_or(&[]);
-            if corners.is_empty() {
-                return normalize_v3(pos).0;
-            }
-            // Sum in corner (and so face) order, as the original's face map gives.
-            let mut sorted_buf = [0u32; 16];
-            let mut sorted_vec = Vec::new();
-            let sorted: &[u32] = if let Some(buf) = sorted_buf.get_mut(..corners.len()) {
-                buf.copy_from_slice(corners);
-                buf.sort_unstable();
-                buf
-            } else {
-                sorted_vec.extend_from_slice(corners);
-                sorted_vec.sort_unstable();
-                &sorted_vec
-            };
-            let mut sum = [0.0f32; 3];
-            for &c in sorted {
-                let c = c as usize;
-                let f = c2f.get(c).copied().unwrap_or(0) as usize;
-                let range = mesh.face(f);
-                let prev = if c == range.start { range.end.saturating_sub(1) } else { c - 1 };
-                let next = if c + 1 >= range.end { range.start } else { c + 1 };
-                let pv = mesh.corner_verts.get(prev).map_or(pos, |&x| mesh.position(x));
-                let nv = mesh.corner_verts.get(next).map_or(pos, |&x| mesh.position(x));
-                let dir_prev = normalize_v3(sub_v3(pv, pos)).0;
-                let dir_next = normalize_v3(sub_v3(nv, pos)).0;
-                let factor = safe_acos_approx(dot_v3(dir_prev, dir_next));
-                let fnor = face_normals.get(f).copied().unwrap_or([0.0, 0.0, 1.0]);
-                sum = add_v3(sum, mul_v3_fl(fnor, factor));
-            }
-            normalize_v3(sum).0
-        })
-        .collect()
+    parallel_map(mesh.verts_num(), GRAIN, |v| {
+        let pos = mesh.positions.get(v).copied().unwrap_or([0.0; 3]);
+        let a = offsets.get(v).copied().unwrap_or(0) as usize;
+        let b = offsets.get(v + 1).copied().unwrap_or(0) as usize;
+        let corners = items.get(a..b).unwrap_or(&[]);
+        if corners.is_empty() {
+            return normalize_v3(pos).0;
+        }
+        // Sum in corner (and so face) order, as the original's face map gives.
+        let mut sorted_buf = [0u32; 16];
+        let mut sorted_vec = Vec::new();
+        let sorted: &[u32] = if let Some(buf) = sorted_buf.get_mut(..corners.len()) {
+            buf.copy_from_slice(corners);
+            buf.sort_unstable();
+            buf
+        } else {
+            sorted_vec.extend_from_slice(corners);
+            sorted_vec.sort_unstable();
+            &sorted_vec
+        };
+        let mut sum = [0.0f32; 3];
+        for &c in sorted {
+            let c = c as usize;
+            let f = c2f.get(c).copied().unwrap_or(0) as usize;
+            let range = mesh.face(f);
+            let prev = if c == range.start { range.end.saturating_sub(1) } else { c - 1 };
+            let next = if c + 1 >= range.end { range.start } else { c + 1 };
+            let pv = mesh.corner_verts.get(prev).map_or(pos, |&x| mesh.position(x));
+            let nv = mesh.corner_verts.get(next).map_or(pos, |&x| mesh.position(x));
+            let dir_prev = normalize_v3(sub_v3(pv, pos)).0;
+            let dir_next = normalize_v3(sub_v3(nv, pos)).0;
+            let factor = safe_acos_approx(dot_v3(dir_prev, dir_next));
+            let fnor = face_normals.get(f).copied().unwrap_or([0.0, 0.0, 1.0]);
+            sum = add_v3(sum, mul_v3_fl(fnor, factor));
+        }
+        normalize_v3(sum).0
+    })
 }
 
 /// `MeshNormalDomain`: where a mesh's normals vary (and so which normals the viewport draws).
@@ -402,21 +425,17 @@ pub fn corner_normals(mesh: &Mesh<'_>, face_normals: &[[f32; 3]]) -> Vec<[f32; 3
     let c2f = corner_to_face(mesh);
     let sharp_edges = mesh.sharp_edges.as_deref();
     let custom = mesh.custom_normals.as_deref();
-    let results: Vec<Vec<(usize, [f32; 3])>> = (0..mesh.verts_num())
-        .into_par_iter()
-        .with_min_len(256)
-        .map(|vert| {
-            let a = offsets.get(vert).copied().unwrap_or(0) as usize;
-            let b = offsets.get(vert + 1).copied().unwrap_or(0) as usize;
-            let mut corners: Vec<u32> = items.get(a..b).unwrap_or(&[]).to_vec();
-            if corners.is_empty() {
-                return Vec::new();
-            }
-            // The original's vertex-to-face map lists faces in order.
-            corners.sort_unstable();
-            vert_fans(mesh, vert, &corners, &c2f, face_normals, sharp_edges, custom)
-        })
-        .collect();
+    let results: Vec<Vec<(usize, [f32; 3])>> = parallel_map(mesh.verts_num(), 256, |vert| {
+        let a = offsets.get(vert).copied().unwrap_or(0) as usize;
+        let b = offsets.get(vert + 1).copied().unwrap_or(0) as usize;
+        let mut corners: Vec<u32> = items.get(a..b).unwrap_or(&[]).to_vec();
+        if corners.is_empty() {
+            return Vec::new();
+        }
+        // The original's vertex-to-face map lists faces in order.
+        corners.sort_unstable();
+        vert_fans(mesh, vert, &corners, &c2f, face_normals, sharp_edges, custom)
+    });
     for (corner, n) in results.into_iter().flatten() {
         if let Some(o) = out.get_mut(corner) {
             *o = n;

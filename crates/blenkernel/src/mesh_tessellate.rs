@@ -9,9 +9,9 @@
 // of `BLI_polyfill_calc` (blenlib::polyfill).
 
 use crate::Mesh;
+use crate::threading::parallel_blocks;
 use blenlib::math_geom::is_quad_flip_first_third;
 use blenlib::polyfill::{polyfill_2d, project_to_plane};
-use rayon::prelude::*;
 use std::ops::Range;
 
 /// Faces handled by one parallel task.
@@ -58,7 +58,7 @@ pub fn corner_tris(mesh: &Mesh<'_>, face_normals: &[[f32; 3]]) -> Vec<[u32; 3]> 
     let total = offs.last().copied().unwrap_or(0) as usize;
     let mut out = vec![[0u32; 3]; total];
     let at = |f: usize| offs.get(f).copied().unwrap_or(0) as usize;
-    split_by_face_blocks(&mut out, mesh.faces_num(), at).into_par_iter().for_each(|(faces, dst)| {
+    parallel_blocks(split_by_face_blocks(&mut out, mesh.faces_num(), at), |(faces, dst)| {
         let base = at(faces.start);
         let mut scratch = Vec::new();
         for f in faces {
