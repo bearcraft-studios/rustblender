@@ -59,6 +59,13 @@ fn engine_of(r: &Rna, scene: DataPtr) -> Res<Vec<u8>> {
     Ok(chars(&r.main()?.dna::<Scene>(scene)?.r.engine))
 }
 
+/// `CTX_data_engine_type`: an engine that isn't there is EEVEE.
+fn registered_engine(r: &Rna, scene: DataPtr) -> Res<Vec<u8>> {
+    let engine = engine_of(r, scene)?;
+    let there = ENGINES.iter().any(|e| e.0.as_bytes() == engine);
+    Ok(if there { engine } else { b"BLENDER_EEVEE".to_vec() })
+}
+
 /// `WM_windows_scene_get_from_screen`: the scene of the window that shows a screen.
 fn scene_of_screen(r: &Rna, screen: DataPtr) -> Res<Option<DataPtr>> {
     let main = r.main()?;
@@ -200,6 +207,8 @@ fn editors(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
         let uses: &[EnumPropertyItem] = match type_.value {
             // A gap has no editor, though its number is that of one.
             _ if type_.identifier.is_empty() => &[],
+            // As the original: what an editor is divided into is asked of it with a context only.
+            _ if r.context.is_none() => &[],
             SPACE_ACTION => rna_enum_space_action_mode_items,
             SPACE_FILE => rna_enum_space_file_browse_mode_items,
             SPACE_GRAPH => rna_enum_space_graph_mode_items,
@@ -557,7 +566,10 @@ static FUNCS: &[(&str, Func)] = &[
             inner(r, Some(scene), "ToolSettings", r.main()?.follow(scene.offset(offset_of!(Scene, toolsettings)))?)
         }),
     ),
-    ("rna_Context_engine_get", Func::StringGet(|r, _| context(r)?.scene.map_or(Ok(Vec::new()), |s| engine_of(r, s)))),
+    (
+        "rna_Context_engine_get",
+        Func::StringGet(|r, _| context(r)?.scene.map_or(Ok(Vec::new()), |s| registered_engine(r, s))),
+    ),
     (
         // `BKE_screen_animation_playing`: nothing plays in data alone.
         "rna_Screen_is_animation_playing_get",

@@ -125,7 +125,7 @@ fn material_editable(r: &Rna, p: &PointerRna, index: i32) -> Res<(u32, Option<&'
     let ob = p.owner_id.ok_or(RnaError::NoData)?;
     let object: &Object = r.id(p)?;
     let on_object = match usize::try_from(index) {
-        Ok(i) if !object.matbits.is_null() && object.actcol != 0 => is_slot_on_object(r, ob, i)?,
+        Ok(i) if !object.matbits.is_null() => is_slot_on_object(r, ob, i)?,
         _ => true,
     };
     let holder = if on_object { Some(ob) } else { r.main()?.follow(ob.offset(offset_of!(Object, data)))? };
@@ -334,8 +334,12 @@ static FUNCS: &[(&str, Func)] = &[
     (
         "rna_Object_active_particle_system_index_get",
         Func::IntGet(|r, p| {
-            let found = super::rna_particle::active_particles(r, p.owner_id.ok_or(RnaError::NoData)?)?;
-            Ok(found.map_or(0, |f| f.0 as i32))
+            let ob = p.owner_id.ok_or(RnaError::NoData)?;
+            // `psys_get_current_num` counts to the end when none is the active one.
+            Ok(match super::rna_particle::active_particles(r, ob)? {
+                Some((i, _)) => i as i32,
+                None => super::count(r, ob.offset(offset_of!(Object, particlesystem)))?,
+            })
         }),
     ),
     ("rna_Object_active_shape_key_get", Func::PointerGet(active_shape_key)),
