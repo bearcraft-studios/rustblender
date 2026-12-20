@@ -734,3 +734,152 @@ fn delaunay_gives_the_originals_triangles() {
     assert!(total >= 1000);
     assert_eq!(differing, 0);
 }
+
+/// Vertices that several operands have one number for are in an order that hangs on the original's
+/// library. This gives each vertex its place in one that doesn't (`numbers` are 0 for new ones).
+fn settled(numbers: &[i32], places: &[Float3]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..places.len()).collect();
+    let place = |i: usize| if numbers[i] == 0 { [i as u32; 3] } else { places[i].map(f32::to_bits) };
+    order.sort_by_key(|&i| (numbers[i] == 0, numbers[i], place(i)));
+    let mut to = vec![0; order.len()];
+    order.iter().enumerate().for_each(|(new, &old)| to[old] = new);
+    to
+}
+
+/// A mesh of `v503_booleans.json`.
+struct Shape {
+    positions: Vec<Float3>,
+    offsets: Vec<i32>,
+    corner_verts: Vec<i32>,
+    corner_edges: Vec<i32>,
+    edges_num: usize,
+    transform: Float4x4,
+}
+
+#[test]
+fn booleans_give_the_originals_meshes() {
+    use blenlib::mesh_boolean::{BoolOpType, Operand, boolean_polygons};
+    let places = |v: &Value| -> Vec<Float3> {
+        let bytes = unhex(v);
+        let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
+        floats.as_chunks().0.to_vec()
+    };
+    let ints = |v: &Value| serde_json::from_value::<Vec<i32>>(v.clone()).unwrap();
+    let polygons = |v: &Value| serde_json::from_value::<Vec<Vec<i32>>>(v.clone()).unwrap();
+    let read = |shape: &Value| {
+        let faces = polygons(&shape["faces"]);
+        let mut offsets = vec![0];
+        faces.iter().for_each(|f| offsets.push(offsets[offsets.len() - 1] + f.len() as i32));
+        Shape {
+            positions: places(&shape["verts"]),
+            offsets,
+            corner_verts: faces.concat(),
+            corner_edges: ints(&shape["corner_edges"]),
+            edges_num: shape["edges"].as_u64().unwrap() as usize,
+            transform: In(&floats(&shape["transform"])).m4(),
+        }
+    };
+    let file = data("v503_booleans.json");
+    let (mut differing, mut total) = (0, 0);
+    for case in file["cases"].as_array().unwrap() {
+        let flag = |name: &str| case[name].as_bool().unwrap();
+        let shapes: Vec<Shape> = case["shapes"].as_array().unwrap().iter().map(read).collect();
+        let operands: Vec<Operand<'_>> = shapes
+            .iter()
+            .map(|s| Operand {
+                positions: &s.positions,
+                faces: OffsetIndices::new(&s.offsets),
+                corner_verts: &s.corner_verts,
+                corner_edges: &s.corner_edges,
+                edges_num: s.edges_num,
+                transform: Some(s.transform),
+            })
+            .collect();
+        for (operation, want) in case["answers"].as_object().unwrap() {
+            let op = match operation.as_str() {
+                "INTERSECT" => BoolOpType::Intersect,
+                "UNION" => BoolOpType::Union,
+                _ => BoolOpType::Difference,
+            };
+            let got = boolean_polygons(&operands, op, flag("self"), flag("hole_tolerant"));
+            // The file counts from one, so that nothing is nothing.
+            let numbers: Vec<i32> = got.vert_orig.iter().map(|o| o + 1).collect();
+            let want_places = places(&want["verts"]);
+            let want_numbers = ints(&want["numbers"]);
+            let (to, want_to) = (settled(&numbers, &got.positions), settled(&want_numbers, &want_places));
+            let in_order = |places: &[Float3], to: &[usize]| {
+                let mut sorted: Vec<(usize, [u32; 3])> =
+                    to.iter().copied().zip(places.iter().map(|p| p.map(f32::to_bits))).collect();
+                sorted.sort_unstable();
+                sorted
+            };
+            let faces: Vec<Vec<usize>> = OffsetIndices::new(&got.face_offsets)
+                .iter()
+                .map(|corners| got.corner_verts[corners].iter().map(|&v| to[v as usize]).collect())
+                .collect();
+            let want_faces: Vec<Vec<usize>> =
+                polygons(&want["faces"]).iter().map(|f| f.iter().map(|&v| want_to[v as usize]).collect()).collect();
+            let mut edges = BTreeMap::new();
+            for (face, corners) in faces.iter().zip(OffsetIndices::new(&got.face_offsets).iter()) {
+                for (i, &orig) in got.corner_edge_orig[corners].iter().enumerate() {
+                    let (a, b) = (face[i], face[(i + 1) % face.len()]);
+                    let of = edges.entry([a.min(b), a.max(b)]).or_insert(0);
+                    if orig >= 0 {
+                        *of = orig + 1;
+                    }
+                }
+            }
+            let want_edges: BTreeMap<[usize; 2], i32> = polygons(&want["edges"])
+                .iter()
+                .map(|e| {
+                    let (a, b) = (want_to[e[0] as usize], want_to[e[1] as usize]);
+                    ([a.min(b), a.max(b)], e[2])
+                })
+                .collect();
+            let off: Vec<&str> = [
+                ("places", in_order(&got.positions, &to) == in_order(&want_places, &want_to)),
+                ("vertices' vertices", numbers == want_numbers),
+                ("faces", faces == want_faces),
+                ("faces' faces", got.face_orig == ints(&want["from"])),
+                ("edges", edges == want_edges),
+            ]
+            .into_iter()
+            .filter_map(|(what, same)| (!same).then_some(what))
+            .collect();
+            total += 5;
+            differing += off.len();
+            if !off.is_empty() {
+                let sizes = [got.positions.len(), faces.len(), want_places.len(), want_faces.len()];
+                println!("{} {operation}: other {}; vertices and faces {sizes:?}", case["name"], off.join(", "));
+            }
+        }
+    }
+    println!("Booleans: {differing} of {total} answers differ");
+    assert!(total >= 500);
+    assert_eq!(differing, 0);
+}
+
+#[test]
+fn timecodes_are_the_originals() {
+    use blenlib::timecode::{TimecodeStyle, timecode_string_from_time};
+    let file = data("v503_timecodes.json");
+    let cases: Vec<(String, i32, i32, f32, String)> = serde_json::from_value(file["cases"].clone()).unwrap();
+    let mut differing = 0;
+    for (style, frames, fps, base, want) in &cases {
+        let style = match style.as_str() {
+            "MINIMAL" => TimecodeStyle::Minimal,
+            "SMPTE" => TimecodeStyle::SmpteFull,
+            "SMPTE_COMPACT" => TimecodeStyle::SmpteMsf,
+            "MILLISECONDS" => TimecodeStyle::Milliseconds,
+            _ => TimecodeStyle::SecondsOnly,
+        };
+        let (fps, base) = (f64::from(*fps), f64::from(*base));
+        let got = timecode_string_from_time(-2, (base * f64::from(*frames) / fps) as f32, fps / base, style);
+        if got != *want {
+            differing += 1;
+            println!("{style:?} {frames} frames at {fps} / {base}: {got}, want {want}");
+        }
+    }
+    println!("Timecodes: {differing} of {} differ", cases.len());
+    assert_eq!((differing, cases.len()), (0, 400));
+}

@@ -14,6 +14,11 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- blend OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- delaunay OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- textures OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- booleans OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- timecodes OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- topology OUT.json FILE.blend...
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curvefile OUT.blend
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curves FILE.blend OUT.json
 
 `math`: {"checks": {function: [[inputs...], [outputs...], ...]}}, every number one Blender's own
 float, written with nine digits (enough to get the same float back). An empty output is "no answer".
@@ -28,6 +33,13 @@ docstring of make_test_blends.py says: Blender writes folder names into its file
 bytes and once in floats, as the hexadecimal bytes of the pixels.
 `textures`: the noise, Voronoi, Gabor and white noise textures of node trees, as `math`.
 `delaunay`: what mathutils' triangulation makes of points, edges and faces, for each kind of output.
+`booleans`: shapes cut with each other by the Boolean modifier's exact solver.
+`timecodes`: the length of a scene in the status bar, in each style.
+`curvefile`: a file of curves of every type and setting, for `curves`; save it like `ngons`.
+`curves`: their evaluated points with every attribute, directions, lengths and even places along them,
+what their handles become when they follow from the points, and the curves turned around.
+`topology`: what uses what in the meshes of files, from the topology nodes of geometry nodes, and what
+hiding in the paint modes passes on.
 """
 
 import json
@@ -976,15 +988,406 @@ def texture_checks():
     return {"checks": c.checks}
 
 
+def boolean_checks():
+    r = random.Random(535)
+    cases = []
+
+    def shape(kind, size=1.0, at=(0, 0, 0), turn=None, segments=8):
+        bm = bmesh.new()
+        if kind == "cube":
+            bmesh.ops.create_cube(bm, size=2 * size)
+        elif kind == "grid":
+            bmesh.ops.create_grid(bm, x_segments=segments, y_segments=segments, size=size)
+        elif kind == "ball":
+            bmesh.ops.create_icosphere(bm, subdivisions=2, radius=size)
+        elif kind == "globe":
+            bmesh.ops.create_uvsphere(bm, u_segments=segments, v_segments=segments // 2, radius=size)
+        else:
+            bmesh.ops.create_cone(bm, cap_ends=True, segments=segments, radius1=size,
+                                  radius2={"cylinder": size, "cone": 0.0}[kind], depth=2 * size)
+        m = Matrix.LocRotScale(Vector(at), Euler(turn) if turn else None, None)
+        verts = [list(m @ v.co) for v in bm.verts]
+        faces = [[v.index for v in f.verts] for f in bm.faces]
+        bm.free()
+        return verts, faces
+
+    def together(*shapes):
+        verts, faces = [], []
+        for v, f in shapes:
+            faces += [[i + len(verts) for i in face] for face in f]
+            verts += v
+        return verts, faces
+
+    def case(name, shapes, operations=("INTERSECT", "UNION", "DIFFERENCE"), self=False, hole_tolerant=False):
+        objects, verts, faces, edges, inputs = [], 1, 0, 1, []
+        collection = bpy.data.collections.new("operands")
+        bpy.context.scene.collection.children.link(collection)
+        for i, (v, f, *matrix) in enumerate(shapes):
+            me = bpy.data.meshes.new("shape")
+            me.from_pydata(v, [], f)
+            # Where the vertices, faces and edges of the result come from.
+            me.attributes.new("number", "INT", "POINT").data.foreach_set("value", range(verts, verts + len(v)))
+            me.attributes.new("face", "INT", "FACE").data.foreach_set("value", range(faces, faces + len(me.polygons)))
+            me.attributes.new("edge", "INT", "EDGE").data.foreach_set("value", range(edges, edges + len(me.edges)))
+            verts, faces, edges = verts + len(v), faces + len(me.polygons), edges + len(me.edges)
+            corners = [0] * len(me.loops)
+            me.loops.foreach_get("edge_index", corners)
+            ob = bpy.data.objects.new(f"shape{i}", me)
+            if matrix:
+                ob.matrix_world = matrix[0]
+            (collection if i else bpy.context.scene.collection).objects.link(ob)
+            bpy.context.view_layer.update()
+            inputs.append({"verts": hexed(me.vertices, "co", 3), "faces": f, "corner_edges": corners, "edges": len(me.edges),
+                           "transform": flat(ob.matrix_world)})
+            objects.append(ob)
+        mod = objects[0].modifiers.new("b", "BOOLEAN")
+        mod.solver, mod.operand_type, mod.collection = "EXACT", "COLLECTION", collection
+        mod.use_self, mod.use_hole_tolerant = self, hole_tolerant
+        answers = {}
+        for operation in operations:
+            mod.operation = operation
+            me = objects[0].evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+            answers[operation] = {
+                "verts": hexed(me.vertices, "co", 3),
+                "numbers": [a.value for a in me.attributes["number"].data] if me.vertices else [],
+                "faces": [list(p.vertices) for p in me.polygons],
+                "from": [a.value for a in me.attributes["face"].data] if me.polygons else [],
+                "edges": [[*sorted(e.vertices), a.value] for e, a in zip(me.edges, me.attributes["edge"].data)]
+                if me.edges else [],
+            }
+        cases.append({"name": name, "shapes": inputs, "self": self, "hole_tolerant": hole_tolerant, "answers": answers})
+        for ob in objects:
+            bpy.data.meshes.remove(ob.data)
+        bpy.data.collections.remove(collection)
+
+    turned = lambda: [single(r.uniform(-3, 3)) for _ in range(3)]
+    place = lambda size: [single(r.uniform(-size, size)) for _ in range(3)]
+    cube = shape("cube")
+    case("cubes at the corner", [cube, shape("cube", at=(1, 1, 1))])
+    case("cubes side by side", [cube, shape("cube", at=(2, 0, 0))])
+    case("a cube half beside", [cube, shape("cube", at=(2, 1, 0))])
+    case("a cube on a cube", [cube, shape("cube", 0.5, (0, 0, 1.5))])
+    case("a cube let into a cube", [cube, shape("cube", 0.5, (0, 0, 0.5))])
+    case("a step", [cube, shape("cube", at=(1, 0, 0.5))])
+    case("the same cube", [cube, cube])
+    case("the same cube twice", [cube, cube, cube])
+    case("a cube within", [cube, shape("cube", 0.5)])
+    case("a cube around", [cube, shape("cube", 2)])
+    case("cubes apart", [cube, shape("cube", at=(4, 0, 0))])
+    case("cubes within cubes", [cube, shape("cube", 0.75), shape("cube", 0.5), shape("cube", 0.25)])
+    case("a hole", [cube, shape("cylinder", 0.5, segments=12)])
+    case("a hole through the top only", [cube, shape("cylinder", 0.5, (0, 0, 1), segments=12)])
+    case("three crossing", [shape("cylinder", 0.6, turn=t, segments=10) for t in [(0, 0, 0), (1.5707963, 0, 0), (0, 1.5707963, 0)]])
+    case("balls", [shape("ball"), shape("ball", at=(0.7, 0.3, 0.1))])
+    case("a globe and a cone", [shape("globe", segments=16), shape("cone", at=(0.2, 0.1, 0.4), segments=7)])
+    case("a cube with a ball out", [cube, shape("ball", 1.2)])
+    case("cubes over each other in one", [together(cube, shape("cube", at=(0.5, 0.5, 0.5))), shape("cube", 0.7, (1, 0, 0))], self=True)
+    case("the same without self", [together(cube, shape("cube", at=(0.5, 0.5, 0.5))), shape("cube", 0.7, (1, 0, 0))])
+    case("only itself", [together(cube, shape("cube", at=(0.5, 0.5, 0.5)))], ("UNION",), self=True)
+    case("a plane", [cube, shape("grid", 2, segments=1)])
+    case("a plane, holes allowed", [cube, shape("grid", 2, segments=1)], hole_tolerant=True)
+    case("a cube without a side", [(cube[0], cube[1][1:]), shape("cube", at=(0.5, 0.25, 0.75))])
+    case("a cube without a side, holes allowed", [(cube[0], cube[1][1:]), shape("cube", at=(0.5, 0.25, 0.75))], hole_tolerant=True)
+    case("cut grids", [shape("grid", segments=4), shape("grid", turn=(1, 0.5, 0.2), segments=3)])
+    case("inside out", [cube, (shape("cube", at=(1, 1, 1))[0], [f[::-1] for f in cube[1]])])
+    star = [(math.cos(i * math.pi / 5) * (1 if i % 2 else 0.4), math.sin(i * math.pi / 5) * (1 if i % 2 else 0.4)) for i in range(10)]
+    prism = ([[x, y, z] for z in (-1, 1) for x, y in star],
+             [list(range(9, -1, -1)), list(range(10, 20))] + [[i, (i + 1) % 10, (i + 1) % 10 + 10, i + 10] for i in range(10)])
+    case("a star", [prism, shape("cube", 0.6, turn=(0.3, 0.4, 0.5))])
+    case("a star along an axis", [prism, shape("cube", 0.6)])
+    quarter = math.pi / 2
+    for name, m in {"turned": Matrix.LocRotScale(Vector((1, 1, 1)), Euler((quarter, 0, 2 * quarter)), None),
+                    "stretched": Matrix.LocRotScale(Vector((0.5, 0, 0)), Euler((0.2, 0.3, 0.4)), Vector((1, 2, 0.5))),
+                    "mirrored": Matrix.LocRotScale(Vector((1, 0.5, 0.25)), None, Vector((-1, 1, 1)))}.items():
+        case("a cube " + name, [cube, (*shape("cube"), m)])
+        case("a ball " + name, [cube, (*shape("ball"), m), (*shape("cone"), m)])
+    for i in range(24):
+        kinds = [r.choice(["cube", "cylinder", "cone", "globe", "ball"]) for _ in range(r.choice([2, 2, 2, 3]))]
+        shapes = [shape(k, single(r.uniform(0.6, 1.3)), place(0.8), turned() if r.random() < 0.8 else None, r.choice([6, 8, 13]))
+                  for k in kinds]
+        case(f"{i}: " + ", ".join(kinds), shapes, (["INTERSECT", "UNION", "DIFFERENCE"][i % 3],))
+    return {"cases": cases}
+
+
+def timecode_checks():
+    r = random.Random(536)
+    scene, view = bpy.context.scene, bpy.context.preferences.view
+    view.show_statusbar_scene_duration, view.show_statusbar_stats = True, False
+    cases = []
+    for style in ["MINIMAL", "SMPTE", "SMPTE_COMPACT", "MILLISECONDS", "SECONDS_ONLY"]:
+        view.timecode_style = style
+        for i in range(80):
+            fps, base = r.choice([(24, 1.0), (24, 1.001), (25, 1.0), (30, 1.001), (60, 1.0), (1, 1.0), (120, 1.0), (7, 0.9)])
+            scene.render.fps, scene.render.fps_base = fps, base
+            frames = r.choice([1, fps, 60 * fps - 1, 60 * fps, r.randint(1, 500), r.randint(1, 20000), r.randint(1, 1048574)])
+            scene.frame_start, scene.frame_end = 0, frames - 1
+            text = bpy.data.screens[0].statusbar_info()
+            cases.append([style, frames, fps, num(scene.render.fps_base), text.split("Duration: ")[1].split(" (")[0]])
+    return {"cases": cases}
+
+
+KINDS = ["BOOLEAN", "INT8", "INT16_2D", "INT", "INT32_2D", "FLOAT", "FLOAT2", "FLOAT_VECTOR", "FLOAT4X4",
+         "BYTE_COLOR", "FLOAT_COLOR", "QUATERNION"]
+
+
+def curve_file(path):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    r = random.Random(538)
+    for name, types, sizes in [
+            ("catmull_rom", ["CATMULL_ROM"], [1, 2, 3, 4, 7, 2, 3, 4, 6]), ("poly", ["POLY"], [1, 2, 3, 5, 4, 2]),
+            ("bezier", ["BEZIER"], [1, 2, 3, 4, 6, 2, 3, 5, 2]),
+            ("nurbs", ["NURBS"], [1, 2, 3, 4, 5, 6, 7, 9, 12, 6, 9, 5, 8, 6, 4, 10, 12, 6]),
+            ("mixed", ["CATMULL_ROM", "POLY", "BEZIER", "NURBS"], [4, 5, 3, 6, 2, 7, 5, 8, 4, 4, 3, 6]),
+    ]:
+        cu = bpy.data.hair_curves.new(name)
+        cu.add_curves(sizes)
+        for i in range(len(sizes)):
+            cu.set_types(type=types[i % len(types)], indices=[i])
+        n, points = len(sizes), sum(sizes)
+
+        def add(attribute, kind, domain, values):
+            a = cu.attributes.get(attribute) or cu.attributes.new(attribute, kind, domain)
+            if hasattr(values[0], "__len__"):
+                values = [x for v in values for x in v]
+            a.data.foreach_set({"FLOAT_VECTOR": "vector", "FLOAT2": "vector", "BYTE_COLOR": "color_srgb",
+                                "FLOAT_COLOR": "color"}.get(kind, "value"), values)
+
+        def vectors(size, width=3):
+            return [[r.uniform(-size, size) for _ in range(width)] for _ in range(points)]
+
+        places = vectors(2.0)
+        for i in range(1, points):
+            # Some points on the one before them, and some straight on.
+            if r.random() < 0.08:
+                places[i] = places[i - 1]
+            elif r.random() < 0.1 and i > 1:
+                places[i] = [2 * a - b for a, b in zip(places[i - 1], places[i - 2])]
+        add("position", "FLOAT_VECTOR", "POINT", places)
+        add("cyclic", "BOOLEAN", "CURVE", [r.random() < 0.4 for _ in range(n)])
+        add("resolution", "INT", "CURVE", [r.choice([1, 2, 3, 5, 12]) for _ in range(n)])
+        add("normal_mode", "INT8", "CURVE", [r.choice([0, 0, 1, 2]) for _ in range(n)])
+        add("tilt", "FLOAT", "POINT", [r.choice([0.0, r.uniform(-3, 3)]) for _ in range(points)])
+        add("radius", "FLOAT", "POINT", [r.uniform(0, 0.5) for _ in range(points)])
+        add("custom_normal", "FLOAT_VECTOR", "POINT", vectors(1.0))
+        if "BEZIER" in types:
+            add("handle_left", "FLOAT_VECTOR", "POINT", [[a + b for a, b in zip(*p)] for p in zip(places, vectors(1.0))])
+            add("handle_right", "FLOAT_VECTOR", "POINT", [[a + b for a, b in zip(*p)] for p in zip(places, vectors(1.0))])
+            for side in ("left", "right"):
+                add("handle_type_" + side, "INT8", "POINT", [r.choice([0, 1, 2, 2, 3]) for _ in range(points)])
+        if "NURBS" in types:
+            add("nurbs_order", "INT8", "CURVE", [r.choice([2, 3, 4, 4, 5]) for _ in range(n)])
+            add("knots_mode", "INT8", "CURVE", [r.randrange(4) for _ in range(n)])
+            if name == "nurbs":
+                add("nurbs_weight", "FLOAT", "POINT", [r.uniform(0.2, 2.0) for _ in range(points)])
+        for kind in KINDS:
+            values = {"BOOLEAN": lambda: r.random() < 0.5, "INT8": lambda: r.randint(-100, 100),
+                      "INT16_2D": lambda: [r.randint(-9000, 9000) for _ in range(2)], "INT": lambda: r.randint(-99999, 99999),
+                      "INT32_2D": lambda: [r.randint(-99999, 99999) for _ in range(2)], "FLOAT": lambda: r.uniform(-9, 9),
+                      "FLOAT2": lambda: [r.uniform(-9, 9) for _ in range(2)],
+                      "FLOAT_VECTOR": lambda: [r.uniform(-9, 9) for _ in range(3)],
+                      "FLOAT4X4": lambda: [x for c in Matrix.LocRotScale(
+                          Vector([r.uniform(-3, 3) for _ in range(3)]), Euler([r.uniform(-3, 3) for _ in range(3)]),
+                          Vector([r.uniform(0.2, 3) for _ in range(3)])).transposed() for x in c],
+                      "BYTE_COLOR": lambda: [r.random() for _ in range(4)], "FLOAT_COLOR": lambda: [r.random() for _ in range(4)],
+                      "QUATERNION": lambda: list(Euler([r.uniform(-3, 3) for _ in range(3)]).to_quaternion())}[kind]
+            add("a_" + kind.lower(), kind, "POINT", [values() for _ in range(points)])
+        ob = bpy.data.objects.new(name, cu)
+        bpy.context.scene.collection.objects.link(ob)
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
+
+
+def curve_checks(path):
+    import array as arrays
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+
+    def read(geometry, name):
+        a = geometry.attributes[name]
+        member, width, kind = {
+            "BOOLEAN": ("value", 1, "b"), "INT8": ("value", 1, "i"), "INT16_2D": ("value", 2, "i"), "INT": ("value", 1, "i"),
+            "INT32_2D": ("value", 2, "i"), "FLOAT": ("value", 1, "f"), "FLOAT2": ("vector", 2, "f"),
+            "FLOAT_VECTOR": ("vector", 3, "f"), "FLOAT4X4": ("value", 16, "f"), "BYTE_COLOR": ("color_srgb", 4, "f"),
+            "FLOAT_COLOR": ("color", 4, "f"), "QUATERNION": ("value", 4, "f")}[a.data_type]
+        values = arrays.array(kind, [0]) * (len(a.data) * width)
+        a.data.foreach_get(member, values)
+        if kind == "f":
+            return values.tobytes().hex()
+        return list(values)
+
+    def run(ob, build):
+        tree = bpy.data.node_groups.new("c", "GeometryNodeTree")
+        for way in ("INPUT", "OUTPUT"):
+            tree.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+        nodes, links = tree.nodes, tree.links
+
+        def store(last, name, kind, domain, value):
+            node = nodes.new("GeometryNodeStoreNamedAttribute")
+            node.data_type, node.domain = kind, domain
+            node.inputs["Name"].default_value = name
+            links.new(last, node.inputs["Geometry"])
+            links.new(value, next(i for i in node.inputs if i.enabled and i.name == "Value"))
+            return node.outputs[0]
+
+        links.new(build(nodes, links, nodes.new("NodeGroupInput").outputs[0], store), nodes.new("NodeGroupOutput").inputs[0])
+        ob.modifiers.clear()
+        ob.modifiers.new("n", "NODES").node_group = tree
+        bpy.context.view_layer.update()
+        return ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).evaluated_geometry()
+
+    def evaluated(nodes, links, last, store):
+        node = nodes.new("GeometryNodeCurveToPoints")
+        node.mode = "EVALUATED"
+        links.new(last, node.inputs[0])
+        last = store(node.outputs["Points"], "tangent", "FLOAT_VECTOR", "POINT", node.outputs["Tangent"])
+        return store(last, "normal", "FLOAT_VECTOR", "POINT", node.outputs["Normal"])
+
+    def even(nodes, links, last, store):
+        length = nodes.new("GeometryNodeSplineLength")
+        last = store(last, "length", "FLOAT", "CURVE", length.outputs["Length"])
+        node = nodes.new("GeometryNodeResampleCurve")
+        links.new(last, node.inputs["Curve"])
+        node.inputs["Count"].default_value = 7
+        return node.outputs[0]
+
+    def handles(kind):
+        def build(nodes, links, last, store):
+            node = nodes.new("GeometryNodeCurveSetHandles")
+            node.handle_type, node.mode = kind, {"LEFT", "RIGHT"}
+            links.new(last, node.inputs["Curve"])
+            return node.outputs[0]
+        return build
+
+    def turned(nodes, links, last, store):
+        node = nodes.new("GeometryNodeReverseCurve")
+        links.new(last, node.inputs["Curve"])
+        return node.outputs[0]
+
+    out = {}
+    for ob in list(bpy.data.objects):
+        # (The geometry goes with the set it is in, so that is kept.)
+        geometry = run(ob, evaluated)
+        got = {"evaluated": {name: read(geometry.pointcloud, name) for name in
+                             ["position", "tangent", "normal", "radius"] + ["a_" + k.lower() for k in KINDS]}}
+        geometry = run(ob, even)
+        got["even"] = {name: read(geometry.curves, name) for name in ("position", "length", "radius")}
+        if "handle_left" in ob.data.attributes:
+            for kind in ("AUTO", "VECTOR", "ALIGN"):
+                geometry = run(ob, handles(kind))
+                got["handles_" + kind.lower()] = {name: read(geometry.curves, name) for name in ("handle_left", "handle_right")}
+        geometry = run(ob, turned)
+        got["turned"] = {a.name: read(geometry.curves, a.name) for a in geometry.curves.attributes if a.domain == "POINT"}
+        out[ob.name] = got
+    return {"curves": out}
+
+
+def topology_checks(paths):
+    import array as arrays
+
+    def fnv(numbers):
+        h = 0xcbf29ce484222325
+        for n in numbers:
+            h = ((h ^ (n & 0xffffffff)) * 0x100000001b3) & 0xffffffffffffffff
+        return "%016x" % h
+
+    def ask(me, domain, node, output, sort=0):
+        """One answer of a topology node for each element."""
+        tree = bpy.data.node_groups.new("t", "GeometryNodeTree")
+        for way in ("INPUT", "OUTPUT"):
+            tree.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+        nodes, links = tree.nodes, tree.links
+        store = nodes.new("GeometryNodeStoreNamedAttribute")
+        store.data_type, store.domain = "INT", domain
+        store.inputs["Name"].default_value = "answer"
+        topology = nodes.new(node)
+        if "Sort Index" in topology.inputs:
+            topology.inputs["Sort Index"].default_value = sort
+        links.new(nodes.new("NodeGroupInput").outputs[0], store.inputs["Geometry"])
+        links.new(topology.outputs[output], next(i for i in store.inputs if i.enabled and i.name == "Value"))
+        links.new(store.outputs[0], nodes.new("NodeGroupOutput").inputs[0])
+        ob = bpy.data.objects.new("asked", me)
+        bpy.context.scene.collection.objects.link(ob)
+        ob.modifiers.new("n", "NODES").node_group = tree
+        data = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.attributes["answer"].data
+        values = arrays.array("i", [0]) * len(data)
+        data.foreach_get("value", values)
+        bpy.data.objects.remove(ob)
+        bpy.data.node_groups.remove(tree)
+        return values
+
+    def users(me, domain, node, output):
+        """The users of each element, one after another as the map has them."""
+        counts = ask(me, domain, node, "Total")
+        rounds = [ask(me, domain, node, output, k) for k in range(max(counts, default=0))]
+        return [rounds[k][i] for i, n in enumerate(counts) for k in range(n)], counts
+
+    out = {"meshes": {}, "hiding": []}
+    for path in paths:
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+        name = path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        for me in list(bpy.data.meshes):
+            copy = me.copy()
+            got = {}
+            for key, domain, node, output in [
+                    ("vert_to_corner", "POINT", "GeometryNodeCornersOfVertex", "Corner Index"),
+                    ("vert_to_edge", "POINT", "GeometryNodeEdgesOfVertex", "Edge Index"),
+                    ("edge_to_corner", "EDGE", "GeometryNodeCornersOfEdge", "Corner Index"),
+            ]:
+                indices, counts = users(copy, domain, node, output)
+                got[key] = [len(indices), fnv(indices), fnv(counts)]
+            faces = ask(copy, "CORNER", "GeometryNodeFaceOfCorner", "Face Index")
+            got["corner_to_face"] = [len(faces), fnv(faces)]
+            out["meshes"][f"{name}/{me.name}"] = got
+            bpy.data.meshes.remove(copy)
+
+    r = random.Random(537)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    def layers(me):
+        return {name: "".join("01"[v.value] for v in me.attributes[name].data) if name in me.attributes else None
+                for name in (".hide_vert", ".hide_edge", ".hide_poly", ".select_vert", ".select_edge", ".select_poly")}
+
+    for case in range(48):
+        w, h = r.randint(1, 6), r.randint(1, 5)
+        faces = [[y * (w + 1) + x, y * (w + 1) + x + 1, y * (w + 1) + x + w + 2, y * (w + 1) + x + w + 1]
+                 for y in range(h) for x in range(w) if r.random() < 0.8] or [[0, 1, w + 2, w + 1]]
+        count = (w + 1) * (h + 1)
+        me = bpy.data.meshes.new("hidden")
+        # With loose edges, and loose vertices where faces are missing.
+        me.from_pydata([(i % (w + 1), i // (w + 1), 0) for i in range(count + 3)], [(count, count + 1), (0, count)], faces)
+        ob = bpy.data.objects.new("hidden", me)
+        bpy.context.scene.collection.objects.link(ob)
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+        by_vertex = bool(case % 2)
+        me.use_paint_mask, me.use_paint_mask_vertex = not by_vertex, by_vertex
+        items = me.vertices if by_vertex else me.polygons
+        steps = []
+        for step in range(3):
+            chance = r.choice([0.0, 0.2, 0.5, 1.0])
+            items.foreach_set("select", [r.random() < chance for _ in items])
+            before = layers(me)
+            unselected = r.random() < 0.3
+            (bpy.ops.paint.vert_select_hide if by_vertex else bpy.ops.paint.face_select_hide)(unselected=unselected)
+            steps.append({"before": before, "unselected": unselected, "after": layers(me)})
+        corners = [0] * len(me.loops)
+        me.loops.foreach_get("edge_index", corners)
+        out["hiding"].append({"verts": count + 3, "edges": [list(e.vertices) for e in me.edges], "faces": faces,
+                              "corner_edges": corners, "by_vertex": by_vertex, "steps": steps})
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.data.objects.remove(ob)
+        bpy.data.meshes.remove(me)
+    return out
+
+
 argv = sys.argv[sys.argv.index("--") + 1:]
-if argv[0] == "ngons":
-    ngon_file(argv[1])
+if argv[0] in ("ngons", "curvefile"):
+    (ngon_file if argv[0] == "ngons" else curve_file)(argv[1])
 else:
     result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
               "measures": lambda: measure_checks(argv[1]), "validate": validate_checks,
-              "blend": blend_checks, "delaunay": delaunay_checks,
+              "blend": blend_checks, "timecodes": timecode_checks, "curves": lambda: curve_checks(argv[1]), "topology": lambda: topology_checks(argv[2:]),
+              "booleans": boolean_checks, "delaunay": delaunay_checks,
               "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)
-    with open(argv[-1], "w", encoding="utf-8", newline="\n") as f:
+    with open(argv[1] if argv[0] == "topology" else argv[-1], "w", encoding="utf-8", newline="\n") as f:
         json.dump(result, f, separators=(",", ":"), sort_keys=True)
         f.write("\n")
