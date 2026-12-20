@@ -24,6 +24,8 @@ pub struct Capabilities {
     pub vertex_storage: bool,
     pub clamp_to_border: bool,
     pub timestamps: bool,
+    /// Depth textures can be copied. wgpu copies only colours on OpenGL, without an error.
+    pub depth_copies: bool,
 }
 
 impl Capabilities {
@@ -45,6 +47,7 @@ impl Capabilities {
             vertex_storage: down.flags.contains(wgpu::DownlevelFlags::VERTEX_STORAGE),
             clamp_to_border: f.contains(wgpu::Features::ADDRESS_MODE_CLAMP_TO_BORDER),
             timestamps: f.contains(wgpu::Features::TIMESTAMP_QUERY),
+            depth_copies: adapter.get_info().backend != wgpu::Backend::Gl,
         }
     }
 }

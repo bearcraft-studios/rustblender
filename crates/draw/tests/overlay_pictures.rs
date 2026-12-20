@@ -86,6 +86,7 @@ fn overlays_look_the_same_on_a_plain_device() {
     gpu.caps.clip_distances = false;
     gpu.caps.dual_source_blending = false;
     gpu.caps.clamp_to_border = false;
+    gpu.caps.depth_copies = false;
     compare_all(&gpu);
 }
 

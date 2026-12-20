@@ -12,6 +12,7 @@ use super::workbench_resources::SceneResources;
 use super::workbench_shader_cache as shaders;
 use super::workbench_shader_shared::WB_WORLD_SLOT;
 use super::workbench_state::SceneState;
+use crate::intern::draw_depth_copy::depth_copy;
 use crate::intern::draw_state::DrawState;
 use crate::intern::draw_view::View;
 use crate::intern::until_blenlib::{jitter_init, window_translate_m4};
@@ -177,21 +178,21 @@ impl AntiAliasingPass {
             };
             if state.sample == 0 {
                 let d = depth("sample0_depth_tx", self.sample0_depth_tx.take());
-                ctx.texture_copy(&d.raw, &t.depth.raw);
+                depth_copy(ctx, &d, t.depth);
                 self.sample0_depth_tx = Some(d);
                 let kept = self.sample0_depth_in_front_tx.take();
                 if in_front {
                     let d = depth("sample0_depth_in_front_tx", kept);
-                    ctx.texture_copy(&d.raw, &t.depth_in_front.raw);
+                    depth_copy(ctx, &d, t.depth_in_front);
                     self.sample0_depth_in_front_tx = Some(d);
                 }
             } else if !is_scene_render || last_sample {
                 // The first sample's depth again, for correct overlays.
                 if let Some(d) = &self.sample0_depth_tx {
-                    ctx.texture_copy(&t.depth.raw, &d.raw);
+                    depth_copy(ctx, t.depth, d);
                 }
                 if let Some(d) = &self.sample0_depth_in_front_tx {
-                    ctx.texture_copy(&t.depth_in_front.raw, &d.raw);
+                    depth_copy(ctx, t.depth_in_front, d);
                 }
             }
         }

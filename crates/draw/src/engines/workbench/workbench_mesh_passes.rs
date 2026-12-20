@@ -14,6 +14,7 @@ use super::workbench_shader_shared::{GeometryType, LightingType, PipelineType, S
 use super::workbench_shadow::ShadowPass;
 use super::workbench_state::SceneState;
 use crate::intern::draw_curves::CurveShape;
+use crate::intern::draw_depth_copy::depth_copy;
 use crate::intern::draw_handle::ResourceHandle;
 use crate::intern::draw_manager::Manager;
 use crate::intern::draw_pass::{Pass, SubPassId};
@@ -272,7 +273,7 @@ impl OpaquePass {
         let in_front = !self.gbuffer_in_front_ps.is_empty();
         if in_front {
             self.gbuffer_in_front_ps.submit(ctx, manager, view, res, &gbuffer("Opaque.GbufferInFront"));
-            ctx.texture_copy(&t.depth_in_front.raw, &t.depth.raw);
+            depth_copy(ctx, t.depth_in_front, t.depth);
         }
         if !self.gbuffer_ps.is_empty() {
             self.gbuffer_ps.submit(ctx, manager, view, res, &gbuffer("Opaque.Gbuffer"));
@@ -282,7 +283,7 @@ impl OpaquePass {
             let tx = kept.unwrap_or_else(|| {
                 Texture::new_2d(&device, "shadow_depth_stencil_tx", t.depth.format, t.size, USAGE_GENERAL, 1)
             });
-            ctx.texture_copy(&tx.raw, &t.depth.raw);
+            depth_copy(ctx, &tx, t.depth);
             shadow.draw(ctx, manager, view, &tx, in_front);
             let stencil = tx.stencil.clone();
             self.shadow_depth_stencil_tx = Some(tx);

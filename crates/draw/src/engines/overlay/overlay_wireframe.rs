@@ -14,6 +14,7 @@ use super::overlay_private::{FrameTextures, Resources, State, overlay_flag};
 use super::overlay_shader as shaders;
 use crate::intern::draw_cache_extract::MeshBatchCache;
 use crate::intern::draw_context::{ObjectRef, draw_extra, draw_type};
+use crate::intern::draw_depth_copy::depth_copy;
 use crate::intern::draw_handle::ResourceHandle;
 use crate::intern::draw_pass::{Pass, SubPassId};
 use crate::intern::draw_pointcloud::PointCloudBatchCache;
@@ -175,7 +176,7 @@ impl Wireframe {
             let usage = gpu::texture::USAGE_GENERAL;
             let device = ctx.device.clone();
             let t = ctx.textures.acquire_2d(&device, "tmp_depth_tx", depth.size, depth.format, usage);
-            ctx.texture_copy(&t.raw, &depth.raw);
+            depth_copy(ctx, &t, depth);
             self.tmp_depth = Some(t.clone());
             t
         };

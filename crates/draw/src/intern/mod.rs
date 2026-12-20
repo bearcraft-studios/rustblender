@@ -9,6 +9,7 @@ pub mod draw_cache_extract;
 pub mod draw_command;
 pub mod draw_context;
 pub mod draw_curves;
+pub mod draw_depth_copy;
 pub mod draw_handle;
 pub mod draw_lines;
 pub mod draw_manager;

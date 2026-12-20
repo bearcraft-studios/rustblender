@@ -10,7 +10,7 @@
 use draw::engine::shader_source;
 use draw::engines::overlay;
 use draw::engines::workbench::workbench_shader_cache as workbench;
-use draw::intern::{draw_command, draw_curves, draw_manager};
+use draw::intern::{draw_command, draw_curves, draw_depth_copy, draw_manager};
 use gpu::{Capabilities, ShaderCreateInfo};
 
 fn check(info: &ShaderCreateInfo) {
@@ -39,6 +39,7 @@ fn every_variant_validates() {
             vertex_storage: true,
             clamp_to_border: optional,
             timestamps: optional,
+            depth_copies: optional,
         };
         for info in workbench::all(&caps) {
             check(&info);
@@ -51,6 +52,7 @@ fn every_variant_validates() {
         draw_manager::resource_finalize_info(),
         draw_curves::interpolate_info(),
         draw_curves::topology_info(),
+        draw_depth_copy::depth_copy_info(),
     ];
     manager.extend(overlay::overlay_shader::all());
     for info in manager {
