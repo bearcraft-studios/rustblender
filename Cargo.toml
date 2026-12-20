@@ -19,6 +19,7 @@ members = [
     "crates/windowmanager",
     "crates/editors",
     "crates/interface",
+    "crates/python",
     "app",
 ]
 
@@ -64,6 +65,7 @@ blenfont = { package = "rustblender-blenfont", path = "crates/blenfont" }
 windowmanager = { package = "rustblender-windowmanager", path = "crates/windowmanager" }
 editors = { package = "rustblender-editors", path = "crates/editors" }
 interface = { package = "rustblender-interface", path = "crates/interface" }
+python = { package = "rustblender-python", path = "crates/python" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"

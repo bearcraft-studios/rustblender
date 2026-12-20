@@ -1,0 +1,21 @@
+[package]
+name = "rustblender-python"
+description = "A small interpreter for the Python scripts that describe Blender's interface (in place of source/blender/python for them)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "python"
+
+[dependencies]
+log.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+
+[lints]
+workspace = true

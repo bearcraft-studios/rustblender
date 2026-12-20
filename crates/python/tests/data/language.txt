@@ -1,0 +1,38 @@
+mixed A5 b 7 (1, 2) {'k': 3} 1 abab B 8
+True True True True False
+['B', 'Mixin', 'A'] False 7 5
+3 -4 1 2 3.5 1024 0.5 3.0 0.5 16 15 13 5 -6
+True False True True True True True True True
+x 0 0 [] n
+1e-05 1e+16 123456.789 0.30000000000000004 1.0 1e+22 -0.0 inf 5e-324
+2 4 2.67 1200 3 1 9 6.5
+1 [2, 3, 4] 5 (2, 3) (5, 4, 3, 2, 1) (4, 5) (1, 3, 5) ell olleh []
+{'a': 9, 'c': 3, 'z': 0} ['a', 'b', 'c', 'z'] None 5 True 2 3 [('a', 9), ('c', 3), ('z', 0)] {'a': 9, 'c': 3, 'z': 0, 'n': None}
+{0: 0, 1: 1, 2: 4, 3: 9} [5, 7, 9] [1, 2, 3] [(1, 'a'), (2, 'b')]
+[(1, 'a'), (2, 'b')] [3, 2, 1] True True ['1', '2']
+['i', 2, 1, 0] 3 1 8 3 [1, 2, 3] [0, 0, 0] ['i', 2, 1, 0]
+a 3  3.14|l    |    r|  m  |00042|1,234,567|'q'|{}
+one 1 n
+s 4 2.000    ab|cd   | % 'e' ff 50%
+a b,c A B Hello World x ['a', 'b', '', 'c'] ['a', 'b'] ['a.b', 'c']
+a-b aXcabc True ('a/b', '/', 'c') -1 007
+"it's" 'a"b' 'tab\t' None 1.5 [1, 'a', None, True] (1,) ()
+[0, 1, 3, 'x', 'y'] 0 10
+(3, 0) (3, 0) (3, 1) None end
+cleaned
+0 1 caught 1 [0, 'x', 'y', None]
+cleaned
+[0, 1, 'all', 0, 'x', 'y', None]
+cleaned
+[0, 'all', 0, 'x', 'y', None]
+5 (1, 2, (), 4, {'f': 5}) 1
+['ValueError: zero', 'key', 'IndexError: list index out of range', 'other AttributeError', 'fine'] [0, 1, 2, 3, 4]
+done 0
+['letter', 'one', 5, 'none', 'five', 6]
+long 5
+3.141592653589793 1.4142135623730951 2 180.0
+[1, 2] True True {'c': 3, 'z': 0} B True <class 'int'> True False
+1 2 3 concat multi
+line \raw ab 1000 5 15 True -4
+Made other other! !! [('Made', 3)] True
+['Told', 'Other'] False True
