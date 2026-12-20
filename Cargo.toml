@@ -6,6 +6,7 @@ members = [
     "crates/dna",
     "crates/blenloader",
     "crates/blenkernel",
+    "crates/animrig",
     "crates/draw",
     "app",
 ]
@@ -39,6 +40,7 @@ makesdna = { package = "blendercraft-makesdna", path = "crates/makesdna" }
 dna = { package = "blendercraft-dna", path = "crates/dna" }
 blenloader = { package = "blendercraft-blenloader", path = "crates/blenloader" }
 blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
+animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
 draw = { package = "blendercraft-draw", path = "crates/draw" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"

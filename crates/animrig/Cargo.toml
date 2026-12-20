@@ -1,0 +1,24 @@
+[package]
+name = "blendercraft-animrig"
+description = "Inserting, removing and baking keys (port of source/blender/animrig)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "animrig"
+
+[dependencies]
+blenkernel.workspace = true
+blenlib.workspace = true
+dna.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+blenloader.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

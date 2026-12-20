@@ -173,6 +173,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-animrig"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenkernel",
+ "blendercraft-blenlib",
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "bytemuck",
+ "serde_json",
+]
+
+[[package]]
 name = "blendercraft-blenkernel"
 version = "0.0.1"
 dependencies = [
