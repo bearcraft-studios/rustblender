@@ -13,8 +13,8 @@ use super::{chars, pointed, pointed_id, rna_screen::links};
 use crate::consts::{self, R_IMF_IMTYPE_FFMPEG};
 use blenlib::math_rotation::{axis_angle_to_mat3, eulo_to_mat3, normalize_qt, quat_to_mat3};
 use dna::{
-    CurveMapping, FreestyleLineStyle, LightgroupMembership, Material, RenderData, Scene, SceneCompositorEffect,
-    SceneRenderView, TexPaintSlot, View3DCursor, World, wmWindow,
+    CurveMap, CurveMapping, FreestyleLineStyle, LightgroupMembership, Material, RenderData, Scene,
+    SceneCompositorEffect, SceneRenderView, TexPaintSlot, TransformOrientationSlot, View3DCursor, World, wmWindow,
 };
 use rna::{CollectionPropertyIterator, Data, DataPtr, Func, PointerRna, Registry, Res, Rna, RnaError};
 use std::mem::{offset_of, size_of};
@@ -40,6 +40,12 @@ pub(super) fn lightgroup(r: &Rna, at: DataPtr) -> Res<Vec<u8>> {
 fn not_stereo(r: &Rna, _: &CollectionPropertyIterator, view: DataPtr) -> bool {
     let view = r.main().and_then(|main| main.dna::<SceneRenderView>(view));
     view.map_or(true, |v| !matches!(chars(&v.name).as_slice(), b"left" | b"right"))
+}
+
+/// `rna_CurveMapping_curves_length`.
+fn curves_length(r: &Rna, p: &PointerRna) -> Res<i32> {
+    let curves = &r.dna::<CurveMapping>(p)?.cm;
+    Ok(curves.iter().take_while(|c| !c.curve.is_null()).count() as i32)
 }
 
 fn cursor_matrix(r: &Rna, p: &PointerRna, v: &mut [f32]) -> Res<()> {
@@ -137,11 +143,19 @@ static FUNCS: &[(&str, Func)] = &[
             lightgroup(r, p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(World, lightgroup)))
         }),
     ),
+    ("rna_CurveMapping_curves_length", Func::CollectionLength(curves_length)),
     (
-        "rna_CurveMapping_curves_length",
-        Func::CollectionLength(|r, p| {
-            let curves = &r.dna::<CurveMapping>(p)?.cm;
-            Ok(curves.iter().take_while(|c| !c.curve.is_null()).count() as i32)
+        "rna_CurveMapping_curves_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            let at = p.dna()?.offset(offset_of!(CurveMapping, cm));
+            r.iterator_array_begin(iter, Some(at), curves_length(r, p)?, size_of::<CurveMap>() as u32, None)
+        }),
+    ),
+    (
+        "rna_Scene_transform_orientation_slots_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            let slots = p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Scene, orientation_slots));
+            r.iterator_array_begin(iter, Some(slots), 4, size_of::<TransformOrientationSlot>() as u32, None)
         }),
     ),
     (

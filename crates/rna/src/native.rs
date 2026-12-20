@@ -435,8 +435,14 @@ impl Rna<'_> {
         }
     }
 
-    /// `rna_iterator_listbase_next`. Every list's links begin with `next`.
+    /// `rna_iterator_listbase_next`. Every list's links begin with `next`. A list the original
+    /// makes for the iterator alone is gathered items here.
     pub fn iterator_listbase_next(&self, iter: &mut CollectionPropertyIterator) -> Res<()> {
+        if let IterState::Items { items, index } = &mut iter.internal {
+            *index += 1;
+            iter.valid = *index < items.len();
+            return Ok(());
+        }
         let main = self.main()?;
         loop {
             let IterState::ListBase { link, skip, .. } = &mut iter.internal else { return Err(RnaError::WrongType) };

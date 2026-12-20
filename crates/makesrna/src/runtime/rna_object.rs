@@ -176,6 +176,34 @@ fn instance_type_items(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [
     })
 }
 
+/// `BKE_light_linking_collection_get`, with the member of `LightLinking` it is in.
+fn linking_collection(r: &Rna, p: &PointerRna, member: usize) -> Res<PointerRna> {
+    let at = p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, light_linking));
+    match r.main()?.follow(at)? {
+        Some(linking) => super::pointed_id(r, linking.offset(member)),
+        None => Ok(PointerRna::default()),
+    }
+}
+
+/// `rna_Object_active_shape_key_get`.
+fn active_shape_key(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    let main = r.main()?;
+    let owner = p.owner_id.ok_or(RnaError::NoData)?;
+    let Some(data) = main.follow(owner.offset(offset_of!(Object, data)))? else { return Ok(PointerRna::default()) };
+    // `BKE_key_from_id_p`.
+    let key = match main.dna::<dna::ID>(data)?.name {
+        [b'M', b'E', ..] => offset_of!(Mesh, key),
+        [b'C', b'U', ..] if i32::from(main.dna::<dna::Curve>(data)?.ob_type) != OB_FONT => offset_of!(dna::Curve, key),
+        [b'L', b'T', ..] => offset_of!(dna::Lattice, key),
+        _ => return Ok(PointerRna::default()),
+    };
+    let Some(key) = main.follow(data.offset(key))? else { return Ok(PointerRna::default()) };
+    let number = usize::try_from(i32::from(r.id::<Object>(p)?.shapenr) - 1).ok();
+    let blocks = super::rna_screen::links(r, key.offset(offset_of!(dna::Key, block)))?;
+    let block = number.and_then(|i| blocks.get(i)).map_or(Data::Null, |b| Data::Dna(*b));
+    r.pointer_create(Some(key), super::of_name(r, "ShapeKey")?, block)
+}
+
 /// `rna_Object_active_material_get`.
 fn active_material(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
     let ob: &Object = r.id(p)?;
@@ -189,6 +217,15 @@ fn active_material(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
 }
 
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_LightLinking_receiver_collection_get",
+        Func::PointerGet(|r, p| linking_collection(r, p, offset_of!(dna::LightLinking, receiver_collection))),
+    ),
+    (
+        "rna_LightLinking_blocker_collection_get",
+        Func::PointerGet(|r, p| linking_collection(r, p, offset_of!(dna::LightLinking, blocker_collection))),
+    ),
+    ("rna_Object_active_shape_key_get", Func::PointerGet(active_shape_key)),
     ("rna_Object_matrix_basis_get", Func::FloatArrayGet(matrix_basis)),
     ("rna_Object_parent_type_itemf", Func::EnumItems(parent_type_items_of)),
     ("rna_Object_instance_type_itemf", Func::EnumItems(instance_type_items)),

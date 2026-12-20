@@ -10,8 +10,8 @@
 //! Screens, areas, regions, and which regions an editor shows.
 
 use crate::consts::*;
-use dna::{ARegion, ScrArea, SpaceLink, WorkSpace, bScreen, wmWindow};
-use rna::{Data, DataPtr, Func, PointerRna, Registry, Res, Rna, RnaError};
+use dna::{ARegion, ScrArea, SpaceLink, View3D, WorkSpace, bScreen, wmWindow};
+use rna::{CollectionPropertyIterator, Data, DataPtr, Func, IterState, PointerRna, Registry, Res, Rna, RnaError};
 use std::mem::offset_of;
 
 /// Every link of the list at `list`.
@@ -26,26 +26,64 @@ pub(super) fn links(r: &Rna, list: DataPtr) -> Res<Vec<DataPtr>> {
     Ok(out)
 }
 
-/// `rna_area_from_space`: the area an editor is in, of a screen or of a window's own.
-fn area_from_space(r: &Rna, p: &PointerRna) -> Res<Option<DataPtr>> {
-    let Data::Dna(space) = p.data else { return Err(RnaError::NoData) };
+/// Every area of a screen, or of each window's own, with its path.
+fn areas(r: &Rna, p: &PointerRna) -> Res<Vec<(String, DataPtr)>> {
     let owner = p.owner_id.ok_or(RnaError::NoData)?;
     let mut lists = Vec::new();
     if r.main()?.dna::<dna::ID>(owner)?.name.starts_with(b"WM") {
-        for win in links(r, owner.offset(offset_of!(dna::wmWindowManager, windows)))? {
-            lists.push(win.offset(offset_of!(wmWindow, global_areas) + offset_of!(dna::ScrAreaMap, areabase)));
+        for (i, win) in links(r, owner.offset(offset_of!(dna::wmWindowManager, windows)))?.into_iter().enumerate() {
+            let list = win.offset(offset_of!(wmWindow, global_areas) + offset_of!(dna::ScrAreaMap, areabase));
+            lists.push((format!("windows[{i}].global_areas"), list));
         }
     } else {
-        lists.push(owner.offset(offset_of!(bScreen, areabase)));
+        lists.push(("areas".into(), owner.offset(offset_of!(bScreen, areabase))));
     }
-    for list in lists {
-        for area in links(r, list)? {
-            if links(r, area.offset(offset_of!(ScrArea, spacedata)))?.contains(&space) {
-                return Ok(Some(area));
-            }
+    let mut out = Vec::new();
+    for (path, list) in lists {
+        out.extend(links(r, list)?.into_iter().enumerate().map(|(i, area)| (format!("{path}[{i}]"), area)));
+    }
+    Ok(out)
+}
+
+/// The editor at `space`: its area, with its path and the editor's number in it.
+fn find_space(r: &Rna, p: &PointerRna, space: DataPtr) -> Res<Option<(String, DataPtr, usize)>> {
+    for (path, area) in areas(r, p)? {
+        let spaces = links(r, area.offset(offset_of!(ScrArea, spacedata)))?;
+        if let Some(i) = spaces.iter().position(|s| *s == space) {
+            return Ok(Some((path, area, i)));
         }
     }
     Ok(None)
+}
+
+/// `rna_area_from_space`: the area an editor is in, of a screen or of a window's own.
+fn area_from_space(r: &Rna, p: &PointerRna) -> Res<Option<DataPtr>> {
+    Ok(find_space(r, p, p.dna()?)?.map(|(_, area, _)| area))
+}
+
+/// `BKE_screen_path_to_space`.
+fn path_to_space(r: &Rna, p: &PointerRna) -> Res<Option<String>> {
+    Ok(find_space(r, p, p.dna()?)?.map(|(path, _, i)| format!("{path}.spaces[{i}]")))
+}
+
+/// `rna_View3DShading_path`: of a 3D view, or of the render in solid mode.
+fn shading_path(r: &Rna, p: &PointerRna) -> Res<Option<String>> {
+    let owner = r.id::<dna::ID>(p)?.name;
+    if owner.starts_with(b"SC") {
+        return Ok(Some("display.shading".into()));
+    }
+    if owner.starts_with(b"SR") {
+        let at = p.dna()?;
+        for (path, area) in areas(r, p)? {
+            for (i, space) in links(r, area.offset(offset_of!(ScrArea, spacedata)))?.into_iter().enumerate() {
+                let is_view3d = i32::from(r.main()?.dna::<SpaceLink>(space)?.spacetype) == SPACE_VIEW3D;
+                if is_view3d && space.offset(offset_of!(View3D, shading)) == at {
+                    return Ok(Some(format!("{path}.spaces[{i}].shading")));
+                }
+            }
+        }
+    }
+    Ok(Some("shading".into()))
 }
 
 /// `BKE_area_find_region_type`.
@@ -116,6 +154,41 @@ fn region_data(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
     Ok(PointerRna::default())
 }
 
+/// The regions of a 3D view: those of its area while the area shows it, or the ones it keeps.
+fn view3d_regions(r: &Rna, p: &PointerRna) -> Res<Option<Vec<DataPtr>>> {
+    let Some(area) = area_from_space(r, p)? else { return Ok(None) };
+    let view = p.dna()?;
+    let shown = links(r, area.offset(offset_of!(ScrArea, spacedata)))?.first() == Some(&view);
+    let list = if shown {
+        area.offset(offset_of!(ScrArea, regionbase))
+    } else {
+        view.offset(offset_of!(SpaceLink, regionbase))
+    };
+    links(r, list).map(Some)
+}
+
+/// `rna_SpaceView3D_region_3d_get`: the last region is the main one.
+fn region_3d(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    match view3d_regions(r, p)?.unwrap_or_default().last() {
+        Some(region) => super::pointed(r, p, region.offset(offset_of!(ARegion, regiondata)), "RegionView3D"),
+        None => Ok(PointerRna::default()),
+    }
+}
+
+/// `rna_SpaceView3D_region_quadviews_begin`: the last four regions when the view is split in four.
+fn quadviews(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) -> Res<()> {
+    let regions = view3d_regions(r, p)?.unwrap_or_default();
+    let mut link = None;
+    if let [.., first, _, _, last] = regions.as_slice()
+        && i32::from(r.main()?.dna::<ARegion>(*last)?.alignment) == RGN_ALIGN_QSPLIT
+    {
+        link = Some(*first);
+    }
+    iter.internal = IterState::ListBase { link, flag: 0, skip: None };
+    iter.valid = link.is_some();
+    Ok(())
+}
+
 fn screen_fullscreen(r: &Rna, p: &PointerRna) -> Res<bool> {
     let state = i32::from(r.dna::<bScreen>(p)?.state);
     Ok(state == crate::consts::SCREENMAXIMIZED || state == crate::consts::SCREENFULL)
@@ -146,6 +219,31 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Space_view2d_sync_get", Func::BoolGet(view2d_sync)),
     ("rna_Screen_is_scrubbing_get", Func::BoolGet(|r, p| Ok(r.dna::<bScreen>(p)?.scrubbing != 0))),
     ("rna_Screen_fullscreen_get", Func::BoolGet(screen_fullscreen)),
+    ("BKE_screen_path_to_space", Func::StructPath(path_to_space)),
+    (
+        "BKE_screen_path_to_area",
+        Func::StructPath(|r, p| {
+            let at = p.dna()?;
+            Ok(areas(r, p)?.into_iter().find(|(_, area)| *area == at).map(|(path, _)| path))
+        }),
+    ),
+    ("rna_View3DShading_path", Func::StructPath(shading_path)),
+    (
+        "rna_SpaceView3D_region_quadviews_get",
+        Func::CollectionGet(|r, iter| {
+            let region = r.iterator_get(iter, false)?.ok_or(RnaError::NoData)?;
+            super::pointed(r, &iter.parent, region.offset(offset_of!(ARegion, regiondata)), "RegionView3D")
+        }),
+    ),
+    ("rna_SpaceView3D_region_3d_get", Func::PointerGet(region_3d)),
+    ("rna_SpaceView3D_region_quadviews_begin", Func::CollectionBegin(quadviews)),
+    (
+        "rna_workspace_screens_item_get",
+        Func::CollectionGet(|r, iter| {
+            let layout = r.iterator_get(iter, false)?.ok_or(RnaError::NoData)?;
+            super::pointed_id(r, layout.offset(offset_of!(dna::WorkSpaceLayout, screen)))
+        }),
+    ),
     (
         "rna_workspace_screens_begin",
         Func::CollectionBegin(|r, iter, p| {

@@ -13,7 +13,7 @@ use super::rna_screen::links;
 use crate::consts::{self, SELECT};
 use crate::define::node_ui_text::NODE_KINDS;
 use dna::{bNode, bNodeLink, bNodeSocket, bNodeTree, bNodeTreeInterface, str_of};
-use rna::{Data, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, StructRna};
+use rna::{Data, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, StructRna, str_escape};
 use std::borrow::Cow;
 use std::mem::offset_of;
 
@@ -29,6 +29,17 @@ fn socket_node(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
         }
     }
     Err(RnaError::NoData)
+}
+
+/// `rna_NodeSocket_path`: the socket by its number in its node.
+fn socket_path(r: &Rna, p: &PointerRna) -> Res<Option<String>> {
+    let node = socket_node(r, p)?.dna()?;
+    let is_input = i32::from(r.dna::<bNodeSocket>(p)?.in_out) == consts::SOCK_IN;
+    let list = if is_input { offset_of!(bNode, inputs) } else { offset_of!(bNode, outputs) };
+    let at = p.dna()?;
+    let index = links(r, node.offset(list))?.iter().position(|s| *s == at).ok_or(RnaError::NoData)?;
+    let name = str_escape(&str_of(&r.main()?.dna::<bNode>(node)?.name));
+    Ok(Some(format!("nodes[\"{name}\"].{}[{index}]", if is_input { "inputs" } else { "outputs" })))
 }
 
 /// `rna_Node_location_get`: where the node is, seen from the frame it is in.
@@ -180,6 +191,7 @@ fn tree_color_tags(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [Enum
 }
 
 static FUNCS: &[(&str, Func)] = &[
+    ("rna_NodeSocket_path", Func::StructPath(socket_path)),
     ("rna_NodeSocket_is_linked_get", Func::BoolGet(is_linked)),
     ("rna_NodeSocket_link_limit_get", Func::IntGet(link_limit)),
     (

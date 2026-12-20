@@ -50,9 +50,13 @@ fn link_id(r: &Rna, iter: &CollectionPropertyIterator, member: usize) -> Res<Poi
 /// order of `scene_collection_callback`: a collection before those in it.
 fn scene_objects(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) -> Res<()> {
     let master = r.main()?.follow(p.dna()?.offset(offset_of!(Scene, master_collection)))?;
+    gather_objects(r, iter, master)
+}
+
+fn gather_objects(r: &Rna, iter: &mut CollectionPropertyIterator, collection: Option<DataPtr>) -> Res<()> {
     let mut objects = Vec::new();
-    if let Some(master) = master {
-        all_objects(r, master, &mut objects)?;
+    if let Some(collection) = collection {
+        all_objects(r, collection, &mut objects)?;
     }
     let items: Res<Vec<PointerRna>> = objects.into_iter().map(|ob| r.id_pointer_create(ob)).collect();
     gathered(iter, items?);
@@ -77,7 +81,25 @@ fn window_view_layer(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
     r.pointer_create_with_parent(&r.id_pointer_create(scene)?, super::of_name(r, "ViewLayer")?, rna::Data::Dna(layer))
 }
 
+/// `BLI_findindex` of what one of the view layer's pointers points at in one of its lists.
+fn active_index(r: &Rna, p: &PointerRna, list: usize, active: usize) -> Res<i32> {
+    let at = p.dna()?;
+    let active = r.main()?.follow(at.offset(active))?;
+    let index = links(r, at.offset(list))?.iter().position(|l| Some(*l) == active);
+    Ok(index.map_or(-1, |i| i as i32))
+}
+
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_ViewLayer_active_aov_index_get",
+        Func::IntGet(|r, p| active_index(r, p, offset_of!(ViewLayer, aovs), offset_of!(ViewLayer, active_aov))),
+    ),
+    (
+        "rna_ViewLayer_active_lightgroup_index_get",
+        Func::IntGet(|r, p| {
+            active_index(r, p, offset_of!(ViewLayer, lightgroups), offset_of!(ViewLayer, active_lightgroup))
+        }),
+    ),
     (
         "rna_Collection_objects_begin",
         Func::CollectionBegin(|r, iter, p| {
@@ -95,6 +117,8 @@ static FUNCS: &[(&str, Func)] = &[
         "rna_Collection_children_get",
         Func::CollectionGet(|r, iter| link_id(r, iter, offset_of!(CollectionChild, collection))),
     ),
+    ("rna_Collection_all_objects_begin", Func::CollectionBegin(|r, iter, p| gather_objects(r, iter, Some(p.dna()?)))),
+    ("rna_Collection_all_objects_get", Func::CollectionGet(items_get)),
     ("rna_ViewLayer_objects_get", Func::CollectionGet(|r, iter| link_id(r, iter, offset_of!(Base, object)))),
     ("rna_Scene_objects_begin", Func::CollectionBegin(scene_objects)),
     ("rna_Scene_objects_next", Func::CollectionNext(items_next)),
