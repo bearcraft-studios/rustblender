@@ -18,9 +18,9 @@ use crate::mesh_data_update::EvaluatedMesh;
 use crate::parts::Parts;
 use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::EvalPose;
-use blenkernel::attribute_storage::{AttrData, AttrValues};
 use blenkernel::bmain::{IdRef, Main};
 use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_MESH};
+use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
 use blenkernel::object::Object as FileObject;
 use blenkernel::object_runtime::OB_VISIBLE_SELF;
 use blenkernel::scene::{EVALUATED_MESH_KEYS, PosedBone, object_materials, world_color};
@@ -111,8 +111,7 @@ pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> Displa
         all_objects: file.ids(*b"OB").filter_map(|b| FileObject::read(b).map(|o| (b.index, o))).collect(),
         ..DisplayScene::default()
     };
-    out.world_color =
-        out.scene.and_then(|s| file.block(s)).and_then(|b| b.first()).map_or([0.05; 3], |s| world_color(&s));
+    out.world_color = out.scene.and_then(|s| file.block(s)).and_then(|b| b.first()).and_then(|s| world_color(&s));
     let active = main.layer_bases(graph.scene, graph.view_layer).active;
     let mut materials = FxHashMap::default();
     for shown in graph.object_iter(main, ObjectIterSettings::RENDER_ENGINE) {
@@ -189,48 +188,18 @@ fn display_object(
     })
 }
 
-/// One value per element: a single value stands for all `n`.
-fn per_element<T: Clone>(data: &AttrData<'_>, values: &[T], n: usize) -> Vec<T> {
-    match data {
-        AttrData::Array(_) => values.to_vec(),
-        AttrData::Single(_) => values.first().map_or_else(Vec::new, |v| vec![v.clone(); n]),
-    }
-}
-
 /// An evaluated mesh as the draw crate reads meshes.
 fn display_mesh(m: &MeshData, key: u32, name: String) -> Mesh<'static> {
-    let faces = m.face_offsets.len().saturating_sub(1);
-    let corners = m.corner_verts.len();
-    let data = |name: &str| m.attributes.lookup(name).map(|a| &a.data);
-    let flags = |name: &str, n: usize| match data(name) {
-        Some(d @ AttrData::Array(AttrValues::Bool(v)) | d @ AttrData::Single(AttrValues::Bool(v))) => {
-            Some(per_element(d, v, n).into_iter().map(|b| b != 0).collect())
-        }
-        _ => None,
-    };
-    Mesh {
+    mesh_of_geometry(
         name,
-        block: key,
-        positions: m.positions.clone().into(),
-        edges: m.edges.clone().into(),
-        face_offsets: m.face_offsets.clone().into(),
-        corner_verts: m.corner_verts.clone().into(),
-        corner_edges: m.corner_edges.clone().into(),
-        sharp_faces: flags("sharp_face", faces),
-        material_indices: match data("material_index") {
-            Some(d @ AttrData::Array(AttrValues::Int32(v)) | d @ AttrData::Single(AttrValues::Int32(v))) => {
-                Some(per_element(d, v, faces).into())
-            }
-            _ => None,
+        key,
+        Geometry {
+            positions: &m.positions,
+            edges: &m.edges,
+            face_offsets: &m.face_offsets,
+            corner_verts: &m.corner_verts,
+            corner_edges: &m.corner_edges,
+            attributes: &m.attributes,
         },
-        materials: Vec::new(),
-        sharp_edges: flags("sharp_edge", m.edges.len()),
-        custom_normals: match data("custom_normal") {
-            Some(d @ AttrData::Array(AttrValues::Int16_2D(v)) | d @ AttrData::Single(AttrValues::Int16_2D(v))) => {
-                Some(per_element(d, v, corners).into())
-            }
-            _ => None,
-        },
-        format: blenkernel::mesh::MeshFormat::Attributes,
-    }
+    )
 }

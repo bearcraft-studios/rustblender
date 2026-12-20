@@ -181,7 +181,7 @@ fn compare_modes(gpu: &Gpu) {
             size,
             view_shading: None,
             display,
-            world_color: Some(scene.world_color),
+            world_color: scene.world_color,
             film_transparent: extra.film_transparent,
             is_scene_render: true,
             camera: gpu_scene.camera_dof,

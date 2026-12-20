@@ -95,7 +95,7 @@ pub struct GpuScene {
     pub camera_scene: CameraScene,
     /// The scene's camera: its object and where it is.
     camera: Option<Float4x4>,
-    world_color: [f32; 3],
+    world_color: Option<[f32; 3]>,
     /// Different for every state of every scene.
     update: u64,
     pub stats: SceneStats,
@@ -410,7 +410,7 @@ pub struct FrameSettings {
     /// drawn with the scene's display settings and all its samples.
     pub overlays: bool,
     /// Background, linear RGB.
-    pub background: [f32; 3],
+    pub background: Option<[f32; 3]>,
 }
 
 impl FrameSettings {
@@ -545,7 +545,7 @@ impl Renderer {
             size: (w.max(1), h.max(1)),
             view_shading: (!is_render).then(|| merged_shading(&scene.view_shading, &frame.shading)),
             display: scene.display.clone(),
-            world_color: Some(if is_render { frame.background } else { scene.world_color }),
+            world_color: if is_render { frame.background } else { scene.world_color },
             film_transparent: false,
             is_scene_render: is_render,
             camera: scene.camera_dof.filter(|_| is_render),
@@ -586,7 +586,7 @@ impl Renderer {
                     viewmat: frame.viewmat,
                     winmat: frame.winmat,
                     size: input.size,
-                    world_color: Some(scene.world_color),
+                    world_color: scene.world_color,
                     camera_scene: scene.camera_scene,
                     is_viewport_image_render: false,
                     draw_background: true,

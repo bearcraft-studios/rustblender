@@ -75,8 +75,8 @@ pub struct DisplayScene {
     pub objects: Vec<DisplayObject>,
     /// Scene camera: world matrix and camera data block.
     pub camera: Option<(Float4x4, Option<u32>)>,
-    /// The world's colour (linear), the render background.
-    pub world_color: [f32; 3],
+    /// The world's colour (linear), the render background. Without a world a render is transparent black.
+    pub world_color: Option<[f32; 3]>,
     pub all_objects: FxHashMap<u32, Object>,
     /// Meshes as modifiers and shape keys left them, by [`DisplayObject::mesh`].
     pub evaluated_meshes: EvaluatedMeshes,
@@ -177,14 +177,13 @@ impl DisplayScene {
     }
 }
 
-/// The world's horizon colour of a scene, the background of renders.
+/// The world's horizon colour of a scene, the background of renders; `None` for a scene without a
+/// world (`workbench::SceneState::init`: the background stays transparent black then).
 #[must_use]
-pub fn world_color(scene: &StructRef<'_>) -> [f32; 3] {
-    scene
-        .deref("world")
-        .and_then(|w| w.first())
-        .and_then(|w| Some([w.float("horr")?, w.float("horg")?, w.float("horb")?]))
-        .unwrap_or([0.05, 0.05, 0.05])
+pub fn world_color(scene: &StructRef<'_>) -> Option<[f32; 3]> {
+    let world = scene.deref("world")?;
+    let w = world.first()?;
+    Some([w.float("horr")?, w.float("horg")?, w.float("horb")?])
 }
 
 /// What an object is drawn with in each of its material slots (at least one).

@@ -109,7 +109,7 @@ fn main() -> Result<(), String> {
                 clip_end: view.params.clip_end,
                 shading: shading.clone(),
                 overlays: true,
-                background: FrameSettings::theme_background(),
+                background: Some(FrameSettings::theme_background()),
             };
             let t = Instant::now();
             renderer.render(&gpu, gpu_scene, &frame, &target.view, w, h);

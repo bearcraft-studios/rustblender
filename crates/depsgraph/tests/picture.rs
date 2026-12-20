@@ -41,19 +41,25 @@ fn evaluated_scene_looks_like_the_original() {
         eprintln!("no GPU: skipped");
         return;
     };
-    let file = Arc::new(BlendFile::open(data("v503_graph_picture.blend")).unwrap());
-    let mut evaluated = EvaluatedScene::new(&file, EvalMode::Render).unwrap().unwrap();
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
     let mut failed = Vec::new();
-    for (frame, at) in [(1, 1.0), (12, 12.0)] {
-        evaluated.frame_set(at);
+    // The scene, its original's picture, and whether it has a world: without one the background is
+    // transparent black (`workbench_state.cc`), not the world's default grey.
+    let cases =
+        [("v503_graph_picture", 1_u16, true), ("v503_graph_picture", 12, true), ("v503_graph_noworld", 1, false)];
+    for (blend, frame, has_world) in cases {
+        let file = Arc::new(BlendFile::open(data(&format!("{blend}.blend"))).unwrap());
+        let mut evaluated = EvaluatedScene::new(&file, EvalMode::Render).unwrap().unwrap();
+        evaluated.frame_set(f32::from(frame));
         let scene = evaluated.display_scene(&file);
         let raw = blenkernel::DisplayScene::read(&file);
         let gpu_scene = GpuScene::build(&gpu, &file, &scene).unwrap();
         let (world, camera) = scene.camera.unwrap();
         let view = view3d::camera_view(&file, file.block(scene.scene.unwrap()).unwrap(), world, camera);
-        let theirs =
-            png_image::read(&std::fs::read(data(&format!("v503_graph_picture_{frame:02}.png"))).unwrap()).unwrap();
+        let theirs = png_image::read(&std::fs::read(data(&format!("{blend}_{frame:02}.png"))).unwrap()).unwrap();
+        assert_eq!(scene.world_color.is_some(), has_world, "{blend}: the world's colour");
+        let clear = theirs.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count();
+        assert_eq!(clear > 0, !has_world, "{blend}: {clear} pixels of the original's picture are clear");
         let size = (theirs.width, theirs.height);
         let input = DrawInput {
             viewmat: view.viewmat,
@@ -61,7 +67,7 @@ fn evaluated_scene_looks_like_the_original() {
             size,
             view_shading: None,
             display: gpu_scene.display.clone(),
-            world_color: Some(scene.world_color),
+            world_color: scene.world_color,
             film_transparent: gpu_scene.film_transparent,
             is_scene_render: true,
             camera: gpu_scene.camera_dof,

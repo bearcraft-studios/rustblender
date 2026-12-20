@@ -9,7 +9,8 @@ blender -b --factory-startup --python depsgraph_picture_reference.py -- OUT
 Builds v503_graph_picture.blend (meshes through modifiers, one animated by the frame; vertex and
 collection instances; a rig posed by an action with an object on a bone; an object moved by
 keys), saves it at frame 1 and renders it through its camera with the Workbench engine at frames
-1 and 12, as PNGs (8-bit sRGB, top row first) beside it. Lines and anti-aliasing are left out:
+1 and 12, as PNGs (8-bit sRGB, top row first) beside it; then the same scene without a world
+(v503_graph_noworld.blend) at frame 1. Lines and anti-aliasing are left out:
 which pixels a line covers is the driver's choice.
 """
 
@@ -151,7 +152,7 @@ def build():
     return scene
 
 
-def render(scene, out, frame):
+def render(scene, out, frame, name="v503_graph_picture"):
     scene.frame_set(frame)
     im = scene.render.image_settings
     im.file_format, im.color_mode, im.color_depth, im.exr_codec = "OPEN_EXR", "RGBA", "32", "NONE"
@@ -162,7 +163,7 @@ def render(scene, out, frame):
     img.colorspace_settings.name = "Non-Color"
     px = np.empty(WIDTH * HEIGHT * 4, dtype=np.float32)
     img.pixels.foreach_get(px)
-    write_png(os.path.join(out, "v503_graph_picture_%02d.png" % frame), px.reshape(HEIGHT, WIDTH, 4)[::-1])
+    write_png(os.path.join(out, "%s_%02d.png" % (name, frame)), px.reshape(HEIGHT, WIDTH, 4)[::-1])
     bpy.data.images.remove(img)
     os.remove(exr)
 
@@ -173,6 +174,12 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_picture.blend"), compress=True)
     for frame in FRAMES:
         render(scene, out, frame)
+    # Without a world the Workbench engine's background stays transparent black
+    # (workbench_state.cc: `background_color = float4(0)` unless there is a world).
+    scene.world = None
+    scene.frame_set(1)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_noworld.blend"), compress=True)
+    render(scene, out, 1, "v503_graph_noworld")
     print("GRAPHPIC done")
 
 

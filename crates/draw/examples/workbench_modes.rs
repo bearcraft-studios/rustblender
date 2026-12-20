@@ -65,7 +65,7 @@ fn viewport(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -
         size,
         view_shading: Some(merged_shading(&gpu_scene.view_shading, &view.shading)),
         display: gpu_scene.display.clone(),
-        world_color: Some(scene.world_color),
+        world_color: scene.world_color,
         film_transparent: false,
         is_scene_render: false,
         camera: None,
@@ -78,8 +78,11 @@ fn viewport(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -
     let mut pixels = renderer.viewport_linear(&gpu_scene, &input)?;
     // The background is the overlays' to draw.
     const WORLD: i64 = 1;
-    let background =
-        if view.shading.background_type == WORLD { scene.world_color } else { view.shading.background_color };
+    let background = if view.shading.background_type == WORLD {
+        scene.world_color.unwrap_or_default()
+    } else {
+        view.shading.background_color
+    };
     for p in &mut pixels {
         let [r, g, b, a] = p;
         for (c, back) in [r, g, b].into_iter().zip(background) {
@@ -104,7 +107,7 @@ fn render(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -> 
         size,
         view_shading: None,
         display: gpu_scene.display.clone(),
-        world_color: Some(scene.world_color),
+        world_color: scene.world_color,
         film_transparent: gpu_scene.film_transparent,
         is_scene_render: true,
         camera: gpu_scene.camera_dof,
