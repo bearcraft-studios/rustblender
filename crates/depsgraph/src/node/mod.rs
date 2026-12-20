@@ -317,9 +317,9 @@ pub struct Relation {
     pub(crate) is_removed: bool,
 }
 
-/// `hash_string`, as `BLI_hash.hh` hashes strings (with signed characters).
+/// `hash_string`, as `BLI_hash.hh` hashes strings (`char` is unsigned there).
 fn hash_string(s: &str) -> u64 {
-    s.bytes().fold(5381u64, |h, c| h.wrapping_mul(33).wrapping_add(i64::from(c as i8) as u64))
+    s.bytes().fold(5381u64, |h, c| h.wrapping_mul(33).wrapping_add(u64::from(c)))
 }
 
 /// The hash of `ComponentIDKey`.
@@ -383,5 +383,10 @@ mod tests {
         // Small numbers are their own hashes: slots 0 to 3 for two of them, 0 to 7 for four.
         assert_eq!(map_order(&[2, 1]), [1, 0]);
         assert_eq!(map_order(&[6, 1, 3]), [1, 2, 0]);
+    }
+
+    #[test]
+    fn characters_above_127_count_as_positive() {
+        assert_eq!(hash_string("\u{e9}"), (5381 * 33 + 0xc3) * 33 + 0xa9);
     }
 }
