@@ -7,7 +7,8 @@ Run inside Blender, in the background, saving into a neutral folder (see make_te
 
     blender -b --factory-startup --python-exit-code 1 --python anim_reference.py -- fcurves OUT_DIR TAG
     blender -b --factory-startup --python-exit-code 1 --python anim_reference.py -- scenes OUT_DIR TAG
-    blender -b --factory-startup --python-exit-code 1 --python anim_reference.py -- rig OUT_DIR TAG [BONES KEYS]
+    blender -b --factory-startup --python-exit-code 1 --python anim_reference.py -- keying OUT_DIR TAG
+    blender -b --factory-startup --python-exit-code 1 --python anim_reference.py -- rig OUT_DIR TAG [BONES KEYS NLA FREE]
 
 `fcurves` writes OUT_DIR/TAG_fcurves.blend and .json. Its Actions:
 - "Eval": curves of every interpolation, easing, handle and modifier. The JSON has the frames and each
@@ -20,8 +21,16 @@ Run inside Blender, in the background, saving into a neutral folder (see make_te
 slots, NLA stacks of every blending, extrapolation and strip setting, and drivers of every type, with the
 properties' evaluated values at each frame.
 
+`keying` writes OUT_DIR/TAG_keying.blend and .json: objects before ("keyed.N.base") and after ("keyed.N") the
+steps in the JSON: keys inserted through the object with every option, and deleted; into new, cyclic and
+tweaked Actions, and on top of NLA strips.
+
+`old`, in a Blender from 2.93 to 4.3, writes OUT_DIR/TAG_oldanim.blend, with Actions from before they had slots;
+`old_values`, in 5.3, what it makes of it, in OUT_DIR/TAG_oldanim.json.
+
 `rig` writes a big file for timings (not committed): an armature of BONES bones (1000) whose location,
-rotation and scale have KEYS keys (100,000) in all, and prints how long Blender takes per frame.
+rotation and scale have KEYS keys (100,000) in all, with NLA more tracks of the same, and prints how long Blender
+takes per frame.
 """
 
 import json
@@ -477,6 +486,12 @@ def nla_scenes(watch):
                 if other is not None:
                     other.select_set(other == ob)
             layer.objects.active = ob
+            # New strips are selected, and the operators take those of every object.
+            for other in bpy.data.objects:
+                if other != ob and other.animation_data:
+                    for t in other.animation_data.nla_tracks:
+                        for s in t.strips:
+                            s.select = False
             for t in ob.animation_data.nla_tracks:
                 t.select = False
                 for s in t.strips:
@@ -545,7 +560,8 @@ def nla_scenes(watch):
             if i % 5 in (3, 4) and t == 0:
                 if i % 5 == 4 and len(strips) > 1:
                     operate(ob, strips[:2], "transition_add")
-                operate(ob, list(track.strips)[:3], "meta_add")
+                for _ in range(2 if i % 10 == 3 else 1):
+                    operate(ob, list(track.strips)[:3], "meta_add")
                 for s in track.strips:
                     if s.type == "META":
                         s.blend_type = r.choice(blends)
@@ -768,14 +784,14 @@ def keying_scenes(watch):
             else:
                 setattr(ob, path, value)
             opts = r.choice(options)
+            keytype = r.choice(["KEYFRAME", "BREAKDOWN"])
             ok = False
             error = ""
             try:
-                ok = ob.keyframe_insert(path, index=index, frame=frame, options=opts,
-                                        keytype=r.choice(["KEYFRAME", "BREAKDOWN"]))
+                ok = ob.keyframe_insert(path, index=index, frame=frame, options=opts, keytype=keytype)
             except (RuntimeError, TypeError) as e:
                 error = str(e)[:60]
-            log.append([path, index, frame, value, sorted(opts), bool(ok), error])
+            log.append([path, index, frame, value, sorted(opts), bool(ok), error, keytype])
             if r.random() < 0.15:
                 try:
                     ok = ob.keyframe_delete(path, index=index, frame=frame)
@@ -821,6 +837,181 @@ def keys(out, tag):
     print("keying:", sum(len(v) for v in steps.values()), "steps")
 
 
+def old(out, tag):
+    """A file of a Blender before 4.4: Actions without slots, with groups of their own."""
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    r = random.Random(21)
+    for i in range(6):
+        ob = new_object("old.%d" % i)
+        ob["custom"] = 1.0
+        actions = []
+        for a in range(2):
+            action = bpy.data.actions.new("Old.%d.%d" % (i, a))
+            paths = TRANSFORMS + [('["custom"]', 1, -1.0, 1.0)]
+            if a == 0:
+                r.shuffle(paths)
+            for path, length, low, high in paths:
+                for e in range(length):
+                    group = r.choice(["Group A", "Group B", ""])
+                    if path == "scale" and e == 1:
+                        group = ""
+                    fc = action.fcurves.new(path, index=e, action_group=group)
+                    for k in range(4):
+                        key = fc.keyframe_points.insert(1.0 + k * r.uniform(3.0, 9.0), r.uniform(low, high))
+                        key.interpolation = r.choice(IPOS)
+                    if r.random() < 0.3:
+                        add_modifier(fc, r.choice(["CYCLES", "STEPPED", "FNGENERATOR"]))
+                    fc.update()
+            actions.append(action)
+        ad = ob.animation_data_create()
+        if i < 2 or i == 5:
+            # The last two share one Action.
+            ad.action = actions[0] if i != 5 else bpy.data.actions["Old.0.0"]
+        else:
+            for action in actions:
+                strip = ad.nla_tracks.new().strips.new("Strip", 3, action)
+                strip.blend_type = r.choice(["REPLACE", "ADD", "COMBINE"])
+                strip.extrapolation = r.choice(["HOLD", "HOLD_FORWARD"])
+                strip.blend_in = 4.0
+                strip.repeat = r.choice([1.0, 2.0])
+        if i > 2:
+            fc = ob.driver_add("delta_location", 0)
+            while fc.modifiers:
+                fc.modifiers.remove(fc.modifiers[0])
+            v = fc.driver.variables.new()
+            v.targets[0].id = bpy.data.objects["old.0"]
+            v.targets[0].data_path = "location[%d]" % (i % 3)
+            fc.driver.expression = "var * 2 + frame / 10"
+    bpy.ops.wm.save_as_mainfile(filepath="%s/%s_oldanim.blend" % (out, tag), compress=True)
+
+
+def old_values(out, tag):
+    """What this Blender makes of such a file."""
+    bpy.ops.wm.open_mainfile(filepath="%s/%s_oldanim.blend" % (out, tag))
+    watch = Watch()
+    for ob in bpy.data.objects:
+        watch.add(ob, "location", "rotation_euler", "scale", '["custom"]', "delta_location")
+    frames = [-3.0 + 1.75 * i for i in range(30)]
+    for f in frames:
+        bpy.context.scene.frame_set(math.floor(f), subframe=f - math.floor(f))
+        watch.read(bpy.context.evaluated_depsgraph_get())
+    actions = {}
+    for a in bpy.data.actions:
+        bag = a.layers[0].strips[0].channelbags[0]
+        actions[a.name] = {"slots": [s.identifier for s in a.slots], "layers": [x.name for x in a.layers],
+                           "fcurves": [[fc.data_path, fc.array_index, fc.group.name if fc.group else ""]
+                                       for fc in bag.fcurves]}
+    uses = {ob.name: ob.animation_data.action_slot.identifier if ob.animation_data.action_slot else ""
+            for ob in bpy.data.objects}
+    with open("%s/%s_oldanim.json" % (out, tag), "w", newline="\n") as f:
+        json.dump({"frames": frames, "values": {k: floats_hex(v) for k, v in watch.values.items()},
+                   "actions": actions, "slots": uses}, f, separators=(",", ":"))
+        f.write("\n")
+    print("old:", tag, len(watch.values), "properties")
+
+
+def rig(out, tag, bones=1000, keys=100000, nla=0, free=0):
+    """A chain-free armature with keys on every channel of every bone, and Blender's times. With automatic
+    handles a third of the way to the next key, finding the place on a curve is a division; with FREE ones
+    of any length it takes the root of a cubic."""
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    arm = bpy.data.armatures.new("Rig")
+    ob = bpy.data.objects.new("Rig", arm)
+    bpy.context.scene.collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    for i in range(bones):
+        b = arm.edit_bones.new("Bone.%04d" % i)
+        b.head = (i % 40, i // 40, 0.0)
+        b.tail = (i % 40, i // 40, 0.5)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    r = random.Random(5)
+    channels = [("location", 3, -1.0, 1.0), ("rotation_quaternion", 4, -1.0, 1.0), ("scale", 3, 0.5, 1.5)]
+    per_curve = max(2, round(keys / (bones * 10)))
+    actions = []
+    for a in range(1 + nla):
+        action = bpy.data.actions.new("Rig.%d" % a)
+        slot = action.slots.new(id_type="OBJECT", name="Rig")
+        bag = action.layers.new("Layer").strips.new(type="KEYFRAME").channelbag(slot, ensure=True)
+        for i in range(bones):
+            for path, length, low, high in channels:
+                for e in range(length):
+                    fc = bag.fcurves.new('pose.bones["Bone.%04d"].%s' % (i, path), index=e)
+                    fc.keyframe_points.add(per_curve)
+                    co = []
+                    for k in range(per_curve):
+                        co += [1.0 + k * 240.0 / per_curve, r.uniform(low, high)]
+                    fc.keyframe_points.foreach_set("co", co)
+                    fc.keyframe_points.foreach_set("interpolation", [2] * per_curve)
+                    if free:
+                        for side in ("left", "right"):
+                            reach = [-1.0 if side == "left" else 1.0, 0.0]
+                            fc.keyframe_points.foreach_set("handle_%s_type" % side, [0] * per_curve)
+                            fc.keyframe_points.foreach_set("handle_" + side, [
+                                c + reach[n % 2] * r.uniform(1.0, 20.0) + (n % 2) * r.uniform(-0.3, 0.3)
+                                for n, c in enumerate(co)])
+                    fc.update()
+        actions.append(action)
+    ad = ob.animation_data_create()
+    if nla:
+        for i, action in enumerate(actions):
+            strip = ad.nla_tracks.new().strips.new("Strip", 1, action)
+            strip.blend_type = ["REPLACE", "COMBINE"][i > 0]
+    else:
+        ad.action = actions[0]
+    arm.pose_position = "REST"
+    path = "%s/%s_rig_%d_%d_%d_%d" % (out, tag, bones, keys, nla, free)
+    bpy.ops.wm.save_as_mainfile(filepath=path + ".blend")
+
+    scene = bpy.context.scene
+    # The values too, so that the times are of work that gives the same.
+    check = {"frames": [1.0, 8.0, 100.0, 133.0, 230.0], "values": []}
+    for f in check["frames"]:
+        scene.frame_set(int(f))
+        pose = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+        row = []
+        for path_, length, _, _ in channels:
+            values = [0.0] * (bones * length)
+            pose.bones.foreach_get(path_, values)
+            row.append(floats_hex(values))
+        check["values"].append(row)
+    with open(path + ".json", "w", newline="\n") as f:
+        json.dump(check, f)
+
+    def frames(n):
+        times = []
+        for f in range(n):
+            t = time.perf_counter()
+            scene.frame_set(1 + (f * 7) % 240)
+            times.append(time.perf_counter() - t)
+        times.sort()
+        return times[len(times) // 2] * 1000.0
+
+    for pose in ("REST", "POSE"):
+        arm.pose_position = pose
+        frames(5)
+        animated = frames(120)
+        ad.use_nla = False
+        keep, ad.action = ad.action, None
+        frames(5)
+        # Without animation nothing would be evaluated: tag it as the animation does.
+        times = []
+        for _ in range(120):
+            ob.update_tag(refresh={"OBJECT", "DATA"})
+            t = time.perf_counter()
+            scene.frame_set(scene.frame_current % 240 + 1)
+            times.append(time.perf_counter() - t)
+        times.sort()
+        still = times[len(times) // 2] * 1000.0
+        ad.use_nla = True
+        ad.action = keep
+        print("rig: %d bones, %d keys, %d NLA tracks, %s handles, %s position, %d threads: %.3f ms a frame, "
+              "%.3f without animation" % (bones, keys, 1 + nla if nla else 0, ["automatic", "free"][free], pose,
+                                          bpy.context.scene.render.threads, animated, still))
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:]
     kind, out, tag = argv[:3]
@@ -830,6 +1021,12 @@ def main():
         scenes(out, tag)
     elif kind == "keying":
         keys(out, tag)
+    elif kind == "old":
+        old(out, tag)
+    elif kind == "old_values":
+        old_values(out, tag)
+    elif kind == "rig":
+        rig(out, tag, *[int(a) for a in argv[3:]])
     else:
         raise SystemExit("unknown: " + kind)
 

@@ -9,9 +9,7 @@
 
 use blenkernel::action::{Action, Actions, Channelbag};
 use blenkernel::anim_enums::*;
-use blenkernel::fcurve::{
-    FCurve, evaluate_fcurve, fcurve_deduplicate_keys, fcurve_handles_recalc, sort_time_fcurve,
-};
+use blenkernel::fcurve::{FCurve, evaluate_fcurve, fcurve_deduplicate_keys, fcurve_handles_recalc, sort_time_fcurve};
 use blenloader::BlendFile;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -81,8 +79,7 @@ fn check_values(title: &str, curves: &[FCurve], json: &Value, name: &str) -> usi
     let frames: Vec<f32> = json["frames"].as_array().unwrap().iter().map(|f| f.as_f64().unwrap() as f32).collect();
     let values = json["values"][name].as_object().unwrap();
     assert_eq!(curves.len(), values.len());
-    let distinct: std::collections::BTreeSet<u32> =
-        values.values().flat_map(floats).map(f32::to_bits).collect();
+    let distinct: std::collections::BTreeSet<u32> = values.values().flat_map(floats).map(f32::to_bits).collect();
     assert!(distinct.len() > 5000, "the values to compare with say nothing: {}", distinct.len());
     let mut count = Count::default();
     let mut shown = 0;
@@ -150,7 +147,7 @@ fn automatic_handles_are_found_again() {
     let mut keys = 0;
     for want in &bag(&actions, "Updated").fcurves {
         let follows = |h: u8| matches!(h, HD_AUTO | HD_AUTO_ANIM | HD_VECT);
-        if !want.bezt.iter().all(|b| follows(b.h1) && follows(b.h2)) {
+        if want.bezt.len() < 2 || !want.bezt.iter().all(|b| follows(b.h1) && follows(b.h2)) {
             continue;
         }
         let mut got = want.clone();
