@@ -5,7 +5,7 @@
 //
 // Ported from source/blender/blenlib/intern/math_color.cc (v5.3.1): the sRGB transfer curves with
 // the original's fast powers, and the HSV, HSL, YUV, YCbCr and hexadecimal forms of a colour. Not
-// ported yet: white points and chromatic adaptation, blend modes (`math_color_blend_inline.cc`).
+// ported yet: white points and chromatic adaptation.
 
 //! Colour conversions. The original converts whole colours with a fast approximation of the
 //! power function, not with `powf`; its results are kept in files, so ours must be the same bits.

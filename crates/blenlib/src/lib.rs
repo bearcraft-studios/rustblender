@@ -22,6 +22,7 @@ pub mod kdopbvh;
 pub mod kdtree;
 pub mod math_base;
 pub mod math_color;
+pub mod math_color_blend;
 pub mod math_geom;
 pub mod math_interp;
 pub mod math_matrix;
