@@ -67,7 +67,9 @@ impl DerefMut for Bone {
 }
 
 impl Bone {
-    fn new(dna: dna::Bone, parent: Option<usize>) -> Bone {
+    /// A bone from the file's struct, without its links to other bones but the parent.
+    #[must_use]
+    pub fn new(dna: dna::Bone, parent: Option<usize>) -> Bone {
         Bone {
             name: str_of(&dna.name).into_owned(),
             parent,
@@ -117,8 +119,15 @@ impl Armature {
             b.bbone_prev = at.get(&b.dna.bbone_prev).copied();
             b.bbone_next = at.get(&b.dna.bbone_next).copied();
         }
+        Armature::from_bones(name, bones, arm.flag)
+    }
+
+    /// An armature of these bones, parents before children, in the order
+    /// `BKE_armature_foreach_bone` visits them.
+    #[must_use]
+    pub fn from_bones(name: &str, bones: Vec<Bone>, flag: i32) -> Armature {
         let by_name = bones.iter().enumerate().map(|(i, b)| (b.name.clone(), i)).collect();
-        Armature { name: name.to_owned(), bones, flag: arm.flag, by_name, none: Bone::new(Zeroable::zeroed(), None) }
+        Armature { name: name.to_owned(), bones, flag, by_name, none: Bone::new(Zeroable::zeroed(), None) }
     }
 
     /// The bone with an index; an empty one when there is none.
@@ -136,21 +145,31 @@ impl Armature {
     /// `BKE_armature_where_is`: the rest matrices of all bones from their ends and roll.
     pub fn where_is(&mut self) {
         for i in 0..self.bones.len() {
-            let Some(mut b) = self.bones.get(i).cloned() else { continue };
-            let vec = sub_v3(b.tail, b.head);
-            b.length = len_v3(vec);
-            b.bone_mat = vec_roll_to_mat3(vec, b.roll).0;
-            // A new bone.
-            if b.xwidth == 0.0 {
-                (b.xwidth, b.zwidth, b.dna.segments) = (0.1, 0.1, 1);
-            }
-            b.arm_mat = match b.parent {
-                Some(p) => self.bone(p).arm_mat.mul(&self.offset_matrix(&b)),
-                None => Float3x3(b.bone_mat).to_4x4().with_location(b.head),
-            };
-            if let Some(to) = self.bones.get_mut(i) {
-                *to = b;
-            }
+            self.where_is_bone(i);
+        }
+    }
+
+    /// `BKE_armature_where_is_bone`, for one bone whose parent is done.
+    pub fn where_is_bone(&mut self, i: usize) {
+        let Some(mut b) = self.bones.get(i).cloned() else { return };
+        let vec = sub_v3(b.tail, b.head);
+        b.length = len_v3(vec);
+        b.bone_mat = vec_roll_to_mat3(vec, b.roll).0;
+        // A new bone.
+        if b.xwidth == 0.0 {
+            (b.xwidth, b.zwidth, b.dna.segments) = (0.1, 0.1, 1);
+        }
+        b.arm_mat = match b.parent {
+            Some(p) => self.bone(p).arm_mat.mul(&self.offset_matrix(&b)),
+            None => Float3x3(b.bone_mat).to_4x4().with_location(b.head),
+        };
+        self.set_bone(i, b);
+    }
+
+    /// Puts a bone in the place of another of the same name.
+    pub fn set_bone(&mut self, i: usize, bone: Bone) {
+        if let Some(to) = self.bones.get_mut(i) {
+            *to = bone;
         }
     }
 
