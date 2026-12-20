@@ -268,6 +268,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-gpu"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "log",
+ "naga",
+ "pollster",
+ "rayon",
+ "wgpu",
+]
+
+[[package]]
 name = "blendercraft-makesdna"
 version = "0.0.1"
 dependencies = [
