@@ -42,7 +42,7 @@ pub(super) fn do_versions_after_setup(main: &mut Main<'_>) {
         super::auto_smooth::convert(main);
     }
     if !main.version_file_atleast(403, 3) && has_legacy_drawings(main) {
-        main.miss_dangerous("4.3.3 grease pencil objects of before 4.3");
+        super::grease_pencil_convert::convert(main);
     }
     if !main.version_file_atleast(500, 4) {
         scene_trees_to_groups(main);

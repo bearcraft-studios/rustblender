@@ -291,3 +291,14 @@ pub(super) fn grease_pencil_customdata_to_storage(main: &mut Main<'_>, gp: usize
         }
     }
 }
+
+/// Marks an array attribute as one value for all elements (`AttributeArray::is_single`), as
+/// `Attribute::SingleData` is written.
+pub(super) fn set_single(main: &mut Main<'_>, at: usize, storage: usize, name: &str) {
+    let attrs = attributes(main, at, storage);
+    if let Some(a) = attrs.iter().find(|a| attribute_name(main, at, a) == name)
+        && let Some(b) = main.resolve(at, a.data)
+    {
+        main.modify::<dna::AttributeArray>(b, 0, |a| a.is_single = 1);
+    }
+}

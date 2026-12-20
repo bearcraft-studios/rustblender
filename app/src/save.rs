@@ -40,6 +40,20 @@ pub struct Options {
     pub force: bool,
 }
 
+/// Why an upgraded file is not written: it needs steps that are not ported and without which Blender
+/// can crash on it.
+fn refusal(input: &Path, main: &Main<'_>) -> Option<String> {
+    let steps: Vec<&str> = main.dangerous.iter().map(String::as_str).collect();
+    (!steps.is_empty()).then(|| {
+        format!(
+            "nothing written: {} needs steps that are not ported yet ({}), and Blender can crash on the upgraded file \
+             without them. Save it without --upgrade, or add --force to write it all the same",
+            input.display(),
+            steps.join("; ")
+        )
+    })
+}
+
 /// Opens `input` and writes `output`.
 pub fn save_file(input: &Path, output: &Path, how: Options) -> Result<Saved, String> {
     let t0 = Instant::now();
@@ -56,14 +70,10 @@ pub fn save_file(input: &Path, output: &Path, how: Options) -> Result<Saved, Str
         versioning::read_legacy_data(&mut main);
         if !how.no_versioning {
             versioning::do_versions(&mut main);
-            if !how.force && !main.dangerous.is_empty() {
-                let steps: Vec<&str> = main.dangerous.iter().map(String::as_str).collect();
-                return Err(format!(
-                    "nothing written: {} needs steps that are not ported yet ({}), and Blender can crash on the \
-                     upgraded file without them. Save it without --upgrade, or add --force to write it all the same",
-                    input.display(),
-                    steps.join("; ")
-                ));
+            if !how.force
+                && let Some(why) = refusal(input, &main)
+            {
+                return Err(why);
             }
             missed.extend(main.missed.iter().cloned());
         }
@@ -131,17 +141,28 @@ pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Old grease pencil is not converted yet, and Blender can crash on an upgraded file with it.
+    /// A step without which Blender can crash refuses the file, one that only loses something is told.
     #[test]
     fn a_dangerous_upgrade_is_refused() {
+        let mut main = Main::new(293, 0, Vec::new());
+        main.miss("a part that is only lost");
+        assert_eq!(refusal(Path::new("a.blend"), &main), None);
+        main.miss_dangerous("a step Blender needs");
+        let why = refusal(Path::new("a.blend"), &main).unwrap();
+        assert!(why.contains("nothing written") && why.contains("a step Blender needs"), "{why}");
+        assert!(!why.contains("only lost"), "{why}");
+    }
+
+    /// Old grease pencil is written as the new kind; what isn't converted yet is named.
+    #[test]
+    fn old_grease_pencil_is_upgraded() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/versions");
         let out = std::env::temp_dir().join(format!("rustblender-save-{}.blend", std::process::id()));
         let upgrade = Options { upgrade: true, ..Options::default() };
         let file = data.join("v293_gpencil.blend");
-        assert!(save_file(&file, &out, upgrade).err().unwrap().contains("nothing written"));
-        assert!(!out.exists());
+        let missed = save_file(&file, &out, upgrade).unwrap().missed;
+        assert!(missed.iter().any(|m| m.contains("modifiers of grease pencil")), "{missed:?}");
         assert!(save_file(&file, &out, Options::default()).unwrap().missed.is_empty());
-        assert!(!save_file(&file, &out, Options { force: true, ..upgrade }).unwrap().missed.is_empty());
         assert!(save_file(&data.join("v293_rig.blend"), &out, upgrade).is_ok());
         std::fs::remove_file(&out).unwrap();
     }

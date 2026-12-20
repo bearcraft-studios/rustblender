@@ -25,6 +25,7 @@ mod common;
 mod cycles;
 mod enums;
 mod grease_pencil;
+mod grease_pencil_convert;
 mod idprop;
 mod legacy_read;
 mod mesh;

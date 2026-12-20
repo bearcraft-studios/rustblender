@@ -65,8 +65,9 @@ fn material_flags(main: &Main<'_>, ob: usize, o: &dna::Object) -> Vec<Option<i16
 }
 
 /// `material_stroke_fill_toggles_to_attributes` (5.1.24): whether a stroke is drawn and filled was
-/// a setting of its material, now each stroke has its own (`hide_stroke`, `fill_id`).
-pub(super) fn stroke_fill_toggles_to_attributes(main: &mut Main<'_>) {
+/// a setting of its material, now each stroke has its own (`hide_stroke`, `fill_id`). For the
+/// grease pencils in `filter` only, when there is one, and of them those that objects use.
+pub(super) fn stroke_fill_toggles_to_attributes(main: &mut Main<'_>, filter: Option<&[usize]>) {
     const CURVE: i8 = 4;
     let storage = offset_of!(GreasePencilDrawing, geometry) + offset_of!(dna::CurvesGeometry, attribute_storage);
     let mut done = Vec::new();
@@ -76,6 +77,9 @@ pub(super) fn stroke_fill_toggles_to_attributes(main: &mut Main<'_>) {
             continue;
         }
         let Some(gp) = main.resolve(ob, o.data).filter(|g| !done.contains(g)) else { continue };
+        if filter.is_some_and(|only| !only.contains(&gp)) {
+            continue;
+        }
         done.push(gp);
         let flags = material_flags(main, ob, &o);
         for d in drawings(main, gp) {

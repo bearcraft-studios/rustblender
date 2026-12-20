@@ -52,7 +52,7 @@ pub(super) fn do_versions_after_linking_501(main: &mut Main<'_>) {
     if !main.version_file_atleast(501, 24) {
         // Whether a grease pencil material shows strokes and fills becomes a choice of the stroke, of
         // the brush, and a transparent colour.
-        super::grease_pencil::stroke_fill_toggles_to_attributes(main);
+        super::grease_pencil::stroke_fill_toggles_to_attributes(main, None);
         const GP_MATERIAL_STROKE_SHOW: i16 = 1 << 8;
         const GP_MATERIAL_FILL_SHOW: i16 = 1 << 9;
         const GP_BRUSH_USE_STROKE: i32 = 1 << 12;
