@@ -98,8 +98,8 @@ pub trait Rig: Send + Sync {
 
 /// Evaluated geometry (`BKE_object_handle_data_update`).
 ///
-/// **Waits for** the crate `modifiers`, curves as geometry (bevels, paths) and geometry nodes: the
-/// default shares the original's geometry.
+/// Meshes go through their modifiers ([`crate::mesh_data_update`]). **Waits for** curves as geometry (bevels,
+/// paths) and geometry nodes: they share the original's.
 pub trait Geometry: Send + Sync {
     /// The geometry of an evaluated object, with its modifiers. `ob` is the object; `data` its
     /// evaluated data.
@@ -123,15 +123,19 @@ impl Default for Parts {
     fn default() -> Parts {
         let animation = Arc::new(DnaAnimation::default());
         let rig = DnaRig { animation: Arc::clone(&animation) };
-        Parts { animation, rig: Arc::new(rig), geometry: Arc::new(NoModifiers) }
+        Parts { animation, rig: Arc::new(rig), geometry: Arc::new(DnaGeometry) }
     }
 }
 
-struct NoModifiers;
+/// Geometry of the running program's data.
+struct DnaGeometry;
 
-impl Geometry for NoModifiers {
+impl Geometry for DnaGeometry {
     fn object_geometry(&self, cx: &EvalContext<'_>, ob: &EvalId, data: Option<&EvalId>) -> Option<Arc<dyn EvalData>> {
         let data = data?.data.clone();
+        if &data.code == b"ME" {
+            return Some(Arc::new(crate::mesh_data_update::mesh_build_data(cx, ob, &data)));
+        }
         if &data.code == b"CU"
             && let Some(curve) = ob.data.own::<dna::Object>().and_then(|ob| EvalCurveData::new(cx, ob, &data))
         {

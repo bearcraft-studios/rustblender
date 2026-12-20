@@ -26,6 +26,7 @@ mod depsgraph_tag;
 pub mod eval;
 mod geometry;
 mod idprop;
+pub mod mesh_data_update;
 pub mod node;
 pub mod object_dupli;
 pub mod parts;

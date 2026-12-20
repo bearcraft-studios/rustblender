@@ -1,0 +1,380 @@
+// SPDX-FileCopyrightText: 2005 Blender Authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/blenkernel/intern/mesh_data_update.cc (v5.3.1): `mesh_calc_modifiers` and
+// `mesh_build_data` as far as they are about an object in the graph, `BKE_modifiers_get_virtual_modifierlist`
+// of intern/modifier.cc, and `get_render_subsurf_level` of intern/scene.cc.
+
+//! Meshes of evaluated objects: the original's shared as long as no modifier works on it, else what the
+//! stack of the crate `modifiers` makes of it.
+//!
+//! What isn't there yet is named in [`EvaluatedMesh::not_ported`], never passed over in silence.
+
+use crate::depsgraph::{EvalId, EvalMode};
+use crate::geometry::mesh;
+use crate::parts::{EvalContext, OriginalGeometry};
+use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute, AttributeStorage};
+use blenkernel::bmain::IdData;
+use blenkernel::id_read::IdReader;
+use blenkernel::key::{Key, KeyOwner};
+use blenkernel::object_eval::{DeformVerts, EvalObject};
+use blenkernel::object_runtime::EvalData;
+use blenlib::Float3;
+use bmesh::MeshData;
+use bmesh::customdata::{CdType, DeformWeight, LayerData};
+use dna::{MDeformVert, MDeformWeight, ModifierData, Ptr, str_of};
+use modifiers::dna_modifier_types as types;
+use modifiers::{Modifier, ModifierEvalContext, mesh_calc_modifiers};
+use std::any::Any;
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// `R_SIMPLIFY`.
+const R_SIMPLIFY: i32 = 1 << 24;
+/// `OB_MODIFIER_FLAG_ADD_REST_POSITION`.
+const ADD_REST_POSITION: u8 = 1 << 0;
+/// `CD_MDEFORMVERT`.
+const CD_MDEFORMVERT: i32 = 2;
+/// `CD_MVERT_SKIN`, `CD_MDISPS`, `CD_GRID_PAINT_MASK`: layers that only sculpting and the Skin modifier read.
+const LAYERS_LEFT_OUT: [(i32, &str); 3] = [(36, "CD_MVERT_SKIN"), (19, "CD_MDISPS"), (35, "CD_GRID_PAINT_MASK")];
+
+/// The mesh of an evaluated object.
+pub struct EvaluatedMesh {
+    /// The object data it was made from.
+    pub original: OriginalGeometry,
+    /// After the modifiers; `None` while it is the original's, which is shared then.
+    changed: Option<Arc<MeshData>>,
+    /// Nothing but places of vertices was changed (`Mesh::runtime->deformed_only`).
+    pub deformed_only: bool,
+    /// What went wrong, by the modifier's name (`BKE_modifier_set_error`).
+    pub errors: Vec<(String, &'static str)>,
+    /// What the stack asks for and this port doesn't have yet. It was left out.
+    pub not_ported: Vec<String>,
+}
+
+impl EvaluatedMesh {
+    /// The evaluated mesh of an object, if it is one.
+    #[must_use]
+    pub fn of(data: Option<&Arc<dyn EvalData>>) -> Option<&EvaluatedMesh> {
+        data?.as_any().downcast_ref::<EvaluatedMesh>()
+    }
+
+    /// The mesh after the modifiers, `None` when it is the original's.
+    #[must_use]
+    pub fn changed(&self) -> Option<&Arc<MeshData>> {
+        self.changed.as_ref()
+    }
+
+    /// The whole mesh, copied only when it is the original's.
+    #[must_use]
+    pub fn mesh_data(&self) -> Arc<MeshData> {
+        self.changed.clone().unwrap_or_else(|| Arc::new(mesh_data_of(&self.original.data)))
+    }
+
+    /// Every attribute of the changed mesh by name, the places of the vertices among them.
+    #[must_use]
+    pub fn attributes(&self) -> Option<AttributeStorage<'static>> {
+        let me = self.changed.as_ref()?;
+        let mut out = me.attributes.clone();
+        out.add(Attribute {
+            name: "position".to_owned(),
+            domain: AttrDomain::Point,
+            data: AttrData::Array(AttrValues::Float3(Cow::Owned(me.positions.clone()))),
+        });
+        Some(out)
+    }
+
+    /// The vertex groups of the changed mesh, as readers of weights want them.
+    #[must_use]
+    pub fn deform_verts(&self) -> Option<DeformVerts> {
+        let layers = &self.changed.as_ref()?.vert_data.layers;
+        let weights = |w: &DeformWeight| MDeformWeight { def_nr: w.def_nr, weight: w.weight };
+        layers.iter().find_map(|l| match &l.data {
+            LayerData::DeformVert(v) => Some(DeformVerts::new(v.iter().map(|v| v.iter().map(weights).collect()))),
+            _ => None,
+        })
+    }
+}
+
+impl EvalData for EvaluatedMesh {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn mesh(&self) -> Option<blenkernel::Mesh<'_>> {
+        let Some(me) = &self.changed else { return self.original.mesh() };
+        let bools = |name: &str, n: usize| match me.attributes.lookup(name)?.data {
+            AttrData::Array(AttrValues::Bool(ref v)) => Some(v.iter().map(|b| *b != 0).collect()),
+            AttrData::Single(AttrValues::Bool(ref v)) => Some(vec![v.first().is_some_and(|b| *b != 0); n]),
+            _ => None,
+        };
+        let mut out = me.as_mesh();
+        out.name =
+            self.original.data.id().map(|id| str_of(id.name.get(2..).unwrap_or(&[])).into_owned()).unwrap_or_default();
+        out.sharp_faces = bools("sharp_face", me.faces_num());
+        out.sharp_edges = bools("sharp_edge", me.edges.len());
+        out.material_indices = me.attributes.lookup("material_index").and_then(|a| match &a.data {
+            AttrData::Array(AttrValues::Int32(v)) => Some(Cow::Borrowed(&**v)),
+            AttrData::Single(AttrValues::Int32(v)) => {
+                Some(Cow::Owned(vec![v.first().copied().unwrap_or(0); me.faces_num()]))
+            }
+            _ => None,
+        });
+        out.custom_normals = me.attributes.lookup("custom_normal").and_then(|a| match &a.data {
+            AttrData::Array(AttrValues::Int16_2D(v)) => Some(Cow::Borrowed(&**v)),
+            _ => None,
+        });
+        Some(out)
+    }
+
+    fn uv_map(&self) -> &[[f32; 2]] {
+        let Some(me) = &self.changed else { return self.original.uv_map() };
+        let found = me.default_uv_map.as_ref().and_then(|name| me.attributes.lookup(name));
+        match found.map(|a| &a.data) {
+            Some(AttrData::Array(AttrValues::Float2(v))) => v,
+            _ => &[],
+        }
+    }
+
+    fn parent_vertex(&self, nr: i32, use_evaluated_indices: bool) -> Option<Float3> {
+        let Some(me) = &self.changed else { return self.original.parent_vertex(nr, use_evaluated_indices) };
+        if use_evaluated_indices && !self.deformed_only {
+            // The mean of all vertices that came from this one.
+            log::warn!("not ported: CD_ORIGINDEX, for the parent vertex of a mesh with new vertices");
+            return None;
+        }
+        me.positions.get(usize::try_from(nr).ok()?).copied()
+    }
+}
+
+/// A mesh of the running program with everything the modifiers work on. What only edit mode needs (the active
+/// face, the order of selection) stays with the original.
+#[must_use]
+pub fn mesh_data_of(data: &IdData) -> MeshData {
+    let (Some(me), Some(shape)) = (data.own::<dna::Mesh>(), mesh(data)) else { return MeshData::default() };
+    let mut attributes = AttributeStorage::default();
+    for a in AttributeStorage::of_mesh(data).iter() {
+        // These have arrays of their own.
+        if matches!(a.name.as_str(), "position" | ".edge_verts" | ".corner_vert" | ".corner_edge") {
+            continue;
+        }
+        let values = match &a.data {
+            AttrData::Array(v) => AttrData::Array(v.clone().into_owned()),
+            AttrData::Single(v) => AttrData::Single(v.clone().into_owned()),
+        };
+        attributes.add(Attribute { name: a.name.clone(), domain: a.domain, data: values });
+    }
+    let name = |at: Ptr| Some(data.string(at).into_owned()).filter(|n| !n.is_empty());
+    let mut out = MeshData {
+        positions: shape.positions.into_owned(),
+        edges: shape.edges.into_owned(),
+        face_offsets: shape.face_offsets.into_owned(),
+        corner_verts: shape.corner_verts.into_owned(),
+        corner_edges: shape.corner_edges.into_owned(),
+        attributes,
+        active_uv_map: name(me.active_uv_map_attribute),
+        default_uv_map: name(me.default_uv_map_attribute),
+        vertex_group_names: data
+            .list::<dna::bDeformGroup>(me.vertex_group_names)
+            .map(|(_, g)| str_of(&g.name).into_owned())
+            .collect(),
+        ..MeshData::default()
+    };
+    let layers = data.structs::<dna::CustomDataLayer>(me.vert_data.layers, me.vert_data.totlayer);
+    if let Some(l) = layers.iter().find(|l| l.r#type == CD_MDEFORMVERT) {
+        let weight = |w: &MDeformWeight| DeformWeight { def_nr: w.def_nr, weight: w.weight };
+        let verts = data.structs::<MDeformVert>(l.data, me.verts_num).iter();
+        let verts = verts.map(|v| data.structs::<MDeformWeight>(v.dw, v.totweight).iter().map(weight).collect());
+        let at = out.vert_data.add_layer(CdType::DeformVert, "", 0);
+        if let Some(layer) = out.vert_data.layers.get_mut(at) {
+            layer.data = LayerData::DeformVert(verts.collect());
+        }
+    }
+    out
+}
+
+/// Layers of the original that [`mesh_data_of`] leaves out.
+fn layers_left_out(data: &IdData) -> Vec<String> {
+    let Some(me) = data.own::<dna::Mesh>() else { return Vec::new() };
+    let kinds = [&me.vert_data, &me.edge_data, &me.face_data, &me.corner_data];
+    let layers = kinds.into_iter().flat_map(|d| data.structs::<dna::CustomDataLayer>(d.layers, d.totlayer));
+    let name =
+        |l: &dna::CustomDataLayer| LAYERS_LEFT_OUT.iter().find(|(k, _)| *k == l.r#type).map(|(_, n)| (*n).to_owned());
+    layers.filter_map(name).collect()
+}
+
+/// The other objects a modifier looks at (`foreach_ID_link`). Every type is named: a new one has to say what it
+/// looks at before this compiles.
+fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
+    match md {
+        Modifier::Array(md) => [md.start_cap, md.end_cap, md.curve_ob, md.offset_ob].into_iter().for_each(f),
+        Modifier::Mirror(md) => f(md.mirror_ob),
+        Modifier::Hook(md) => f(md.object),
+        Modifier::Cast(md) => f(md.object),
+        Modifier::SimpleDeform(md) => f(md.origin),
+        Modifier::UVWarp(md) => [md.object_src, md.object_dst].into_iter().for_each(f),
+        Modifier::Warp(md) => [md.object_from, md.object_to, md.map_object].into_iter().for_each(f),
+        Modifier::Wave(md) => [md.objectcenter, md.map_object].into_iter().for_each(f),
+        Modifier::Displace(md) => f(md.map_object),
+        Modifier::Mask(md) => f(md.ob_arm),
+        Modifier::Subsurf(_)
+        | Modifier::Build(_)
+        | Modifier::Decimate(_)
+        | Modifier::EdgeSplit(_)
+        | Modifier::Smooth(_)
+        | Modifier::Bevel(_)
+        | Modifier::Solidify(_)
+        | Modifier::Triangulate(_)
+        | Modifier::Wireframe(_)
+        | Modifier::Weld(_) => {}
+    }
+}
+
+/// An evaluated object as modifiers see it. Its mesh only `with_mesh`: the caps of Array are all that read one.
+fn target(cx: &EvalContext<'_>, ob: Ptr, with_mesh: bool) -> Option<modifiers::Object> {
+    let e = cx.graph.evaluated(cx.main.find(ob)?)?;
+    let d = e.data.own::<dna::Object>()?;
+    let mesh =
+        if with_mesh { EvaluatedMesh::of(e.object.data_eval.as_ref()).map(EvaluatedMesh::mesh_data) } else { None };
+    Some(modifiers::Object { object_to_world: e.object.object_to_world, totcol: d.totcol, mesh })
+}
+
+/// The shape keys of a mesh as the graph has them now.
+fn shape_keys(cx: &EvalContext<'_>, me: &dna::Mesh) -> Option<Key> {
+    let data = cx.graph.evaluated(cx.main.find(me.key)?)?.data.clone();
+    Some(Key::read(&IdReader::of(&data), data.own::<dna::Key>()?)).filter(|k| !k.blocks.is_empty())
+}
+
+/// Names a modifier whose type isn't ported, as its number in `ModifierType`.
+fn kind_name(kind: i32) -> String {
+    match kind {
+        types::eModifierType_Armature => "Armature".to_owned(),
+        types::eModifierType_Curve => "Curve".to_owned(),
+        types::eModifierType_Lattice => "Lattice".to_owned(),
+        types::eModifierType_Nodes => "Nodes".to_owned(),
+        _ => format!("modifier type {kind}"),
+    }
+}
+
+/// `mesh_build_data`: the mesh of object `ob`, whose data is `data`.
+#[must_use]
+pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> EvaluatedMesh {
+    let mut out = EvaluatedMesh {
+        original: OriginalGeometry { data: data.clone() },
+        changed: None,
+        deformed_only: true,
+        errors: Vec::new(),
+        not_ported: Vec::new(),
+    };
+    let (Some(d), Some(me)) = (ob.data.own::<dna::Object>(), data.own::<dna::Mesh>()) else { return out };
+    let use_render = cx.graph.mode == EvalMode::Render;
+    let required_mode = if use_render { types::eModifierMode_Render } else { types::eModifierMode_Realtime };
+
+    // `BKE_modifiers_get_virtual_modifierlist`: the shape keys come first, then the parent that deforms.
+    let key = shape_keys(cx, me);
+    if d.partype & blenkernel::rig_enums::PARTYPE == blenkernel::rig_enums::PARSKEL
+        && let Some(parent) = cx.main.find(d.parent).and_then(|id| cx.main.own::<dna::Object>(id))
+    {
+        // **The place of the Armature, Curve and Lattice modifiers** that a parent stands for.
+        match i32::from(parent.r#type) {
+            blenkernel::dna_enums::OB_ARMATURE => out.not_ported.push("Armature".to_owned()),
+            blenkernel::dna_enums::OB_CURVES_LEGACY => out.not_ported.push("Curve".to_owned()),
+            blenkernel::dna_enums::OB_LATTICE => out.not_ported.push("Lattice".to_owned()),
+            _ => {}
+        }
+    }
+
+    // The modifiers that are on, with their names.
+    let mut stack: Vec<(String, Modifier)> = Vec::new();
+    for (at, md) in ob.data.list::<ModifierData>(d.modifiers) {
+        let is_on = md.mode & required_mode == required_mode && md.mode & types::eModifierMode_DisableTemporary == 0;
+        if !is_on {
+            continue;
+        }
+        match ob.data.bytes_at(at).and_then(|bytes| Modifier::from_bytes(md.r#type, bytes)) {
+            Some(m) => stack.push((str_of(&md.name).into_owned(), m)),
+            None => out.not_ported.push(kind_name(md.r#type)),
+        }
+    }
+    let add_rest_position = d.modifier_flag & ADD_REST_POSITION != 0;
+
+    if key.is_some() || add_rest_position || !stack.is_empty() {
+        // `get_render_subsurf_level`: Simplify of the scene limits the levels.
+        let simplify = cx.graph.evaluated(cx.graph.scene).and_then(|s| {
+            let r = &s.data.own::<dna::Scene>()?.r;
+            let limit = if use_render { r.simplify_subsurf_render } else { r.simplify_subsurf };
+            (r.mode & R_SIMPLIFY != 0).then_some(limit)
+        });
+        let own = modifiers::Object { object_to_world: ob.object.object_to_world, totcol: d.totcol, mesh: None };
+        let mut objects: HashMap<Ptr, modifiers::Object> = HashMap::new();
+        for (_, md) in &mut stack {
+            if let (Modifier::Subsurf(md), Some(limit)) = (&mut *md, simplify) {
+                let levels = if use_render { &mut md.renderLevels } else { &mut md.levels };
+                *levels = (*levels).min(limit);
+            }
+            let caps = if let Modifier::Array(md) = &*md { [md.start_cap, md.end_cap] } else { [Ptr::default(); 2] };
+            foreach_object(md, |ptr| {
+                if ptr.is_null() {
+                    return;
+                }
+                let with_mesh = caps.contains(&ptr);
+                if objects.get(&ptr).is_some_and(|o| o.mesh.is_some() || !with_mesh) {
+                    return;
+                }
+                // The object itself is being read already.
+                let found = if ptr == ob.data.addr { Some(own.clone()) } else { target(cx, ptr, with_mesh) };
+                if let Some(found) = found {
+                    objects.insert(ptr, found);
+                }
+            });
+        }
+        let mut ctx = ModifierEvalContext::new(&own, &objects);
+        ctx.use_render = use_render;
+        ctx.ctime = cx.graph.ctime;
+        // Those whose settings do nothing don't cost a copy of the mesh.
+        stack.retain(|(_, md)| md.is_enabled(&ctx, required_mode));
+
+        if key.is_some() || add_rest_position || !stack.is_empty() {
+            out.not_ported.extend(layers_left_out(data));
+            let mut mesh = mesh_data_of(data);
+            if add_rest_position {
+                // `set_rest_position`.
+                mesh.attributes.remove("rest_position");
+                mesh.attributes.add(Attribute {
+                    name: "rest_position".to_owned(),
+                    domain: AttrDomain::Point,
+                    data: AttrData::Array(AttrValues::Float3(Cow::Owned(mesh.positions.clone()))),
+                });
+            }
+            if let Some(key) = &key {
+                let weights = mesh.vert_data.layers.iter().find_map(|l| match &l.data {
+                    LayerData::DeformVert(v) => Some(v),
+                    _ => None,
+                });
+                let weight = |w: &DeformWeight| MDeformWeight { def_nr: w.def_nr, weight: w.weight };
+                let weights = weights.map(|v| DeformVerts::new(v.iter().map(|v| v.iter().map(weight).collect())));
+                let owner = KeyOwner {
+                    elements: mesh.positions.len(),
+                    vertex_groups: &mesh.vertex_group_names,
+                    deform_verts: weights.as_ref(),
+                    only: EvalObject::of(d, &ob.object).shape_only,
+                };
+                if let Some(shaped) = key.evaluate(&owner, None).filter(|s| s.len() == mesh.positions.len()) {
+                    mesh.positions = shaped;
+                }
+            }
+            let (names, stack): (Vec<String>, Vec<Modifier>) = stack.into_iter().unzip();
+            out.deformed_only = stack.iter().all(Modifier::only_deforms);
+            let (mesh, errors) = mesh_calc_modifiers(&stack, &ctx, mesh);
+            out.errors = names.into_iter().zip(errors).filter_map(|(n, e)| Some((n, e?))).collect();
+            out.changed = Some(Arc::new(mesh));
+        }
+    }
+    for name in &out.not_ported {
+        log::warn!("not ported: {name}, on {}", str_of(&d.id.name));
+    }
+    out
+}

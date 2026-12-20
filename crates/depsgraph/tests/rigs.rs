@@ -10,6 +10,7 @@
 
 use blenkernel::bmain::Main;
 use blenlib::Float4x4;
+use depsgraph::mesh_data_update::EvaluatedMesh;
 use depsgraph::parts::Parts;
 use depsgraph::rig::EvalPose;
 use depsgraph::{Depsgraph, EvalMode};
@@ -86,6 +87,8 @@ fn run(mode: &str, threads: usize) -> usize {
     graph.tag_on_visible_update(true);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let mut counts: BTreeMap<String, Count> = BTreeMap::new();
+    // Meshes at a frame that aren't compared.
+    let mut waiting = 0;
     for (f, &frame) in frames.iter().enumerate() {
         main.scene_frame_set(scene, frame);
         pool.install(|| graph.update_for_newframe(&mut main));
@@ -94,11 +97,20 @@ fn run(mode: &str, threads: usize) -> usize {
             let want = &want[f * length..(f + 1) * length];
             let mut parts = key.split('|');
             let (name, bone, part) = (parts.next().unwrap(), parts.next(), parts.next());
-            // **Waits for** shape keys and the Armature modifier in the graph's geometry.
+            let id = main.find_name(&format!("OB{name}")).unwrap_or_else(|| panic!("no {name}"));
             if bone == Some("vertices") {
+                let e = graph.evaluated(id).unwrap_or_else(|| panic!("{name} isn't in the graph"));
+                let mesh = EvaluatedMesh::of(e.object.data_eval.as_ref()).unwrap_or_else(|| panic!("no mesh: {name}"));
+                // **Waits for** the Armature modifier in the crate `modifiers`.
+                if mesh.not_ported == ["Armature"] {
+                    waiting += 1;
+                    continue;
+                }
+                assert!(mesh.not_ported.is_empty(), "{name}: {:?}", mesh.not_ported);
+                let got = mesh.mesh_data().positions.concat();
+                compare(counts.entry("vertices".to_owned()).or_default(), &format!("{key} at {frame}"), &got, want);
                 continue;
             }
-            let id = main.find_name(&format!("OB{name}")).unwrap_or_else(|| panic!("no {name}"));
             // Objects that aren't in the view layer aren't in the graph.
             let Some(e) = graph.evaluated(id) else { panic!("{name} isn't in the graph") };
             let kind = name.split(".o.").next().unwrap().to_owned();
@@ -121,6 +133,7 @@ fn run(mode: &str, threads: usize) -> usize {
         }
     }
     let total = |of: fn(&Count) -> usize| counts.values().map(of).sum::<usize>();
+    println!("{mode}: {waiting} meshes wait for the Armature modifier");
     println!("{mode} on {threads} threads: {} of {} numbers differ", total(|c| c.differ), total(|c| c.compared));
     for (kind, c) in counts.iter().filter(|(_, c)| c.differ > 0) {
         println!("  {kind}: {} of {}, first {}", c.differ, c.compared, c.first);

@@ -13,6 +13,7 @@
 use crate::anim_enums::BEZT_FLAG_SELECT;
 use crate::anim_path::AnimPath;
 use crate::armature::{Armature, Pose};
+use crate::attribute_storage::AttributeStorage;
 use crate::bmain::IdData;
 use crate::constraint::{Constraint, constraints_read};
 use crate::curve_bevlist::Curve;
@@ -90,6 +91,8 @@ pub struct EvalMesh<'a> {
     pub block: Option<BlockRef<'a>>,
     /// The mesh of the running program that it is of, as long as both have the same vertices.
     pub data: Option<IdData>,
+    /// Its attributes, when modifiers made others of them than `data` has.
+    pub attributes: Option<AttributeStorage<'static>>,
     pub mesh: Mesh<'a>,
     pub vertex_groups: Vec<String>,
     pub deform_verts: DeformVerts,
@@ -118,6 +121,7 @@ impl<'a> EvalMesh<'a> {
         Some(EvalMesh {
             block: Some(block),
             data: None,
+            attributes: None,
             mesh,
             vertex_groups,
             deform_verts,
@@ -147,7 +151,17 @@ impl<'a> EvalMesh<'a> {
             }
         }
         let (vert_normals, surface, vert_tree) = Default::default();
-        EvalMesh { block: None, data: same, mesh, vertex_groups, deform_verts, vert_normals, surface, vert_tree }
+        EvalMesh {
+            block: None,
+            data: same,
+            attributes: None,
+            mesh,
+            vertex_groups,
+            deform_verts,
+            vert_normals,
+            surface,
+            vert_tree,
+        }
     }
 
     pub fn vert_normals(&self) -> &[Float3] {

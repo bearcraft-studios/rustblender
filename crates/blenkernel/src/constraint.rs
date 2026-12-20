@@ -1760,6 +1760,7 @@ fn sample_attribute(m: &EvalMesh<'_>, d: &dna::bGeometryAttributeConstraint, nam
     // Generic attributes, else a vertex group of that name.
     let sizes = [mesh.verts_num(), mesh.edges.len(), mesh.faces_num(), mesh.corners_num()];
     let storage = match (m.block, &m.data) {
+        _ if m.attributes.is_some() => m.attributes.clone().unwrap_or_default(),
         (Some(block), _) => AttributeStorage::read_mesh(block, sizes),
         (None, Some(data)) => AttributeStorage::of_mesh(data),
         _ => AttributeStorage::default(),

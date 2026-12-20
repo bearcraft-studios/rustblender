@@ -12,6 +12,7 @@
 
 use crate::anim::DnaAnimation;
 use crate::depsgraph::EvalId;
+use crate::mesh_data_update::EvaluatedMesh;
 use crate::node::EvalOp;
 use crate::parts::{EvalContext, OriginalGeometry, Rig};
 use blenkernel::action::Actions;
@@ -354,7 +355,12 @@ pub(crate) fn rig_object(cx: &EvalContext<'_>, id: IdRef, needs_mesh: bool) -> O
             ob.curve = Some(c.curve.clone());
         } else if needs_mesh && let Some(mesh) = eval.mesh() {
             let original = cx.main.find(d.data).and_then(|m| cx.graph.evaluated(m)).map(|m| m.data.clone())?;
-            ob.mesh = Some(Arc::new(EvalMesh::of(mesh.into_owned(), &original)));
+            let mut mesh = EvalMesh::of(mesh.into_owned(), &original);
+            if let Some(changed) = EvaluatedMesh::of(Some(eval)).filter(|m| m.changed().is_some()) {
+                mesh.attributes = changed.attributes();
+                mesh.deform_verts = changed.deform_verts().unwrap_or_default();
+            }
+            ob.mesh = Some(Arc::new(mesh));
         }
     }
     let ob = Arc::new(ob);
