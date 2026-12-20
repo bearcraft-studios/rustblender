@@ -45,7 +45,8 @@ impl Texture {
         Self::create(device, label, format, size, None, usage, mip_levels)
     }
 
-    /// A 2D array texture with `layers` layers.
+    /// A 2D array texture with `layers` layers; at least two, or OpenGL takes it for one without
+    /// layers.
     #[must_use]
     pub fn new_2d_array(
         device: &wgpu::Device,
@@ -72,7 +73,11 @@ impl Texture {
         let levels = mip_levels.clamp(1, 32 - size.0.max(size.1).leading_zeros());
         let raw = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: layers.unwrap_or(1).max(1) },
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: layers.map_or(1, |n| n.max(2)),
+            },
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,

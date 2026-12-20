@@ -37,6 +37,8 @@ pub enum TextureType {
     /// Read without filtering (32-bit floats on devices that cannot filter them).
     Float2DUnfiltered,
     Uint2D,
+    /// Depth, in the first component. Declared as a texture of floats that are not filtered, because
+    /// OpenGL has no way to read single texels of what it calls a depth texture.
     Depth2D,
     Float2DArray,
 }
@@ -313,9 +315,10 @@ impl ShaderCreateInfo {
                     }
                     ResourceKind::Texture { ty, .. } => {
                         let ty = match ty {
-                            TextureType::Float2D | TextureType::Float2DUnfiltered => "texture_2d<f32>",
+                            TextureType::Float2D | TextureType::Float2DUnfiltered | TextureType::Depth2D => {
+                                "texture_2d<f32>"
+                            }
                             TextureType::Uint2D => "texture_2d<u32>",
-                            TextureType::Depth2D => "texture_depth_2d",
                             TextureType::Float2DArray => "texture_2d_array<f32>",
                         };
                         writeln!(s, "{at} var {name}: {ty};")

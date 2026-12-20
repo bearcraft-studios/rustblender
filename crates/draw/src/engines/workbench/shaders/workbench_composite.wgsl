@@ -13,7 +13,7 @@
 // http://graphics.cs.williams.edu/papers/AlchemyHPG11/VV11AlchemyAO.pdf
 // x: darkening of valleys, y: lightening of ridges.
 fn cavity_compute(view: ViewMatrices, screenco: vec2<f32>) -> vec2<f32> {
-    let depth = textureSampleLevel(depth_tx, depth_tx_samp, screenco, 0);
+    let depth = textureSampleLevel(depth_tx, depth_tx_samp, screenco, 0.0).r;
     // Background, and in front.
     if (depth == 1.0 || depth == 0.0) {
         return vec2<f32>(0.0);
@@ -46,7 +46,7 @@ fn cavity_compute(view: ViewMatrices, screenco: vec2<f32>) -> vec2<f32> {
         if (any(abs(uvcoords - 0.5) > vec2<f32>(0.5))) {
             continue;
         }
-        var s_depth = textureSampleLevel(depth_tx, depth_tx_samp, uvcoords, 0);
+        var s_depth = textureSampleLevel(depth_tx, depth_tx_samp, uvcoords, 0.0).r;
         // Gives good edges even where no neighbour is found.
         let is_background = s_depth == 1.0;
         s_depth = select(s_depth, depth, is_background);
@@ -121,7 +121,7 @@ fn curvature_compute(uv: vec2<f32>) -> f32 {
 @fragment
 fn resolve_frag(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let uv = frag_coord.xy / vec2<f32>(textureDimensions(depth_tx));
-    let depth = textureSampleLevel(depth_tx, depth_tx_samp, uv, 0);
+    let depth = textureSampleLevel(depth_tx, depth_tx_samp, uv, 0.0).r;
     if (depth == 1.0) {
         // The background.
         discard;

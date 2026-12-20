@@ -26,7 +26,7 @@ fn transparent_resolve(@builtin(position) frag_co: vec4<f32>) -> @location(0) ve
 @fragment
 fn merge_depth(@builtin(position) frag_co: vec4<f32>) -> @builtin(frag_depth) f32 {
     let uv = frag_co.xy / vec2<f32>(textureDimensions(depth_tx));
-    return textureSampleLevel(depth_tx, depth_tx_samp, uv, 0);
+    return textureSampleLevel(depth_tx, depth_tx_samp, uv, 0.0).r;
 }
 #endif
 

@@ -97,6 +97,12 @@ impl FrameBuffer {
         self
     }
 
+    /// Whether a pass on it does something even without any draws.
+    #[must_use]
+    pub fn clears(&self) -> bool {
+        self.clear_depth.is_some() || self.clear_stencil.is_some() || self.clear_colors.iter().any(Option::is_some)
+    }
+
     /// Starts a render pass on these attachments.
     pub(crate) fn begin(&self, encoder: &mut wgpu::CommandEncoder) -> wgpu::RenderPass<'static> {
         let colors: Vec<Option<wgpu::RenderPassColorAttachment<'_>>> = self

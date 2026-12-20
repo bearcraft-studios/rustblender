@@ -71,10 +71,10 @@ fn dof_prepare(@builtin(position) frag_co: vec4<f32>) -> ColorAndCoc {
     let color4 = textureLoad(scene_color_tx, texel.xw, 0);
     let view = view_buf[0];
     let cocs_near = vec4<f32>(
-        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.xy, 0))),
-        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.zw, 0))),
-        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.zy, 0))),
-        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.xw, 0))));
+        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.xy, 0).r)),
+        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.zw, 0).r)),
+        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.zy, 0).r)),
+        calculate_coc(view_depth_screen_to_view(view, textureLoad(scene_depth_tx, texel.xw, 0).r)));
     let cocs_far = -cocs_near;
     let coc_near = max(reduce_max(cocs_near), 0.0);
     let coc_far = max(reduce_max(cocs_far), 0.0);
@@ -214,7 +214,7 @@ fn dof_resolve(@builtin(position) frag_co: vec4<f32>) -> ResolveOut {
     let pixel_size = 0.5 / vec2<f32>(textureDimensions(half_res_color_tx));
     let uv = frag_co.xy * pixel_size;
     let view = view_buf[0];
-    let depth = textureLoad(scene_depth_tx, vec2<i32>(frag_co.xy), 0);
+    let depth = textureLoad(scene_depth_tx, vec2<i32>(frag_co.xy), 0).r;
     let zdepth = view_depth_screen_to_view(view, depth);
     let coc = calculate_coc(zdepth);
     let blend = smoothstep(1.0, 3.0, abs(coc));

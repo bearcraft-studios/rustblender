@@ -95,9 +95,10 @@ fn layout_entries(info: &ShaderCreateInfo, frequency: Frequency) -> Vec<wgpu::Bi
                 let float = |filterable: bool| wgpu::TextureSampleType::Float { filterable };
                 let (sample_type, view_dimension) = match ty {
                     TextureType::Float2D => (float(true), wgpu::TextureViewDimension::D2),
-                    TextureType::Float2DUnfiltered => (float(false), wgpu::TextureViewDimension::D2),
+                    TextureType::Float2DUnfiltered | TextureType::Depth2D => {
+                        (float(false), wgpu::TextureViewDimension::D2)
+                    }
                     TextureType::Uint2D => (wgpu::TextureSampleType::Uint, wgpu::TextureViewDimension::D2),
-                    TextureType::Depth2D => (wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
                     TextureType::Float2DArray => (float(true), wgpu::TextureViewDimension::D2Array),
                 };
                 push(binding, wgpu::BindingType::Texture { sample_type, view_dimension, multisampled: false });

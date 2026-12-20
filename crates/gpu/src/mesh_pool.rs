@@ -32,6 +32,23 @@ pub struct MeshArrays<'a> {
     pub attributes: &'a [(VertexAttribute, &'a [u8])],
 }
 
+/// Index data whose primitives may have other numbers besides their vertices.
+#[derive(Debug, Clone, Copy)]
+pub struct IndexArray<'a> {
+    pub data: &'a [u32],
+    /// Numbers for each primitive, and how many of the first ones are vertices.
+    pub stride: usize,
+    pub vertices: usize,
+}
+
+impl<'a> IndexArray<'a> {
+    /// Nothing but vertices.
+    #[must_use]
+    pub fn plain(data: &'a [u32]) -> Self {
+        Self { data, stride: 1, vertices: 1 }
+    }
+}
+
 /// Where a mesh went: the buffers and the first index of each of its index arrays.
 #[derive(Debug, Clone)]
 pub struct MeshAllocation {
@@ -181,7 +198,7 @@ pub fn upload(device: &wgpu::Device, meshes: &[MeshArrays<'_>]) -> Result<Vec<Me
 /// share their buffers share the new one too. Gives the buffers to draw with and the first index.
 pub fn upload_indices(
     device: &wgpu::Device,
-    items: &[(Arc<BatchBuffers>, u32, &[u32])],
+    items: &[(Arc<BatchBuffers>, u32, IndexArray<'_>)],
 ) -> Result<Vec<(Arc<BatchBuffers>, u32)>, String> {
     let limit = device.limits().max_buffer_size;
     let mut out = Vec::with_capacity(items.len());
@@ -191,11 +208,11 @@ pub fn upload_indices(
             .iter()
             .scan(0, |at, (_, _, a)| {
                 let first = *at;
-                *at += a.len().next_multiple_of(INDEX_ALIGN);
+                *at += a.data.len().next_multiple_of(INDEX_ALIGN);
                 Some(first)
             })
             .collect();
-        let total = firsts.last().zip(group.last()).map_or(0, |(f, (_, _, a))| f + a.len());
+        let total = firsts.last().zip(group.last()).map_or(0, |(f, (_, _, a))| f + a.data.len());
         if (total * 4) as u64 > limit {
             return Err("a mesh has more edges than the largest buffer of this GPU holds".into());
         }
@@ -203,14 +220,17 @@ pub fn upload_indices(
         {
             let mut map = elem.get_mapped_range_mut(..).map_err(|e| e.to_string())?;
             for ((_, base, a), at) in group.iter().zip(&firsts) {
-                if a.is_empty() {
+                if a.data.is_empty() {
                     continue;
                 }
-                let mut dst = map.slice(at * 4..(at + a.len()) * 4);
+                let mut dst = map.slice(at * 4..(at + a.data.len()) * 4);
                 if *base == 0 {
-                    dst.copy_from_slice(bytemuck::cast_slice(a));
+                    dst.copy_from_slice(bytemuck::cast_slice(a.data));
                 } else {
-                    let moved: Vec<u32> = a.iter().map(|v| v + base).collect();
+                    let mut moved = a.data.to_vec();
+                    for primitive in moved.chunks_mut(a.stride.max(1)) {
+                        primitive.iter_mut().take(a.vertices).for_each(|v| *v += base);
+                    }
                     dst.copy_from_slice(bytemuck::cast_slice(&moved));
                 }
             }
