@@ -22,6 +22,7 @@ pub mod eigen_svd;
 pub mod expr_pylike_eval;
 pub mod fraction;
 pub mod hash;
+pub mod hash_tables;
 pub mod heap;
 pub mod heap_simple;
 pub mod index_mask;

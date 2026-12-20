@@ -14,6 +14,7 @@ use crate::delaunay_2d::{
     CDT_ORIG_EDGES, CDT_ORIG_FACES, CDT_ORIG_VERTS, CdtInput, CdtOutput, CdtResult, delaunay_2d_calc,
 };
 use crate::fraction::{Fraction, Fraction2, Fraction3, cross3, dot3, fractions, sub3};
+use crate::hash_tables::{hash_pair, map_order};
 use crate::kdopbvh::BVHTree;
 use crate::math_geom::axis_dominant_v3_to_m3_negate;
 use crate::math_vector::normalize_v3;
@@ -836,44 +837,6 @@ pub fn triangulate_polymesh(mesh: &IMesh, arena: &mut IMeshArena) -> IMesh {
         tris.extend(exact.unwrap_or(made));
     }
     IMesh::new(tris)
-}
-
-/// The order the original's `Map` and `Set` give their keys back in: for each place in the table the number
-/// of the key there. `hashes` are the keys' in the order they were added, after room for
-/// `reserved` was made.
-pub(crate) fn map_order(hashes: &[u64], reserved: usize) -> Vec<usize> {
-    const EMPTY: usize = usize::MAX;
-    let mut table = vec![EMPTY; (2 * reserved).next_power_of_two()];
-    let insert = |table: &mut [usize], i: usize| {
-        let Some(&hash) = hashes.get(i) else { return };
-        let mask = table.len() as u64 - 1;
-        // `PythonProbingStrategy`.
-        let (mut at, mut perturb) = (hash, hash);
-        loop {
-            if let Some(slot @ &mut EMPTY) = table.get_mut((at & mask) as usize) {
-                *slot = i;
-                return;
-            }
-            perturb >>= 5;
-            at = at.wrapping_mul(5).wrapping_add(1).wrapping_add(perturb);
-        }
-    };
-    for i in 0..hashes.len() {
-        // Half full it grows, and the keys go into the new table in the order of the old one.
-        if 2 * i >= table.len() {
-            let old = std::mem::take(&mut table);
-            table = vec![EMPTY; 2 * old.len()];
-            old.into_iter().filter(|&i| i != EMPTY).for_each(|i| insert(&mut table, i));
-        }
-        insert(&mut table, i);
-    }
-    table.retain(|&i| i != EMPTY);
-    table
-}
-
-/// `get_default_hash` of two numbers.
-pub(crate) fn hash_pair(a: i32, b: i32) -> u64 {
-    i64::from(a).cast_unsigned() ^ 19_349_669_u64.wrapping_mul(i64::from(b).cast_unsigned())
 }
 
 /// `CoplanarCluster`: triangles in one plane that are near each other.

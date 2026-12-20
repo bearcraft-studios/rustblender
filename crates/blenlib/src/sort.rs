@@ -5,8 +5,8 @@
 //
 // Ported from source/blender/blenlib/intern/sort.cc (v5.3.1).
 
-//! The original's quick sort. It doesn't keep the order of equal values, and some results depend
-//! on where it leaves them.
+//! The original's quick sorts: its own, and the C library's on Windows, where the values the tests compare with
+//! are from. Neither keeps the order of equal values, and some results depend on where they leave them.
 
 use std::cmp::Ordering;
 
@@ -124,9 +124,81 @@ pub fn qsort_r<T>(mut a: &mut [T], cmp: &mut impl FnMut(&T, &T) -> Ordering) {
     }
 }
 
+/// `qsort` as the C library of Windows has it: quick sort around the middle one of three, and up to eight values by
+/// moving the greatest to the end again and again.
+pub fn qsort<T>(mut a: &mut [T], cmp: &mut impl FnMut(&T, &T) -> Ordering) {
+    while a.len() > 8 {
+        let hi = a.len() - 1;
+        let mut mid = a.len() / 2;
+        for (i, j) in [(0, mid), (0, hi), (mid, hi)] {
+            if at(a, i, j, cmp) == Ordering::Greater {
+                a.swap(i, j);
+            }
+        }
+        // From both ends, what is on the wrong side of the middle one changes places.
+        let (mut low, mut high) = (0, hi);
+        loop {
+            if mid > low {
+                low += 1;
+                while low < mid && at(a, low, mid, cmp) != Ordering::Greater {
+                    low += 1;
+                }
+            }
+            if mid <= low {
+                low += 1;
+                while low <= hi && at(a, low, mid, cmp) != Ordering::Greater {
+                    low += 1;
+                }
+            }
+            high -= 1;
+            while high > mid && at(a, high, mid, cmp) == Ordering::Greater {
+                high -= 1;
+            }
+            if high < low {
+                break;
+            }
+            a.swap(low, high);
+            if mid == high {
+                mid = low;
+            }
+        }
+        // Values equal to the middle one are in their place.
+        high += 1;
+        if mid < high {
+            high -= 1;
+            while high > mid && at(a, high, mid, cmp) == Ordering::Equal {
+                high -= 1;
+            }
+        }
+        if mid >= high {
+            high = high.saturating_sub(1);
+            while high > 0 && at(a, high, mid, cmp) == Ordering::Equal {
+                high -= 1;
+            }
+        }
+        // The smaller part by a call of its own, so that those don't get deep.
+        let (below, above) = std::mem::take(&mut a).split_at_mut(low.min(hi + 1));
+        let below = below.get_mut(..=high).unwrap_or_default();
+        let (small, large) = if below.len() > above.len() { (above, below) } else { (below, above) };
+        qsort(small, cmp);
+        a = large;
+    }
+    for end in (1..a.len()).rev() {
+        let greatest = (1..=end).fold(0, |max, i| if at(a, i, max, cmp) == Ordering::Greater { i } else { max });
+        a.swap(greatest, end);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_values_move_like_in_the_c_library() {
+        let mut v = [(2, 'a'), (1, 'b'), (2, 'c'), (1, 'd'), (0, 'e')];
+        qsort(&mut v, &mut |a, b| a.0.cmp(&b.0));
+        assert_eq!(v, [(0, 'e'), (1, 'd'), (1, 'b'), (2, 'c'), (2, 'a')]);
+    }
 
     #[test]
     fn it_sorts() {
@@ -142,7 +214,12 @@ mod tests {
                 let mut want = v.clone();
                 qsort_r(&mut v, &mut |a, b| a.0.cmp(&b.0));
                 assert!(v.is_sorted_by_key(|x| x.0), "{n} {spread}");
+                let mut w = want.clone();
+                qsort(&mut w, &mut |a, b| a.0.cmp(&b.0));
+                assert!(w.is_sorted_by_key(|x| x.0), "{n} {spread}");
+                w.sort_unstable();
                 want.sort_unstable();
+                assert_eq!(w, want);
                 v.sort_unstable();
                 assert_eq!(v, want);
             }

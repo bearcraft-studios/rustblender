@@ -14,6 +14,7 @@ use crate::math_geom::{
     add_newell_cross, axis_dominant_v3_to_m3_negate, dist_squared_to_line_v2, isect_seg_seg_v2_point,
 };
 use crate::math_vector::{compare, cos_v2v2v2, len_squared_v2v2, normalize_v3};
+use crate::sort::qsort;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -443,8 +444,8 @@ impl ScanFillContext {
                 scdata.push(VertLink { vert: v, xy: vert.xy, edges: EMPTY });
             }
         }
-        // The order of vertices in the same place the original leaves to the C library.
-        scdata.sort_by(|a, b| scan_order(a.xy, b.xy));
+        // Vertices in the same place end up in the order that the C library leaves them in.
+        qsort(&mut scdata, &mut |a, b| scan_order(a.xy, b.xy));
         let verts = scdata.len();
 
         let all = self.edges_of(self.edge_list);

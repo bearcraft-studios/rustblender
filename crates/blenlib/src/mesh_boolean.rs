@@ -12,13 +12,13 @@
 
 use crate::Float3;
 use crate::fraction::{Fraction, Fraction3, cross3, dot3, orient3d, sub3};
+use crate::hash_tables::{hash_pair, map_order};
 use crate::kdopbvh::BVHTree;
 use crate::math_geom::{closest_on_tri_to_point_v3, isect_ray_tri_epsilon_v3};
 use crate::math_matrix::Float4x4;
 use crate::math_vector::len_squared_v3v3;
 use crate::mesh_intersect::{
-    BoundingBox, Face, IMesh, IMeshArena, NO_INDEX, Place, hash_pair, map_order, triangulate_polymesh,
-    trimesh_nary_intersect,
+    BoundingBox, Face, IMesh, IMeshArena, NO_INDEX, Place, triangulate_polymesh, trimesh_nary_intersect,
 };
 use crate::offset_indices::OffsetIndices;
 use crate::threading::parallel_map;
