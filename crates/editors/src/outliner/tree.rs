@@ -145,6 +145,21 @@ pub struct Element {
     pub children: Vec<usize>,
 }
 
+/// `SpaceOutliner::sort_method`.
+mod sort_method {
+    pub const ALPHA: i16 = 1;
+    pub const CUSTOM: i16 = 2;
+}
+
+/// The numbers objects and collections are sorted by (`OutlinerSortMaps`): by the collection they
+/// are in; objects also wherever they are last. Two numbers each: plain, and under their parent.
+#[derive(Default)]
+struct SortPlaces {
+    objects: HashMap<(Ptr, Ptr), [i32; 2]>,
+    anywhere: HashMap<Ptr, [i32; 2]>,
+    collections: HashMap<(Ptr, Ptr), i32>,
+}
+
 /// What a tree shows of what is active (`TreeViewContext`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Active {
@@ -594,6 +609,95 @@ impl Build<'_, '_> {
         }
     }
 
+    /// `map_all_objects_to_collection`, and what `BKE_collection_child_find` answers.
+    fn sort_places(&self, scene: DataPtr) -> SortPlaces {
+        let mut out = SortPlaces::default();
+        let Ok(s) = self.main.dna::<dna::Scene>(scene) else { return out };
+        let mut todo: Vec<DataPtr> = self.follow(scene, s.master_collection).into_iter().collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(c) = todo.pop() {
+            let Ok(collection) = self.main.dna::<dna::Collection>(c).copied() else { continue };
+            if !seen.insert(c.addr) {
+                continue;
+            }
+            for o in list_items(self.main, c, &collection.gobject) {
+                let Ok(o) = self.main.dna::<dna::CollectionObject>(o) else { continue };
+                out.objects.insert((c.addr, o.ob), [o.sort_index, o.parented_sort_index]);
+                out.anywhere.insert(o.ob, [o.sort_index, o.parented_sort_index]);
+            }
+            for child in list_items(self.main, c, &collection.children) {
+                let Ok(l) = self.main.dna::<dna::CollectionChild>(child) else { continue };
+                out.collections.insert((c.addr, l.collection), l.sort_index);
+                todo.extend(self.follow(child, l.collection));
+            }
+        }
+        out
+    }
+
+    /// The collection an element stands for (`outliner_collection_from_tree_element`).
+    fn collection_of(&self, at: usize) -> Option<Ptr> {
+        let e = self.tree.elements.get(at)?;
+        match e.kind {
+            kind::LAYER_COLLECTION | kind::VIEW_COLLECTION_BASE => {
+                self.main.dna::<dna::LayerCollection>(e.direct?).ok().map(|l| l.collection)
+            }
+            _ => None,
+        }
+    }
+
+    /// `outliner_sort_custom`: by the numbers things got by being dragged, then by name. The
+    /// original also numbers them anew here; ours do when something is dragged.
+    fn sort_custom(&mut self, parent: Option<usize>, places: &SortPlaces) {
+        let mut list = match parent {
+            Some(p) => self.tree.elements.get(p).map(|e| e.children.clone()).unwrap_or_default(),
+            None => self.tree.roots.clone(),
+        };
+        // The nearest collection above, and whether these hang under an object.
+        let mut above = parent;
+        let mut collection = None;
+        while let Some(p) = above.filter(|_| collection.is_none()) {
+            collection = self.collection_of(p);
+            above = self.tree.elements.get(p).and_then(|e| e.parent);
+        }
+        let of_object =
+            |i: usize| self.tree.elements.get(i).is_some_and(|e| e.kind == kind::SOME_ID && e.code == OBJECT);
+        let parented = parent.is_some_and(|p| self.collection_of(p).is_none() && of_object(p));
+        if let Some(collection) = collection {
+            let place = |i: usize| -> i32 {
+                let found = if of_object(i) {
+                    self.tree.elements.get(i).and_then(|e| e.id).and_then(|ob| {
+                        let at = places.objects.get(&(collection, ob.addr)).or_else(|| places.anywhere.get(&ob.addr));
+                        at.map(|[plain, under]| if parented { *under } else { *plain })
+                    })
+                } else {
+                    self.collection_of(i).and_then(|c| places.collections.get(&(collection, c)).copied())
+                };
+                found.filter(|n| *n >= 0).unwrap_or(i32::MAX)
+            };
+            let name = |i: usize| self.tree.elements.get(i).map_or("", |e| e.name.as_str());
+            let outside = |i: usize| self.tree.elements.get(i).is_some_and(|e| e.outside);
+            let sorts = |i: usize| of_object(i) || self.collection_of(i).is_some();
+            list.sort_by(|&a, &b| {
+                if !sorts(a) || !sorts(b) {
+                    return Ordering::Equal;
+                }
+                place(a).cmp(&place(b)).then_with(|| match (of_object(a), of_object(b)) {
+                    (true, true) => outside(a).cmp(&outside(b)).then_with(|| strcasecmp_natural(name(a), name(b))),
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    (false, false) => strcasecmp_natural(name(a), name(b)),
+                })
+            });
+        }
+        for c in list.clone() {
+            self.sort_custom(Some(c), places);
+        }
+        match parent.and_then(|p| self.tree.elements.get_mut(p)) {
+            Some(e) => e.children = list,
+            None => self.tree.roots = list,
+        }
+    }
+
     /// `outliner_sync_selection`: lines of selected objects are marked.
     fn sync_selection(&mut self) {
         let active = self.tree.active.object;
@@ -648,9 +752,13 @@ impl Tree {
             }
             b.view_layer(scene, layer, Some(te));
         }
-        // `SO_SORT_ALPHA`; an order of one's own comes with dragging.
-        if space.sort_method == 1 {
-            b.sort(None);
+        match space.sort_method {
+            sort_method::ALPHA => b.sort(None),
+            sort_method::CUSTOM => {
+                let places = b.sort_places(scene);
+                b.sort_custom(None, &places);
+            }
+            _ => {}
         }
         b.sync_selection();
         Some(b.tree)
