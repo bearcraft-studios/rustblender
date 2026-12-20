@@ -19,7 +19,11 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- topology OUT.json FILE.blend...
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curvefile OUT.blend
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curves FILE.blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- legacyfile OUT.blend
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- legacy FILE.blend OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- text FONT.ttf OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- neighbors OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- domains FILE.blend OUT.json
 
 `math`: {"checks": {function: [[inputs...], [outputs...], ...]}}, every number one Blender's own
 float, written with nine digits (enough to get the same float back). An empty output is "no answer".
@@ -39,15 +43,21 @@ bytes and once in floats, as the hexadecimal bytes of the pixels.
 `curvefile`: a file of curves of every type and setting, for `curves`; save it like `ngons`.
 `curves`: their evaluated points with every attribute, directions, lengths and even places along them,
 what their handles become when they follow from the points, and the curves turned around.
+`legacyfile`: curve and surface objects with every setting, for `legacy`; save it like `ngons`.
+`legacy`: the meshes they make, as hashes.
+`neighbors`: what is near each point of a few sets.
+`domains`: attributes of every type moved between the parts of the meshes of `ngons`.
 `text`: text objects with the font of `make_test_font.py` and settings of all kinds, as splines.
 `topology`: what uses what in the meshes of files, from the topology nodes of geometry nodes, and what
 hiding in the paint modes passes on.
 """
 
+import array as arrays
 import json
 import math
 import random
 import shutil
+import struct
 import sys
 import tempfile
 
@@ -710,6 +720,113 @@ def domain_checks(me):
     return out
 
 
+def every_type_checks(path):
+    """Attributes of all types moved from each domain to each other one. What is stored is made from the element's
+    number; the test makes the same. Only hashes of what they become."""
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+
+    def single(i, k):
+        return (i * 7 + k * k * 5 + k * i * 3) % 23 / 3 - 3.5
+
+    def turn(i):
+        q = [single(i, k) for k in range(4)]
+        length = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+        return [x / length for x in q]
+
+    values = {
+        "BOOLEAN": lambda i: [i * 5 % 7 < 4], "INT8": lambda i: [i * i * 3 % 251 - 125],
+        "INT16_2D": lambda i: [(i * 7919 + k * 3331) % 60001 - 30000 for k in range(2)],
+        "INT": lambda i: [i * 104729 % 1999993 - 999999],
+        "INT32_2D": lambda i: [(i * 1500450271 + k * 32452843) % 2000000011 - 1000000005 for k in range(2)],
+        "FLOAT": lambda i: [single(i, 0)], "FLOAT2": lambda i: [single(i, k) for k in range(2)],
+        "FLOAT_VECTOR": lambda i: [single(i, k) for k in range(3)],
+        "FLOAT4X4": lambda i: [single(i, k) if k % 4 < 3 else float(k == 15) for k in range(16)],
+        "BYTE_COLOR": lambda i: [(i * 37 + k * 11) % 256 / 255 for k in range(4)],
+        "FLOAT_COLOR": lambda i: [single(i, k) for k in range(4)], "QUATERNION": turn,
+    }
+    out = {}
+    for name in ("bumpy", "odd"):
+        me = bpy.data.meshes[name]
+        ob = next(o for o in bpy.data.objects if o.data == me)
+        sizes = dict(zip(DOMAINS, [len(me.vertices), len(me.edges), len(me.polygons), len(me.loops)]))
+        for kind, value in values.items():
+            prop = {"FLOAT_VECTOR": "vector", "FLOAT2": "vector", "BYTE_COLOR": "color_srgb", "FLOAT_COLOR": "color"}
+            prop = prop.get(kind, "value")
+            for source, target in [(a, b) for a in DOMAINS for b in DOMAINS if a != b]:
+                a = me.attributes.new("moved", kind, source)
+                a.data.foreach_set(prop, [x for i in range(sizes[source]) for x in value(i)])
+                me.attributes.active = a
+                with bpy.context.temp_override(object=ob, active_object=ob):
+                    bpy.ops.geometry.attribute_convert(mode="GENERIC", domain=target, data_type=kind)
+                a = me.attributes["moved"]
+                assert (a.domain, a.data_type) == (target, kind)
+                got = [0 if "INT" in kind or kind == "BOOLEAN" else 0.0] * (sizes[target] * len(value(0)))
+                a.data.foreach_get(prop, got)
+                if kind == "BYTE_COLOR":
+                    got = [round(x * 255) for x in got]
+                elif "FLOAT" in kind or kind == "QUATERNION":
+                    got = struct.unpack(f"<{len(got)}I", struct.pack(f"<{len(got)}f", *got))
+                out[f"{name} {kind} {source} {target}"] = [len(got), fnv(int(x) for x in got)]
+                me.attributes.remove(a)
+    return {"moved": out}
+
+
+def neighbor_checks():
+    """What geometry nodes find near each point of a few sets: the nearest other one, the cluster each is in, and
+    which are left when points are merged. The test makes the same points."""
+    out = {}
+    for name, (count, distance, place) in {
+        "scattered": (20000, 0.4, lambda i, k: (i * 7919 + k * k * 31 + k * i * 104729) % 20011 / 997),
+        "grid": (32000, 0.3, lambda i, k: [i % 40, i // 40 % 40, i // 1600][k] * 0.25),
+        "heaps": (12000, 0.05, lambda i, k: i * (k + 3) % 60 * 1.5 + i * i * (k + 7) % 977 / 1954),
+        "line": (9000, 0.011, lambda i, k: 0.5 if k else i * 37 % 4500 / 100),
+        "one place": (300, 0.1, lambda i, k: 2.0),
+        "few": (40, 3.0, lambda i, k: (i * i * 13 + k * 29) % 41 / 4),
+    }.items():
+        me = bpy.data.meshes.new(name)
+        me.from_pydata([[place(i, k) for k in range(3)] for i in range(count)], [], [])
+        ob = bpy.data.objects.new(name, me)
+        bpy.context.scene.collection.objects.link(ob)
+        tree = bpy.data.node_groups.new("n", "GeometryNodeTree")
+        for way in ("INPUT", "OUTPUT"):
+            tree.interface.new_socket("Geometry", in_out=way, socket_type="NodeSocketGeometry")
+        nodes, links = tree.nodes, tree.links
+        last = nodes.new("NodeGroupInput").outputs[0]
+        to_points = nodes.new("GeometryNodeMeshToPoints")
+        links.new(last, to_points.inputs["Mesh"])
+        last = to_points.outputs[0]
+        cluster = nodes.new("GeometryNodeClusterByDistance")
+        next(s for s in cluster.inputs if s.name == "Distance").default_value = distance
+        index = nodes.new("GeometryNodeInputIndex")
+        values = {"index": index.outputs[0], "nearest": nodes.new("GeometryNodeIndexOfNearest").outputs["Index"],
+                  "cluster": cluster.outputs[0]}
+        for key, value in values.items():
+            store = nodes.new("GeometryNodeStoreNamedAttribute")
+            store.data_type, store.inputs["Name"].default_value = "INT", key
+            links.new(last, store.inputs["Geometry"])
+            links.new(value, next(s for s in store.inputs if s.enabled and s.name == "Value"))
+            last = store.outputs[0]
+        merge, set_id = nodes.new("GeometryNodeMergeByDistance"), nodes.new("GeometryNodeSetID")
+        links.new(last, set_id.inputs["Geometry"])
+        links.new(index.outputs[0], set_id.inputs["ID"])
+        links.new(set_id.outputs[0], merge.inputs["Geometry"])
+        next(s for s in merge.inputs if s.name == "Distance").default_value = distance
+        links.new(merge.outputs[0], nodes.new("NodeGroupOutput").inputs[0])
+
+        def ints(key):
+            geometry = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).evaluated_geometry()
+            return read(geometry.pointcloud, key)
+
+        ob.modifiers.new("n", "NODES").node_group = tree
+        bpy.context.view_layer.update()
+        left = sorted(ints("id"))
+        links.new(last, next(n for n in nodes if n.bl_idname == "NodeGroupOutput").inputs[0])
+        bpy.context.view_layer.update()
+        out[name] = {"distance": num(distance), "nearest": digest(ints("nearest")), "cluster": digest(ints("cluster")), "left": digest(left)}
+        bpy.data.objects.remove(ob)
+    return {"points": out}
+
+
 def mesh_checks(path):
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     out = {}
@@ -1206,22 +1323,40 @@ def curve_file(path):
     bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
 
 
-def curve_checks(path):
-    import array as arrays
-    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+def read(geometry, name):
+    """The values of an attribute: whole numbers, or the hexadecimal bytes of floats."""
+    a = geometry.attributes[name]
+    member, width, kind = {
+        "BOOLEAN": ("value", 1, "b"), "INT8": ("value", 1, "i"), "INT16_2D": ("value", 2, "i"), "INT": ("value", 1, "i"),
+        "INT32_2D": ("value", 2, "i"), "FLOAT": ("value", 1, "f"), "FLOAT2": ("vector", 2, "f"),
+        "FLOAT_VECTOR": ("vector", 3, "f"), "FLOAT4X4": ("value", 16, "f"), "BYTE_COLOR": ("color_srgb", 4, "f"),
+        "FLOAT_COLOR": ("color", 4, "f"), "QUATERNION": ("value", 4, "f")}[a.data_type]
+    values = arrays.array(kind, [0]) * (len(a.data) * width)
+    a.data.foreach_get(member, values)
+    if kind == "f":
+        return values.tobytes().hex()
+    return list(values)
 
-    def read(geometry, name):
-        a = geometry.attributes[name]
-        member, width, kind = {
-            "BOOLEAN": ("value", 1, "b"), "INT8": ("value", 1, "i"), "INT16_2D": ("value", 2, "i"), "INT": ("value", 1, "i"),
-            "INT32_2D": ("value", 2, "i"), "FLOAT": ("value", 1, "f"), "FLOAT2": ("vector", 2, "f"),
-            "FLOAT_VECTOR": ("vector", 3, "f"), "FLOAT4X4": ("value", 16, "f"), "BYTE_COLOR": ("color_srgb", 4, "f"),
-            "FLOAT_COLOR": ("color", 4, "f"), "QUATERNION": ("value", 4, "f")}[a.data_type]
-        values = arrays.array(kind, [0]) * (len(a.data) * width)
-        a.data.foreach_get(member, values)
-        if kind == "f":
-            return values.tobytes().hex()
-        return list(values)
+
+def digest(values):
+    if isinstance(values, str):
+        values = arrays.array("I", bytes.fromhex(values))
+    return [len(values), fnv(values)]
+
+
+def mesh_digest(me):
+    def ints(items, name, width=1):
+        a = arrays.array("i", [0]) * (len(items) * width)
+        items.foreach_get(name, a)
+        return digest(a)
+    return {"edges": ints(me.edges, "vertices", 2), "faces": ints(me.polygons, "loop_start"),
+            "corner_verts": ints(me.loops, "vertex_index"), "corner_edges": ints(me.loops, "edge_index"),
+            "attributes": {a.name: [a.domain, *digest(read(me, a.name))] for a in me.attributes
+                           if a.name[0] != "." and a.data_type != "FLOAT4X4"}}
+
+
+def curve_checks(path):
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
 
     def run(ob, build):
         tree = bpy.data.node_groups.new("c", "GeometryNodeTree")
@@ -1289,21 +1424,6 @@ def curve_checks(path):
             return node.outputs[0]
         return build
 
-    def digest(values):
-        if isinstance(values, str):
-            values = arrays.array("I", bytes.fromhex(values))
-        return [len(values), fnv(values)]
-
-    def mesh_digest(me):
-        def ints(items, name, width=1):
-            a = arrays.array("i", [0]) * (len(items) * width)
-            items.foreach_get(name, a)
-            return digest(a)
-        return {"edges": ints(me.edges, "vertices", 2), "faces": ints(me.polygons, "loop_start"),
-                "corner_verts": ints(me.loops, "vertex_index"), "corner_edges": ints(me.loops, "edge_index"),
-                "attributes": {a.name: [a.domain, *digest(read(me, a.name))] for a in me.attributes
-                               if a.name[0] != "." and a.data_type != "FLOAT4X4"}}
-
     out = {}
     objects = list(bpy.data.objects)
     for ob in objects:
@@ -1329,6 +1449,126 @@ def curve_checks(path):
             got["meshes"].append([*settings, mesh_digest(geometry.mesh)])
         out[ob.name] = got
     return {"curves": out}
+
+
+def legacy_file(path):
+    """Curve and surface objects with every setting that shapes their meshes."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    r = random.Random(539)
+
+    def linked(name, data):
+        ob = bpy.data.objects.new(name, data)
+        bpy.context.scene.collection.objects.link(ob)
+        return ob
+
+    def pick(usual, low, high):
+        return usual if r.random() < 0.5 else r.uniform(low, high)
+
+    def spline(cu, kind, count, size, middle=(0, 0, 0), round_about=False):
+        """One with points anywhere, or around the middle."""
+        sp = cu.splines.new(kind)
+        points = sp.bezier_points if kind == "BEZIER" else sp.points
+        points.add(count - 1)
+        turn = r.choice([-1, 1]) * 2 * math.pi / count
+        for i, p in enumerate(points):
+            at = [size * math.cos(i * turn), size * math.sin(i * turn), r.uniform(-size, size) / 3] if round_about else [
+                r.uniform(-size, size) for _ in range(3)]
+            at = [a + m for a, m in zip(at, middle)]
+            if i and r.random() < 0.06:
+                at = list(points[i - 1].co)[:3]
+            elif i > 1 and r.random() < 0.08:
+                at = [2 * b - c for b, c in zip(points[i - 1].co[:3], points[i - 2].co[:3])]
+            p.radius, p.tilt = pick(1.0, 0.2, 2), pick(0.0, -3, 3)
+            if kind == "BEZIER":
+                p.co = at
+                p.handle_left, p.handle_right = [[a + r.uniform(-size, size) / 2 for a in at] for _ in range(2)]
+                p.handle_left_type = r.choice(["FREE", "AUTO", "VECTOR", "ALIGNED"])
+                p.handle_right_type = p.handle_left_type if r.random() < 0.7 else r.choice(["FREE", "AUTO", "VECTOR", "ALIGNED"])
+            else:
+                p.co = [*at, pick(1.0, 0.3, 3) if kind == "NURBS" else 1.0]
+        if kind == "NURBS":
+            sp.order_u = r.randint(2, 6)
+            sp.use_endpoint_u, sp.use_bezier_u = r.random() < 0.5, r.random() < 0.3
+        sp.tilt_interpolation, sp.radius_interpolation = [r.choice(["LINEAR", "CARDINAL", "BSPLINE", "EASE"]) for _ in range(2)]
+        sp.use_cyclic_u = round_about or r.random() < 0.4
+        sp.resolution_u, sp.use_smooth = r.choice([1, 2, 3, 5, 12]), r.random() < 0.6
+        return sp
+
+    for name, kinds in [("bevel round", ["BEZIER"]), ("bevel open", ["POLY"]), ("bevel both", ["NURBS", "POLY"]),
+                        ("taper poly", ["POLY"]), ("taper bezier", ["BEZIER"])]:
+        cu = bpy.data.curves.new(name, "CURVE")
+        cu.dimensions = "3D" if name == "bevel both" else "2D"
+        for kind in kinds:
+            sp = spline(cu, kind, 4, 0.3, (0.1, 0, 0), name == "bevel round")
+            sp.use_cyclic_u = name == "bevel round" or kind == "NURBS"
+            if "taper" in name:
+                points = sp.bezier_points if kind == "BEZIER" else sp.points
+                for i, p in enumerate(points):
+                    p.co = [i * 0.7 + 0.1, r.uniform(0.2, 1.5), 0, 1][:len(p.co)]
+        linked(name, cu).scale = (0.7, 1.3, 1.0)
+
+    for case in range(160):
+        name = f"case {case}"
+        cu = bpy.data.curves.new(name, "CURVE")
+        for _ in range(3):
+            cu.materials.append(None)
+        is_flat = r.random() < 0.55
+        for _ in range(r.choice([1, 1, 2, 3, 5])):
+            # Flat ones mostly around one another, and apart.
+            around = is_flat and r.random() < 0.7
+            kind = r.choice(["POLY", "BEZIER", "BEZIER", "NURBS"])
+            count = r.randint(3, 9) if around else r.choice([1, 2, 2, 3, 4, 5, 7])
+            middle = [r.choice([0, 0, 0.2, 2.5]), r.choice([0, 0, 0.1]), 0]
+            sp = spline(cu, kind, count, r.uniform(0.3, 1.5), middle, around)
+            sp.material_index = r.choice([0, 0, 0, 1, 2])
+        cu.dimensions = "2D" if is_flat else "3D"
+        cu.fill_mode = r.choice(["NONE", "FRONT", "BACK", "BOTH", "BOTH", "BOTH"] if is_flat else ["FULL", "FULL", "HALF", "FRONT", "BACK"])
+        cu.fill_solver, cu.fill_rule = r.choice(["SWEEP_LINE", "CDT"]), r.choice(["EVEN_ODD", "NONZERO"])
+        cu.extrude, cu.bevel_depth, cu.offset = pick(0.0, 0.05, 0.5), pick(0.0, 0.02, 0.4), 0.0 if r.random() < 0.7 else r.uniform(-0.2, 0.2)
+        cu.bevel_resolution = r.choice([0, 0, 1, 2, 4])
+        if r.random() < 0.25:
+            cu.bevel_mode = "OBJECT"
+            cu.bevel_object = bpy.data.objects[r.choice(["bevel round", "bevel open", "bevel both"])]
+        if r.random() < 0.25:
+            cu.taper_object = bpy.data.objects[r.choice(["taper poly", "taper bezier"])]
+            cu.taper_radius_mode, cu.use_map_taper = r.choice(["OVERRIDE", "MULTIPLY", "ADD"]), r.random() < 0.5
+        if r.random() < 0.35:
+            cu.bevel_factor_start, cu.bevel_factor_end = pick(0.0, 0, 1), pick(1.0, 0, 1)
+            cu.bevel_factor_mapping_start, cu.bevel_factor_mapping_end = [r.choice(["RESOLUTION", "SEGMENTS", "SPLINE"]) for _ in range(2)]
+        cu.use_fill_caps = r.random() < 0.4
+        cu.twist_mode, cu.twist_smooth = r.choice(["Z_UP", "MINIMUM", "MINIMUM", "TANGENT"]), 0.0 if r.random() < 0.7 else r.uniform(0.1, 3)
+        cu.use_radius = r.random() < 0.8
+        linked(name, cu)
+
+    adds = [bpy.ops.surface.primitive_nurbs_surface_surface_add, bpy.ops.surface.primitive_nurbs_surface_torus_add,
+            bpy.ops.surface.primitive_nurbs_surface_sphere_add, bpy.ops.surface.primitive_nurbs_surface_cylinder_add,
+            bpy.ops.surface.primitive_nurbs_surface_circle_add, bpy.ops.surface.primitive_nurbs_surface_curve_add]
+    for case in range(36):
+        adds[case % 6]()
+        ob = bpy.context.object
+        ob.name = ob.data.name = f"surface {case}"
+        for sp in ob.data.splines:
+            for p in sp.points:
+                p.co = [*[x + r.uniform(-0.2, 0.2) for x in p.co[:3]], p.co[3] if case < 12 else pick(1.0, 0.3, 3)]
+            sp.resolution_u, sp.resolution_v = r.randint(1, 6), r.randint(1, 6)
+            sp.order_u, sp.order_v = r.randint(2, 5), r.randint(2, 5)
+            sp.use_cyclic_u, sp.use_cyclic_v = r.random() < 0.4, r.random() < 0.4
+            sp.use_endpoint_u, sp.use_endpoint_v = r.random() < 0.5, r.random() < 0.5
+            sp.use_smooth = r.random() < 0.6
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
+
+
+def legacy_checks(path):
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    out = {}
+    for ob in bpy.data.objects:
+        cu = ob.data
+        evaluated = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        me = evaluated.to_mesh()
+        out[ob.name] = {"objects": [o.name if o else None for o in (cu.bevel_object, cu.taper_object)],
+                        "scale": [num(x) for x in ob.scale], "size": [len(me.vertices), len(me.polygons)], **mesh_digest(me)}
+        evaluated.to_mesh_clear()
+    return {"meshes": out}
 
 
 def topology_checks(paths):
@@ -1425,7 +1665,7 @@ def topology_checks(paths):
 
 
 def text_checks(font_path):
-    r = random.Random(541)
+    r, shapes = random.Random(541), random.Random(542)
     font = bpy.data.fonts.load(font_path)
     words = ["Text", "a-b", "Wide", "e\u0301te\u0301", "\u00e9", "x", "lines", "of", "many", "different", "lengths", "go", "here-and-there",
              "q\u0316", "0123", "\u00df\u03b1"]
@@ -1483,7 +1723,21 @@ def text_checks(font_path):
             splines.append([s.type, s.character_index, s.material_index, int(s.use_cyclic_u), int(s.use_smooth), len(points),
                             fnv(places), fnv(types)])
         ob.to_curve_clear()
+        # The same text as a mesh.
+        shape = lambda usual, low, high: usual if shapes.random() < 0.5 else single(shapes.uniform(low, high))
+        cu.extrude, cu.bevel_depth, cu.offset = shape(0.0, 0.01, 0.3), shape(0.0, 0.01, 0.1), shape(0.0, -0.02, 0.02)
+        cu.bevel_resolution, cu.resolution_u = shapes.choice([0, 1, 3]), shapes.choice([1, 2, 4])
+        cu.fill_mode = shapes.choice(["NONE", "FRONT", "BACK", "BOTH", "BOTH"])
+        cu.fill_solver, cu.fill_rule = shapes.choice(["SWEEP_LINE", "CDT"]), shapes.choice(["EVEN_ODD", "NONZERO"])
+        bpy.context.view_layer.update()
+        evaluated = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        mesh = mesh_digest(evaluated.to_mesh())
+        evaluated.to_mesh_clear()
         cases.append({
+            "mesh": mesh,
+            "shape": [num(cu.extrude), num(cu.bevel_depth), num(cu.offset)],
+            "counts": [cu.bevel_resolution, cu.resolution_u, {"NONE": 0, "FRONT": 2, "BACK": 4, "BOTH": 6}[cu.fill_mode],
+                       ["SWEEP_LINE", "CDT"].index(cu.fill_solver), ["EVEN_ODD", "NONZERO"].index(cu.fill_rule)],
             "body": [ord(c) for c in cu.body],
             "format": [[f.use_bold | f.use_italic << 1 | f.use_underline << 2 | f.use_small_caps << 4, num(f.kerning), f.material_index]
                        for f in cu.body_format],
@@ -1501,13 +1755,14 @@ def text_checks(font_path):
 
 
 argv = sys.argv[sys.argv.index("--") + 1:]
-if argv[0] in ("ngons", "curvefile"):
-    (ngon_file if argv[0] == "ngons" else curve_file)(argv[1])
+if argv[0] in ("ngons", "curvefile", "legacyfile"):
+    {"ngons": ngon_file, "curvefile": curve_file, "legacyfile": legacy_file}[argv[0]](argv[1])
 else:
     result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
               "measures": lambda: measure_checks(argv[1]), "validate": validate_checks,
               "blend": blend_checks, "timecodes": timecode_checks, "curves": lambda: curve_checks(argv[1]),
-              "text": lambda: text_checks(argv[1]), "topology": lambda: topology_checks(argv[2:]),
+              "text": lambda: text_checks(argv[1]), "domains": lambda: every_type_checks(argv[1]),
+              "legacy": lambda: legacy_checks(argv[1]), "neighbors": neighbor_checks, "topology": lambda: topology_checks(argv[2:]),
               "booleans": boolean_checks, "delaunay": delaunay_checks,
               "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)
