@@ -6,9 +6,15 @@
 //! struct-of-arrays form, objects and their transforms, what a scene shows in the viewport, and
 //! the viewport's saved view, all read from a [`blenloader::BlendFile`].
 
+pub mod anim_enums;
 pub mod attribute_storage;
 pub mod camera;
+pub mod curve;
 pub mod customdata;
+pub mod fcurve;
+pub mod fcurve_driver;
+pub mod fmodifier;
+pub mod id_read;
 pub mod material;
 pub mod mesh;
 pub mod mesh_attributes;
@@ -19,6 +25,7 @@ pub mod mesh_tessellate;
 pub mod object;
 pub mod scene;
 pub mod threading;
+mod until_blenlib;
 pub mod view3d;
 
 pub use mesh::Mesh;
