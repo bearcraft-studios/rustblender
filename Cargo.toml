@@ -5,6 +5,7 @@ members = [
     "crates/makesdna",
     "crates/dna",
     "crates/blenloader",
+    "crates/rna",
     "crates/blenkernel",
     "crates/animrig",
     "crates/gpu",
@@ -43,6 +44,7 @@ blenlib = { package = "blendercraft-blenlib", path = "crates/blenlib" }
 makesdna = { package = "blendercraft-makesdna", path = "crates/makesdna" }
 dna = { package = "blendercraft-dna", path = "crates/dna" }
 blenloader = { package = "blendercraft-blenloader", path = "crates/blenloader" }
+rna = { package = "blendercraft-rna", path = "crates/rna" }
 blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
 animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
 gpu = { package = "blendercraft-gpu", path = "crates/gpu" }

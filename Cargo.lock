@@ -292,6 +292,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-rna"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "blendercraft-makesdna",
+ "bytemuck",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
 name = "blendercraft-windowmanager"
 version = "0.0.1"
 dependencies = [

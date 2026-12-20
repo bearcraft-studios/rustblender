@@ -1,0 +1,261 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from PointerRNA, CollectionPropertyIterator and ParameterList of
+// source/blender/makesrna/RNA_types.hh (v5.3.1) and the pointer functions of
+// source/blender/makesrna/intern/rna_access.cc.
+
+//! Pointers to data with their type, and the context properties are read and written in.
+
+use crate::callbacks::{Res, RnaError};
+use crate::data::{DataPtr, RnaData};
+use crate::internal_types::{BlenderRna, FuncId, PropId, StructId};
+use crate::types::EnumPropertyItem;
+use dna::DnaStruct;
+use std::sync::Arc;
+
+/// What a [`PointerRna`] points at.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Data {
+    #[default]
+    Null,
+    /// A DNA struct (or an ID property).
+    Dna(DataPtr),
+    /// All the data (`Main *`).
+    Main,
+    /// A struct type, property or function: what `bl_rna` gives.
+    Struct(StructId),
+    Prop(PropId),
+    Func(FuncId),
+    EnumItem(Arc<EnumPropertyItem>),
+    /// The RNA itself (`BlenderRNA *`).
+    BlenderRna,
+}
+
+/// A property of a struct, or an ID property used as one (`PropertyRNA *`, which the original
+/// tells apart by a magic number).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PropRef {
+    Rna(PropId),
+    /// The address of an `IDProperty`.
+    Id(DataPtr),
+}
+
+impl From<PropId> for PropRef {
+    fn from(p: PropId) -> PropRef {
+        PropRef::Rna(p)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AncestorPointerRna {
+    pub type_: StructId,
+    pub data: Data,
+}
+
+/// Some data, its type and the ID owning it (`PointerRNA`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PointerRna {
+    pub owner_id: Option<DataPtr>,
+    pub type_: Option<StructId>,
+    pub data: Data,
+    /// The data it was reached through, the closest last.
+    pub ancestors: Vec<AncestorPointerRna>,
+}
+
+impl PointerRna {
+    /// `RNA_pointer_create_discrete`, without refining the type ([`Rna::pointer_create`] does).
+    #[must_use]
+    pub fn new(owner_id: Option<DataPtr>, type_: StructId, data: Data) -> PointerRna {
+        PointerRna { owner_id, type_: Some(type_), data, ancestors: Vec::new() }
+    }
+
+    #[must_use]
+    pub fn is_null(&self) -> bool {
+        self.data == Data::Null
+    }
+
+    /// The DNA data pointed at.
+    pub fn dna(&self) -> Res<DataPtr> {
+        if let Data::Dna(at) = self.data { Ok(at) } else { Err(RnaError::NoData) }
+    }
+
+    /// `PointerRNA::parent`.
+    #[must_use]
+    pub fn parent(&self) -> PointerRna {
+        match self.ancestors.last() {
+            Some(a) => PointerRna::new(self.owner_id, a.type_, a.data.clone()),
+            None => PointerRna::default(),
+        }
+    }
+}
+
+/// Decides whether an item of a collection is left out (`IteratorSkipFunc`).
+pub type IteratorSkip = fn(&Rna, &CollectionPropertyIterator, DataPtr) -> bool;
+
+/// The state of going through a collection.
+#[derive(Clone, Debug, Default)]
+pub enum IterState {
+    #[default]
+    None,
+    /// `rna_iterator_array_*`: `at` is the current element.
+    Array { at: DataPtr, index: i32, length: i32, itemsize: u32, skip: Option<IteratorSkip> },
+    /// `rna_iterator_listbase_*`.
+    ListBase { link: Option<DataPtr>, flag: i32, skip: Option<IteratorSkip> },
+    /// `CountIterator`.
+    Count { item: i32 },
+    /// Items gathered beforehand.
+    Items { items: Arc<[PointerRna]>, index: usize },
+}
+
+/// A collection's current item (`CollectionPropertyIterator`).
+#[derive(Clone, Debug)]
+pub struct CollectionPropertyIterator {
+    pub parent: PointerRna,
+    pub prop: PropRef,
+    pub internal: IterState,
+    pub idprop: bool,
+    /// The level of the struct whose properties are listed, for properties of properties.
+    pub level: i32,
+    pub ptr: PointerRna,
+    pub valid: bool,
+}
+
+/// The value of a parameter of a function call.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Value {
+    #[default]
+    None,
+    Bool(bool),
+    Int(i32),
+    Float(f32),
+    String(Vec<u8>),
+    Pointer(PointerRna),
+    Collection(Vec<PointerRna>),
+    BoolArray(Vec<bool>),
+    IntArray(Vec<i32>),
+    FloatArray(Vec<f32>),
+}
+
+/// The parameters of a function call, in order, with its outputs (`ParameterList`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParameterList {
+    pub func: FuncId,
+    pub values: Vec<(PropId, Value)>,
+}
+
+/// What changing a property asks of the rest of the program; the window manager and the
+/// dependency graph take these from [`Rna::events`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum UpdateEvent {
+    /// `WM_main_add_notifier(type, id)`.
+    Notifier { type_: i32, id: Option<DataPtr> },
+    /// `DEG_id_tag_update(id, flags)`.
+    IdTagUpdate { id: DataPtr, flags: i32 },
+    /// `DEG_relations_tag_update(bmain)`.
+    RelationsTagUpdate,
+}
+
+/// `eReportType`, for the messages callbacks leave.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReportType {
+    Info,
+    Warning,
+    Error,
+}
+
+enum MainRef<'a> {
+    None,
+    Shared(&'a dyn RnaData),
+    Exclusive(&'a mut dyn RnaData),
+}
+
+/// The definitions and the data, for reading and writing properties.
+///
+/// What the original's callbacks take as `Main *`, `bContext *` and `ReportList *` is here.
+/// A context made with [`Rna::new`] only reads: every write fails with [`RnaError::ReadOnly`].
+pub struct Rna<'a> {
+    pub brna: &'a BlenderRna,
+    main: MainRef<'a>,
+    /// The active scene (`CTX_data_scene`).
+    pub scene: Option<DataPtr>,
+    pub events: Vec<UpdateEvent>,
+    pub reports: Vec<(ReportType, String)>,
+}
+
+impl<'a> Rna<'a> {
+    /// For reading.
+    #[must_use]
+    pub fn new(brna: &'a BlenderRna, main: &'a dyn RnaData) -> Rna<'a> {
+        Rna { brna, main: MainRef::Shared(main), scene: None, events: Vec::new(), reports: Vec::new() }
+    }
+
+    /// For reading and writing.
+    #[must_use]
+    pub fn new_mut(brna: &'a BlenderRna, main: &'a mut dyn RnaData) -> Rna<'a> {
+        Rna { brna, main: MainRef::Exclusive(main), scene: None, events: Vec::new(), reports: Vec::new() }
+    }
+
+    /// Without any data: definitions only.
+    #[must_use]
+    pub fn definitions(brna: &'a BlenderRna) -> Rna<'a> {
+        Rna { brna, main: MainRef::None, scene: None, events: Vec::new(), reports: Vec::new() }
+    }
+
+    pub fn main(&self) -> Res<&dyn RnaData> {
+        match &self.main {
+            MainRef::None => Err(RnaError::NoData),
+            MainRef::Shared(m) => Ok(*m),
+            MainRef::Exclusive(m) => Ok(&**m),
+        }
+    }
+
+    pub fn main_mut(&mut self) -> Res<&mut dyn RnaData> {
+        match &mut self.main {
+            MainRef::None => Err(RnaError::NoData),
+            MainRef::Shared(_) => Err(RnaError::ReadOnly),
+            MainRef::Exclusive(m) => Ok(&mut **m),
+        }
+    }
+
+    /// The DNA struct a pointer is at.
+    pub fn dna<T: DnaStruct>(&self, ptr: &PointerRna) -> Res<&T> {
+        self.main()?.dna(ptr.dna()?)
+    }
+
+    pub fn dna_mut<T: DnaStruct>(&mut self, ptr: &PointerRna) -> Res<&mut T> {
+        let at = ptr.dna()?;
+        self.main_mut()?.dna_mut(at)
+    }
+
+    /// The ID owning the pointer's data, as its DNA struct.
+    pub fn id<T: DnaStruct>(&self, ptr: &PointerRna) -> Res<&T> {
+        self.main()?.dna(ptr.owner_id.ok_or(RnaError::NoData)?)
+    }
+
+    pub fn id_mut<T: DnaStruct>(&mut self, ptr: &PointerRna) -> Res<&mut T> {
+        let at = ptr.owner_id.ok_or(RnaError::NoData)?;
+        self.main_mut()?.dna_mut(at)
+    }
+
+    pub fn report(&mut self, type_: ReportType, message: impl Into<String>) {
+        self.reports.push((type_, message.into()));
+    }
+
+    /// `WM_main_add_notifier`.
+    pub fn add_notifier(&mut self, type_: i32, id: Option<DataPtr>) {
+        self.events.push(UpdateEvent::Notifier { type_, id });
+    }
+
+    /// `DEG_id_tag_update`.
+    pub fn id_tag_update(&mut self, id: DataPtr, flags: i32) {
+        self.events.push(UpdateEvent::IdTagUpdate { id, flags });
+    }
+
+    /// `DEG_relations_tag_update`.
+    pub fn relations_tag_update(&mut self) {
+        self.events.push(UpdateEvent::RelationsTagUpdate);
+    }
+}

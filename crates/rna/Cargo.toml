@@ -1,0 +1,21 @@
+[package]
+name = "blendercraft-rna"
+description = "Blender's RNA in Rust: the property system the interface, Python, animation paths, overrides and keymaps go through (port of source/blender/makesrna: rna_define.cc, makesrna.cc, rna_access.cc, rna_path.cc)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "rna"
+
+[dependencies]
+dna.workspace = true
+makesdna.workspace = true
+blenloader.workspace = true
+bytemuck.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
