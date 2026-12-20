@@ -232,7 +232,7 @@ fn picked(items: &[EnumPropertyItem], values: &[i32]) -> Vec<EnumPropertyItem> {
     values.iter().filter_map(|v| items.iter().find(|i| i.value == *v)).cloned().collect()
 }
 
-const SEPARATOR: EnumPropertyItem = item(0, "", 0, "", "");
+const SEPARATOR: EnumPropertyItem = rna::item_opt(0, "", 0, None, None);
 
 /// `rna_DataTransferModifier_mix_mode_itemf`, with `BKE_object_data_transfer_get_dttypes_capacity`.
 fn mix_modes(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {

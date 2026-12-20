@@ -49,7 +49,7 @@ fn owned(value: i32, identifier: &str, name: &str, icon: i32) -> EnumPropertyIte
     }
 }
 
-const SEPARATOR: EnumPropertyItem = item(0, "", 0, "", "");
+const SEPARATOR: EnumPropertyItem = rna::item_opt(0, "", 0, None, None);
 
 /// The render engines (`R_engines`): identifier, name, and whether they draw the 3D view. Cycles
 /// isn't ported.
@@ -528,6 +528,10 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_RenderSettings_multiple_engines_get", Func::BoolGet(|_, _| Ok(ENGINES.len() > 1))),
     // Only Cycles has it (`RE_USE_SPHERICAL_STEREO`).
     ("rna_RenderSettings_use_spherical_stereo_get", Func::BoolGet(|_, _| Ok(false))),
+    // No project is open: opening one isn't ported yet.
+    ("rna_Main_blender_project_get", Func::PointerGet(|_, _| Ok(PointerRna::default()))),
+    // No keys are set up yet, as in background mode.
+    ("rna_WindowManager_default_keyconfig_get", Func::PointerGet(|_, _| Ok(PointerRna::default()))),
     ("rna_Context_manager_get", Func::PointerGet(|r, _| id_or_none(r, context(r)?.window_manager))),
     ("rna_Context_workspace_get", Func::PointerGet(|r, _| id_or_none(r, context(r)?.workspace))),
     ("rna_Context_screen_get", Func::PointerGet(|r, _| id_or_none(r, context(r)?.screen))),
