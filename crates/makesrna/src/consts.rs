@@ -818,6 +818,7 @@ pub const CU_FRONT: i32 = 2;
 pub const CU_MAP_TAPER: i32 = 32768;
 pub const CU_NURBS: i32 = 4;
 pub const CU_NURB_BEZIER: i32 = 4;
+pub const CU_NURB_CUSTOM: i32 = 8;
 pub const CU_NURB_CYCLIC: i32 = 1;
 pub const CU_NURB_ENDPOINT: i32 = 2;
 pub const CU_OVERFLOW_NONE: i32 = 0;

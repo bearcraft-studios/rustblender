@@ -323,7 +323,8 @@ impl Curve {
 }
 
 /// `calcknots`.
-fn calcknots(pnts: usize, order: usize, flag: i16, knot_count: usize) -> Vec<f32> {
+#[must_use]
+pub fn calcknots(pnts: usize, order: usize, flag: i16, knot_count: usize) -> Vec<f32> {
     let (cyclic, bezier) = (flag & CU_NURB_CYCLIC != 0, flag & CU_NURB_BEZIER != 0);
     let end_point = flag & CU_NURB_ENDPOINT != 0;
     if pnts == 0 || order == 0 {
