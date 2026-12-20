@@ -1,0 +1,30 @@
+{
+ "blender_version": [
+  5,
+  3,
+  1
+ ],
+ "meshes": {
+  "CustomMonkey": {
+   "first": 0,
+   "corners": 2904,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "MixedSphere": {
+   "first": 2904,
+   "corners": 672,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "SharpCube": {
+   "first": 3576,
+   "corners": 36,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  }
+ }
+}

@@ -1,0 +1,196 @@
+{
+ "width": 240,
+ "height": 135,
+ "base": {
+  "render.hair_type": "STRIP",
+  "display.render_aa": "OFF",
+  "display.shading.light": "STUDIO",
+  "display.shading.studio_light": "Default",
+  "display.shading.color_type": "MATERIAL",
+  "display.shading.single_color": [
+   0.8,
+   0.8,
+   0.8
+  ],
+  "display.shading.show_object_outline": false,
+  "display.shading.show_shadows": false,
+  "display.shading.show_cavity": false,
+  "display.shading.show_specular_highlight": true,
+  "display.shading.show_backface_culling": false,
+  "display.shading.show_xray": false,
+  "display.shading.use_dof": false,
+  "display.shading.use_world_space_lighting": false
+ },
+ "modes": {
+  "aa_11": {
+   "display.render_aa": "11"
+  },
+  "aa_16": {
+   "display.render_aa": "16"
+  },
+  "aa_32": {
+   "display.render_aa": "32"
+  },
+  "aa_5": {
+   "display.render_aa": "5"
+  },
+  "aa_8": {
+   "display.render_aa": "8"
+  },
+  "aa_fxaa": {
+   "display.render_aa": "FXAA"
+  },
+  "cavity_both": {
+   "display.shading.show_cavity": true,
+   "display.shading.cavity_type": "BOTH",
+   "display.shading.cavity_ridge_factor": 2.0,
+   "display.shading.cavity_valley_factor": 1.5,
+   "display.shading.curvature_ridge_factor": 1.6,
+   "display.shading.curvature_valley_factor": 1.4
+  },
+  "cavity_screen": {
+   "display.shading.show_cavity": true,
+   "display.shading.cavity_type": "SCREEN"
+  },
+  "cavity_world": {
+   "display.shading.show_cavity": true,
+   "display.shading.cavity_type": "WORLD"
+  },
+  "color_object": {
+   "display.shading.color_type": "OBJECT"
+  },
+  "color_random": {
+   "display.shading.color_type": "RANDOM"
+  },
+  "color_single": {
+   "display.shading.color_type": "SINGLE",
+   "display.shading.single_color": [
+    0.3,
+    0.5,
+    0.7
+   ]
+  },
+  "color_texture": {
+   "display.shading.color_type": "TEXTURE"
+  },
+  "color_vertex": {
+   "display.shading.color_type": "VERTEX"
+  },
+  "culling": {
+   "display.shading.show_backface_culling": true
+  },
+  "culling_shadow": {
+   "display.shading.show_backface_culling": true,
+   "display.shading.show_shadows": true
+  },
+  "curves_cylinder": {
+   "render.hair_type": "CYLINDER"
+  },
+  "curves_strand": {
+   "render.hair_type": "STRAND"
+  },
+  "curves_xray": {
+   "render.hair_type": "CYLINDER",
+   "display.shading.show_xray": true
+  },
+  "dof": {
+   "display.shading.use_dof": true
+  },
+  "everything": {
+   "display.render_aa": "8",
+   "display.shading.show_shadows": true,
+   "display.shading.show_cavity": true,
+   "display.shading.cavity_type": "BOTH",
+   "display.shading.show_object_outline": true,
+   "display.shading.use_dof": true
+  },
+  "film_transparent": {
+   "render.film_transparent": true,
+   "display.render_aa": "8"
+  },
+  "flat": {
+   "display.shading.light": "FLAT"
+  },
+  "matcap_basic": {
+   "display.shading.light": "MATCAP",
+   "display.shading.studio_light": "basic_dark.exr"
+  },
+  "matcap_clay": {
+   "display.shading.light": "MATCAP",
+   "display.shading.studio_light": "clay_studio.exr"
+  },
+  "matcap_metal": {
+   "display.shading.light": "MATCAP",
+   "display.shading.studio_light": "metal_carpaint.exr"
+  },
+  "matcap_normal": {
+   "display.shading.light": "MATCAP",
+   "display.shading.studio_light": "check_normal+y.exr"
+  },
+  "ortho": {
+   "camera.data.type": "ORTHO",
+   "camera.data.ortho_scale": 9.0
+  },
+  "ortho_shadow_cavity": {
+   "camera.data.type": "ORTHO",
+   "camera.data.ortho_scale": 9.0,
+   "display.shading.show_shadows": true,
+   "display.shading.show_cavity": true,
+   "display.shading.cavity_type": "BOTH"
+  },
+  "outline": {
+   "display.shading.show_object_outline": true,
+   "display.shading.object_outline_color": [
+    0.1,
+    0.0,
+    0.4
+   ]
+  },
+  "shadow": {
+   "display.shading.show_shadows": true,
+   "display.shading.shadow_intensity": 0.6
+  },
+  "shadow_low_sun": {
+   "display.shading.show_shadows": true,
+   "display.shading.shadow_intensity": 0.8,
+   "display.light_direction": [
+    0.7,
+    0.5,
+    0.4
+   ],
+   "display.shadow_shift": 0.1,
+   "display.shadow_focus": 0.3
+  },
+  "studio": {},
+  "studio_no_specular": {
+   "display.shading.show_specular_highlight": false
+  },
+  "studio_outdoor": {
+   "display.shading.studio_light": "outdoor.sl"
+  },
+  "studio_paint": {
+   "display.shading.studio_light": "paint.sl"
+  },
+  "studio_rim": {
+   "display.shading.studio_light": "rim.sl"
+  },
+  "studio_studio": {
+   "display.shading.studio_light": "studio.sl"
+  },
+  "studio_world_space": {
+   "display.shading.use_world_space_lighting": true,
+   "display.shading.studiolight_rotate_z": 0.7
+  },
+  "xray": {
+   "display.shading.show_xray": true,
+   "display.shading.xray_alpha": 0.5
+  },
+  "xray_outline_matcap": {
+   "display.shading.show_xray": true,
+   "display.shading.xray_alpha": 0.3,
+   "display.shading.light": "MATCAP",
+   "display.shading.studio_light": "ceramic_dark.exr",
+   "display.shading.show_object_outline": true
+  }
+ }
+}

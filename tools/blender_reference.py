@@ -8,9 +8,9 @@
     blender -b --factory-startup --python-exit-code 1 --python blender_reference.py -- \
         baselines FILE OUT.json
 
-`render` draws FILE through its scene camera with the solid (Workbench) engine, set up like the
-viewport's solid mode: no anti-aliasing, "Standard" view transform, so the pixels can be compared
-with `blendercraft render FILE --camera`.
+`render` draws FILE through its scene camera with the solid (Workbench) engine and the file's own
+display settings, "Standard" view transform, no dithering, so the pixels can be compared with
+`blendercraft render FILE --camera`. `workbench_reference.py` does it for every solid mode option.
 
 `baselines` times opening FILE, evaluating it, and common mesh operations on its largest mesh,
 and a Workbench render, and writes the numbers (milliseconds) as JSON.
@@ -28,7 +28,7 @@ def setup_solid_render(scene, width, height):
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
-    scene.display.render_aa = "OFF"
+    scene.render.dither_intensity = 0.0
     vs = scene.view_settings
     vs.view_transform = "Standard"
     vs.look = "None"

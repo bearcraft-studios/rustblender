@@ -1,0 +1,93 @@
+{
+ "blender_version": [
+  5,
+  3,
+  1
+ ],
+ "meshes": {
+  "cube": {
+   "first": 0,
+   "corners": 36,
+   "slots": 2,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "cylinder": {
+   "first": 36,
+   "corners": 276,
+   "slots": 1,
+   "color": "Color",
+   "uv": "UVMap"
+  },
+  "glass": {
+   "first": 312,
+   "corners": 36,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "ground": {
+   "first": 348,
+   "corners": 384,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "in front": {
+   "first": 732,
+   "corners": 60,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "loose": {
+   "first": 792,
+   "corners": 0,
+   "slots": 1,
+   "color": null,
+   "uv": null
+  },
+  "monkey": {
+   "first": 792,
+   "corners": 2904,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "no shadow": {
+   "first": 3696,
+   "corners": 240,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "open tube": {
+   "first": 3936,
+   "corners": 96,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "sphere": {
+   "first": 4032,
+   "corners": 1584,
+   "slots": 1,
+   "color": "Color",
+   "uv": "UVMap"
+  },
+  "textured box": {
+   "first": 5616,
+   "corners": 36,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  },
+  "torus": {
+   "first": 5652,
+   "corners": 4608,
+   "slots": 1,
+   "color": null,
+   "uv": "UVMap"
+  }
+ }
+}
