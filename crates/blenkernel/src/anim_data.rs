@@ -67,8 +67,13 @@ impl AnimData {
     pub fn read(block: BlockRef<'_>) -> Option<AnimData> {
         // `IdAdtTemplate`: every ID that can be animated has the pointer right after its `ID`.
         let ptr = block.first()?.ptr("adt")?;
-        let r = IdReader::new(block);
-        let adt = r.one::<dna::AnimData>(Ptr(ptr))?;
+        AnimData::read_dna(&IdReader::new(block), Ptr(ptr))
+    }
+
+    /// The `AnimData` at an address of an ID's data.
+    #[must_use]
+    pub fn read_dna(r: &IdReader<'_>, at: Ptr) -> Option<AnimData> {
+        let adt = r.one::<dna::AnimData>(at)?;
         let overrides = r.list::<dna::AnimOverride>(adt.overrides);
         Some(AnimData {
             action: adt.action,
@@ -77,8 +82,8 @@ impl AnimData {
             tmpact: adt.tmpact,
             tmp_slot_handle: adt.tmp_slot_handle,
             tmp_last_slot_identifier: str_of(&adt.tmp_last_slot_identifier).into_owned(),
-            nla: Nla::read(&r, &adt),
-            drivers: fcurves_read(&r, adt.drivers),
+            nla: Nla::read(r, &adt),
+            drivers: fcurves_read(r, adt.drivers),
             overrides: overrides
                 .iter()
                 .map(|(_, o)| AnimOverride {

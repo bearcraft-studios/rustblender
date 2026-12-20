@@ -1033,6 +1033,17 @@ impl Action {
     pub fn read(block: BlockRef<'_>) -> Option<Action> {
         let act = block.typed_first::<dna::bAction>()?;
         let r = IdReader::new(block);
+        let mut action = Action::read_dna(&r, &act, Ptr(block.bhead().old), format!("AC{}", block.id_name()));
+        // `convert_legacy_animato_actions`.
+        if is_before_slots(block.file) && action.layers.is_empty() && action.slots.is_empty() {
+            read_legacy(&r, &act, &mut action);
+        }
+        Some(action)
+    }
+
+    /// An Action of the running program, or of a file with slots.
+    #[must_use]
+    pub fn read_dna(r: &IdReader<'_>, act: &dna::bAction, id: Ptr, id_name: String) -> Action {
         let strip = |p: Ptr| {
             let s = r.one::<dna::ActionStrip>(p)?;
             Some(ActionStrip {
@@ -1065,16 +1076,16 @@ impl Action {
         let data = |p: Ptr| {
             let d = r.one::<dna::ActionStripKeyframeData>(p);
             let bags = d.map(|d| r.pointers(d.channelbag_array, d.channelbag_array_num)).unwrap_or_default();
-            StripKeyframeData { channelbags: bags.into_iter().filter_map(|p| Channelbag::read(&r, p)).collect() }
+            StripKeyframeData { channelbags: bags.into_iter().filter_map(|p| Channelbag::read(r, p)).collect() }
         };
         let marker = |(_, m): &(Ptr, dna::TimeMarker)| TimeMarker {
             frame: m.frame,
             name: str_of(&m.name).into_owned(),
             flag: m.flag,
         };
-        let mut action = Action {
-            id_name: format!("AC{}", block.id_name()),
-            id: Ptr(block.bhead().old),
+        Action {
+            id_name,
+            id,
             layers: r.pointers(act.layer_array, act.layer_array_num).into_iter().filter_map(layer).collect(),
             layer_active_index: act.layer_active_index,
             slots: r.pointers(act.slot_array, act.slot_array_num).into_iter().filter_map(slot).collect(),
@@ -1089,12 +1100,7 @@ impl Action {
             active_marker: act.active_marker,
             frame_start: act.frame_start,
             frame_end: act.frame_end,
-        };
-        // `convert_legacy_animato_actions`.
-        if is_before_slots(block.file) && action.layers.is_empty() && action.slots.is_empty() {
-            read_legacy(&r, &act, &mut action);
         }
-        Some(action)
     }
 }
 
