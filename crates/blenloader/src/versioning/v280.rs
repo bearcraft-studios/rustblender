@@ -104,6 +104,11 @@ pub(super) fn do_versions_280(main: &mut Main<'_>) {
     tool_headers(main);
     if !main.version_file_atleast(280, 75) {
         main.miss("the steps of before 2.80's release (files of 2.79 and older, and of 2.80's development)");
+        // Without the workspaces those steps make, the original reads windows that show none and
+        // crashes (`BKE_workspace_active_screen_get` while it updates node trees).
+        if main.ids(*b"WS").is_empty() && !main.ids(*b"WM").is_empty() {
+            main.miss_dangerous("2.80 workspaces for the windows of files of 2.79 and older");
+        }
     }
     if !main.version_file_atleast(283, 1) && !main.file_has("View3DOverlay", "gpencil_fade_layer") {
         each_space::<dna::View3D>(main, |v| v.overlay.gpencil_fade_layer = 0.5);
