@@ -5,14 +5,20 @@
 
 //! Ported from `source/blender/editors/interface/interface_handlers.cc` (the button under the
 //! pointer and its states: highlighted, a number dragged, a value typed) and the handler order
-//! of `wm_event_do_handlers` (open menus first, then the region under the pointer). What isn't
-//! ported answers "not ported: <name>" in the log, once a run.
+//! of `wm_event_do_handlers` (open menus first, then the region under the pointer). The
+//! program is the context the event system and the operators run in: key map items call
+//! operators through `windowmanager::handlers`, and the buttons are the regions' UI handler.
+//! What isn't ported answers "not ported: <name>" in the log, once a run.
 
 use super::{ButtonAt, Content, Program};
 use editors::interface::button::{Button, ButtonType, Extra, Scale};
 use editors::interface::property::PropertyUi;
+use std::rc::Rc;
 use windowmanager::event::{Event, action};
 use windowmanager::event_types::*;
+use windowmanager::handlers::{self as wmh, HandlerContext, KeymapPoll, Target};
+use windowmanager::keymap::{KeyConfig, KeyMap};
+use windowmanager::operator::{Operator, OperatorType, OperatorTypes, PropDef, PropDefault, status};
 
 /// `HandleButtonState`, for the states that exist so far.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -55,7 +61,24 @@ impl Program {
         let user = self.ctx.user;
         let mut events = std::mem::take(&mut self.events);
         let mut e = events.add(&user, kind, val, xy, utf8, time_ms);
-        let done = events.handlers_do(&user, &mut e, |e| self.handle(e));
+        let done = if self.popups.is_empty() {
+            let target = editors::screen::query::event_target(&self.ctx, self.win, e.xy).map(|t| {
+                let spacetype = self.ctx.area(self.win, t.area).map_or(0, |a| a.spacetype);
+                let region = t.region.and_then(|r| {
+                    let regiontype = self.ctx.region(self.win, t.area, r)?.regiontype;
+                    Some((r, editors::screen::handlers::region_handlers(spacetype, regiontype)))
+                });
+                Target { area: t.area, area_handlers: editors::screen::handlers::area_handlers(spacetype), region }
+            });
+            let mut window = std::mem::take(&mut self.window_handlers);
+            let done = wmh::event_do_handlers(self, &mut events, &mut e, target, &mut window);
+            self.window_handlers = window;
+            done
+        } else {
+            // Menus take every event while they are open (`wm_handler_ui_call` of a menu's block
+            // among the window's modal handlers).
+            events.handlers_do(&user, &mut e, |e| self.handle(e))
+        };
         self.events = events;
         done
     }
@@ -162,15 +185,8 @@ impl Program {
             }
             (LEFTMOUSE, KM_PRESS | KM_DBL_CLICK) => self.press_at(e),
             (WHEELUPMOUSE | WHEELDOWNMOUSE, _) if e.modifier & KM_CTRL != 0 && self.step_number(e) => action::BREAK,
-            // `view2d.scroll_up` and `view2d.scroll_down` from the "View2D" key map.
-            (WHEELUPMOUSE, _) => self.scrolled(e.xy, 1.0),
-            (WHEELDOWNMOUSE, _) => self.scrolled(e.xy, -1.0),
             _ => action::CONTINUE,
         }
-    }
-
-    fn scrolled(&mut self, xy: [i32; 2], steps: f32) -> u8 {
-        if self.scroll(xy, steps) { action::BREAK } else { action::CONTINUE }
     }
 
     /// `ui_handler_region_menu` and `ui_handle_menu_event`, as far as menus are ported: the item
@@ -507,4 +523,99 @@ fn numedit_but_num(b: &Button, a: &mut Active, mx: i32, threshold: i32, mut fac:
         }
     }
     false
+}
+
+impl HandlerContext for Program {
+    fn tables(&self) -> (Rc<KeyConfig>, Rc<OperatorTypes<Self>>) {
+        (self.keyconf.clone(), self.ops.clone())
+    }
+
+    fn wm(&self) -> &windowmanager::Context {
+        &self.ctx
+    }
+
+    fn wm_mut(&mut self) -> &mut windowmanager::Context {
+        &mut self.ctx
+    }
+
+    fn modal_handlers(&mut self) -> &mut wmh::Handlers {
+        &mut self.modal
+    }
+
+    fn ui_handler(&mut self, e: &Event) -> u8 {
+        self.handle(e)
+    }
+
+    fn keymap_poll(&self, km: &KeyMap) -> bool {
+        let scene = self.ctx.windows.get(self.win).map(|w| w.scene).unwrap_or_default();
+        let mode = editors::screen::handlers::ModeState {
+            object_type: scene.object_type,
+            mode: scene.object_mode.unwrap_or(0),
+        };
+        editors::screen::handlers::keymap_poll(&km.idname, mode)
+    }
+
+    fn handler_poll(&self, poll: KeymapPoll, e: &Event) -> bool {
+        match poll {
+            // `WM_event_handler_region_v2d_mask_poll`: inside the view, not on its scroll bars.
+            KeymapPoll::V2dMask | KeymapPoll::V2dMaskNoMarker => {
+                let (Some(area), Some(region)) = (self.ctx.area, self.ctx.region) else { return false };
+                self.ctx.region(self.win, area, region).is_some_and(|r| {
+                    let mval = [e.xy[0] - r.winrct.xmin, e.xy[1] - r.winrct.ymin];
+                    windowmanager::rct::isect_pt(&r.v2d.mask, mval)
+                })
+            }
+            // Markers and the time scrubbing bar aren't drawn yet, so the pointer is never over them.
+            KeymapPoll::Marker | KeymapPoll::TimeScrub => false,
+        }
+    }
+
+    fn not_ported(&mut self, what: &str) {
+        if !self.not_ported.iter().any(|n| n == what) {
+            log::info!("not ported: {what}");
+            self.not_ported.push(what.to_owned());
+        }
+    }
+}
+
+/// `VIEW2D_OT_scroll_up` and `VIEW2D_OT_scroll_down` for the wheel, as far as View2D's operators
+/// are ported: a step of the region's view under the pointer.
+fn view2d_scroll(p: &mut Program, op: &mut Operator, e: &Event, steps: f32) -> i32 {
+    if op.boolean("page") {
+        p.not_ported("view2d.scroll_up/down page");
+        return status::PASS_THROUGH;
+    }
+    if p.scroll(e.xy, steps) { status::FINISHED } else { status::PASS_THROUGH }
+}
+
+const PLAY_PROPS: &[PropDef] =
+    &[PropDef::new("reverse", PropDefault::Bool(false)), PropDef::new("sync", PropDefault::Bool(false))];
+
+const SCROLL_PROPS: &[PropDef] = &[
+    PropDef::new("deltax", PropDefault::Int(0)),
+    PropDef::new("deltay", PropDefault::Int(0)),
+    PropDef::new("page", PropDefault::Bool(false)),
+];
+
+/// The operator types the program registers so far (`wm_operatortypes_register` and each
+/// editor's `*_operatortypes`).
+pub fn operator_types() -> OperatorTypes<Program> {
+    let mut ots = OperatorTypes::default();
+    let mut up = OperatorType::new("view2d.scroll_up", "Scroll Up");
+    up.invoke = Some(|p: &mut Program, op: &mut Operator, e: &Event| view2d_scroll(p, op, e, 1.0));
+    up.props = SCROLL_PROPS;
+    ots.append(up);
+    let mut down = OperatorType::new("view2d.scroll_down", "Scroll Down");
+    down.invoke = Some(|p: &mut Program, op: &mut Operator, e: &Event| view2d_scroll(p, op, e, -1.0));
+    down.props = SCROLL_PROPS;
+    ots.append(down);
+    // `SCREEN_OT_animation_play`: playing starts or stops; the window steps the frames.
+    let mut play = OperatorType::new("screen.animation_play", "Play Animation");
+    play.exec = Some(|p: &mut Program, _: &mut Operator| {
+        p.animation_play = !p.animation_play;
+        status::FINISHED
+    });
+    play.props = PLAY_PROPS;
+    ots.append(play);
+    ots
 }

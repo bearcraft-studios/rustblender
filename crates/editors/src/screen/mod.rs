@@ -9,5 +9,6 @@ pub mod area;
 pub mod draw;
 pub mod edit;
 pub mod geometry;
+pub mod handlers;
 pub mod ops;
 pub mod query;

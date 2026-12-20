@@ -37,6 +37,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use windowmanager::handlers::Handlers;
+use windowmanager::keymap::KeyConfig;
+use windowmanager::operator::OperatorTypes;
 use windowmanager::rct;
 use windowmanager::screen::{RegionData, region_draw, region_type};
 use windowmanager::space::{SpaceData, space_type};
@@ -107,6 +110,16 @@ pub struct Program {
     pub problems: Vec<String>,
     /// How long scripts and layouts took for the last frame.
     pub layout_time: Duration,
+    /// The key maps (`wmWindowManager::defaultconf`) and the operators they call.
+    keyconf: Rc<KeyConfig>,
+    ops: Rc<OperatorTypes<Program>>,
+    /// The window's modal handlers and its own (`wmWindow::modalhandlers`, `handlers`).
+    modal: Handlers,
+    window_handlers: Handlers,
+    /// What events reached that isn't ported, each said once.
+    not_ported: Vec<String>,
+    /// `screen.animation_play` toggled it: the window plays the timeline.
+    pub animation_play: bool,
 }
 
 /// What draws a program's window.
@@ -348,6 +361,12 @@ impl Program {
         let mut scripts = Scripts::new(makesrna::blender_rna(), shared, bpy::bundled::find)?;
         scripts.s.preferences.set(preferences);
         scripts.load_interface()?;
+        let keyconf = bpy::keymaps::default_keyconfig(scripts.s.brna, &bpy::keymaps::KeyConfigPrefs::default())
+            .unwrap_or_else(|e| {
+                log::warn!("the default key configuration: {e}");
+                KeyConfig::default()
+            });
+        let (window_handlers, modal) = windowmanager::handlers::window_handlers();
         Ok(Program {
             ctx,
             win,
@@ -368,6 +387,12 @@ impl Program {
             popups_changed: false,
             problems: Vec::new(),
             layout_time: Duration::ZERO,
+            keyconf: Rc::new(keyconf),
+            ops: Rc::new(handlers::operator_types()),
+            modal,
+            window_handlers,
+            not_ported: Vec::new(),
+            animation_play: false,
         })
     }
 

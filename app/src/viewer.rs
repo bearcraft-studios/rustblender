@@ -161,7 +161,7 @@ impl Viewer {
     fn send(&mut self, kind: EventType, val: i16, text: &str) {
         let ms = self.opened.elapsed().as_millis() as u64;
         self.program.event(kind, val, self.cursor, text, ms);
-        if self.program.is_tagged() {
+        if self.program.is_tagged() || self.program.animation_play != self.playing.is_some() {
             self.window.request_redraw();
         }
     }
@@ -234,6 +234,12 @@ impl Viewer {
 
     /// Steps the timeline while it plays, a frame each `1 / fps` (frames aren't skipped).
     fn play(&mut self) {
+        // `screen.animation_play` (Space in the "Frames" key map) starts and stops it.
+        match (self.program.animation_play, self.playing) {
+            (true, None) => self.playing = Some(Instant::now()),
+            (false, Some(_)) => self.playing = None,
+            _ => {}
+        }
         let Some(due) = self.playing else { return };
         let now = Instant::now();
         if now < due {
@@ -241,6 +247,7 @@ impl Viewer {
         }
         if self.program.frame_step().is_none() {
             self.playing = None;
+            self.program.animation_play = false;
             return;
         }
         if let Err(e) = self.painter.frame_changed(&self.program) {
@@ -401,16 +408,6 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let y = v.config.height as i32 - 1 - position.y as i32;
                 v.moved([position.x as i32, y]);
-            }
-            // The default key map's Space: play or stop (`screen.animation_play`).
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed() && !event.repeat && event.logical_key == Key::Named(NamedKey::Space) =>
-            {
-                v.playing = match v.playing {
-                    Some(_) => None,
-                    None => Some(Instant::now()),
-                };
-                v.window.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 v.key(&event.logical_key, event.state.is_pressed(), event.text.as_deref());

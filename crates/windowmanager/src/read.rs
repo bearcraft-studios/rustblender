@@ -260,13 +260,16 @@ fn scene_state(file: &BlendFile, scope: u32, w: &dna::wmWindow) -> SceneState {
     let layers = list::<dna::ViewLayer>(file, sc.index, scene.view_layers.first_);
     let name = str_of(&w.view_layer_name).into_owned();
     let layer = layers.iter().find(|(_, l)| str_of(&l.name) == name).or_else(|| layers.first());
-    let object_mode = layer
+    let active = layer
         .and_then(|(_, l)| blocks_of(file, sc.index, l.basact))
         .and_then(|b| b.typed_first::<dna::Base>())
         .and_then(|b| blocks_of(file, sc.index, b.object))
-        .and_then(|b| b.typed_first::<dna::Object>())
-        .map(|ob| ob.mode);
-    SceneState { object_mode, frames: FrameRange { sfra: scene.r.sfra, efra: scene.r.efra } }
+        .and_then(|b| b.typed_first::<dna::Object>());
+    SceneState {
+        object_mode: active.map(|ob| ob.mode),
+        object_type: active.map(|ob| ob.r#type),
+        frames: FrameRange { sfra: scene.r.sfra, efra: scene.r.efra },
+    }
 }
 
 impl Context {

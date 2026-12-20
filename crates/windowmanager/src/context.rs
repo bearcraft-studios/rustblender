@@ -63,6 +63,8 @@ impl WorkSpace {
 pub struct SceneState {
     /// `Object.mode` of the active object, when there is one.
     pub object_mode: Option<i32>,
+    /// `Object.type` of the active object, for the key maps' polls.
+    pub object_type: Option<i16>,
     pub frames: FrameRange,
 }
 

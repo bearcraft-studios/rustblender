@@ -138,6 +138,8 @@ pub fn run(path: Option<&Path>, args: &Args, started: Instant) -> Result<(), Str
             "BACKSPACE" => Some(EVT_BACKSPACEKEY),
             "SHIFT" => Some(EVT_LEFTSHIFTKEY),
             "CTRL" => Some(EVT_LEFTCTRLKEY),
+            "SPACE" => Some(EVT_SPACEKEY),
+            "MIDDLEMOUSE" => Some(MIDDLEMOUSE),
             _ => None,
         };
         let done = match verb {
@@ -189,7 +191,8 @@ pub fn run(path: Option<&Path>, args: &Args, started: Instant) -> Result<(), Str
             }
             _ => return Err(format!("no event {verb}")),
         };
-        println!("{step}: {}", if done == 0 { "not used" } else { "used" });
+        let playing = if window.program.animation_play { ", playing" } else { "" };
+        println!("{step}: {}{playing}", if done == 0 { "not used" } else { "used" });
         window.draw();
     }
     write_png(&out, window.output.size.0, window.output.size.1, &window.output.read_rgba(&window.painter.gpu)?)?;
