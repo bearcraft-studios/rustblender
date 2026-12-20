@@ -101,16 +101,63 @@ fn values_are_written() {
 /// their values, `is_runtime_data` and `is_valid`, and now the label of the sockets the upgrade
 /// puts in other places: 3 and 1): that is the loader's, not RNA's.
 const KNOWN: &[(&str, usize, usize)] =
-    &[("v503_scene", 83, 4077), ("v503_everything", 275, 33120), ("v500_scene", 122, 4196), ("v405_scene", 115, 4198)];
+    &[("v503_scene", 83, 2876), ("v503_everything", 275, 27994), ("v500_scene", 122, 3021), ("v405_scene", 115, 2999)];
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
-const UI_ANSWERS: usize = 3132;
+const UI_ANSWERS: usize = 3140;
+
+/// The lists a callback closes by failing at its start, its length or one of its items: no one sees
+/// what is in them, so they are named instead of counted. One more fails the test, and so does one
+/// that is open again, until it is taken out here.
+const CLOSED: &[&str] = &[
+    "Action.layers",
+    "Action.slots",
+    "ActionConstraint.action_suitable_slots",
+    "Curves.curve_offset_data",
+    "Curves.curves",
+    "Curves.normals",
+    "Curves.points",
+    "Curves.position_data",
+    "GreasePencilDashModifierData.segments",
+    "GreasePencilLayer.frames",
+    "GreasePencilTimeModifier.segments",
+    "Lattice.points",
+    "Mask.layers",
+    "Mesh.corner_normals",
+    "Mesh.loop_triangle_polygons",
+    "Mesh.loop_triangles",
+    "Mesh.polygon_normals",
+    "Mesh.skin_vertices",
+    "Mesh.vertex_normals",
+    "MeshUVLoopLayer.pin",
+    "NlaStrip.action_suitable_slots",
+    "Node.internal_links",
+    "NodeTreeInterface.items_tree",
+    "NodesModifier.node_warnings",
+    "ParticleSettings.texture_slots",
+    "PointCloud.points",
+    "Scene.keying_sets_all",
+    "SequenceEditor.strips_all",
+    "ShapeKey.data",
+    "ShapeKey.points",
+    "SpaceSpreadsheet.tables",
+    "Spline.points",
+    "StudioLight.solid_lights",
+    "UVProjectModifier.projectors",
+    "Volume.grids",
+    "Window.modal_operators",
+    "WindowManager.keyconfigs",
+    "WindowManager.operators",
+    "WindowManager.reports",
+];
 
 struct Walk<'a> {
     rna: &'a Rna<'a>,
     out: Vec<(String, Res<String>, Option<PropId>)>,
     seen: HashSet<(String, StructId)>,
+    /// Lists that end at an error, and at which.
+    closed: Vec<(PropId, RnaError)>,
 }
 
 impl Walk<'_> {
@@ -187,10 +234,12 @@ impl Walk<'_> {
                 },
                 PROP_COLLECTION => {
                     let n = self.rna.collection_length(data, id);
+                    self.closed.extend(n.as_ref().err().map(|e| (id, e.clone())));
                     self.out.push((here.clone(), n.map(|n| format!("len {n}")), Some(id)));
                     let mut iter = match self.rna.collection_begin(data, id) {
                         Ok(iter) => iter,
                         Err(e) => {
+                            self.closed.push((id, e.clone()));
                             self.out.push((format!("{here}[0]"), Err(e), Some(id)));
                             continue;
                         }
@@ -202,7 +251,8 @@ impl Walk<'_> {
                         }
                         let x = std::mem::take(&mut iter.ptr);
                         if !types.insert(x.type_) && i >= ITEMS {
-                            if self.rna.collection_next(&mut iter).is_err() {
+                            if let Err(e) = self.rna.collection_next(&mut iter) {
+                                self.closed.push((id, e));
                                 break;
                             }
                             continue;
@@ -218,7 +268,8 @@ impl Walk<'_> {
                                 self.walk(&x, &here, depth + 1);
                             }
                         }
-                        if self.rna.collection_next(&mut iter).is_err() {
+                        if let Err(e) = self.rna.collection_next(&mut iter) {
+                            self.closed.push((id, e));
                             break;
                         }
                     }
@@ -252,7 +303,11 @@ struct Tally {
 }
 
 /// Reads everything in a file and compares it; the counts of what differs and what isn't read.
-fn compare(name: &str, tally: &mut HashMap<PropId, Tally>) -> (usize, usize, Vec<String>) {
+fn compare(
+    name: &str,
+    tally: &mut HashMap<PropId, Tally>,
+    closed: &mut HashMap<PropId, RnaError>,
+) -> (usize, usize, Vec<String>) {
     let of_crate = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let data = load(name);
     let t = Instant::now();
@@ -273,8 +328,9 @@ fn compare(name: &str, tally: &mut HashMap<PropId, Tally>) -> (usize, usize, Vec
         for at in rna.main().unwrap().ids(*code) {
             let ptr = rna.id_pointer_create(at).unwrap();
             let name = dna::str_of(&rna.id::<dna::ID>(&ptr).unwrap().name[2..]).into_owned();
-            let mut w = Walk { rna: &rna, out: Vec::new(), seen: HashSet::new() };
+            let mut w = Walk { rna: &rna, out: Vec::new(), seen: HashSet::new(), closed: Vec::new() };
             w.walk(&ptr, &format!("{plural}[\"{}\"]", esc(&name)), 0);
+            closed.extend(w.closed);
             ours.extend(w.out.into_iter().map(|(path, v, prop)| (path, (v, prop))));
         }
     }
@@ -365,9 +421,11 @@ fn by_name(brna: &BlenderRna) -> HashMap<String, PropId> {
 #[test]
 fn values_are_the_originals() {
     let mut tally = HashMap::new();
+    let mut closed = HashMap::new();
     let mut worse = Vec::new();
     for &(name, different, unread) in KNOWN {
-        let now = compare(name, &mut tally);
+        let now = compare(name, &mut tally, &mut closed);
+        println!("KNOWN {name} {} {}", now.0, now.1);
         if now.0 > different || now.1 > unread {
             worse.push(format!(
                 "{name} ({}, {}):\n{}",
@@ -381,6 +439,11 @@ fn values_are_the_originals() {
     // What the interface reads, over all the files.
     let brna = makesrna::blender_rna();
     let names = by_name(brna);
+    let closed: BTreeMap<&str, &RnaError> =
+        names.iter().filter_map(|(name, id)| Some((name.as_str(), closed.get(id)?))).collect();
+    for (name, why) in &closed {
+        println!("CLOSED {name}\t{why}");
+    }
     let fixture = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/ui_reads.txt.zst")).unwrap();
     let reads = String::from_utf8(zstd::decode_all(fixture.as_slice()).unwrap()).unwrap();
     let (mut all, mut list, mut counts) = (0, String::new(), BTreeMap::new());
@@ -417,7 +480,12 @@ fn values_are_the_originals() {
     if let Ok(path) = std::env::var("RNA_UI") {
         std::fs::write(path, list).unwrap();
     }
-    assert!(worse.is_empty(), "{}", worse.join("\n"));
     let answers = counts.get("answers").copied().unwrap_or(0);
+    println!("UI_ANSWERS {answers}");
+    let newly: Vec<_> = closed.iter().filter(|(name, _)| !CLOSED.contains(name)).collect();
+    assert!(newly.is_empty(), "whole lists can't be read: {newly:?}");
+    let open: Vec<_> = CLOSED.iter().filter(|name| !closed.contains_key(*name)).collect();
+    assert!(open.is_empty(), "these lists can be read now, take them out of CLOSED: {open:?}");
+    assert!(worse.is_empty(), "{}", worse.join("\n"));
     assert!(answers >= UI_ANSWERS, "{answers} of the properties the interface reads answer, {UI_ANSWERS} did");
 }

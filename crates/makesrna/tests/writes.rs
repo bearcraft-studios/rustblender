@@ -14,7 +14,11 @@ use rna::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Writes that end differently, and writes behind callbacks that aren't ported. They only go down.
-const KNOWN: (usize, usize) = (18, 1108);
+const KNOWN: (usize, usize) = (18, 1075);
+
+/// How many update callbacks the writes ask for that aren't ported: what they would change is
+/// missing from the writes that differ, or no one notices. It only goes down.
+const UPDATES: usize = 145;
 
 /// Where every struct of an ID is, by the paths of the script.
 fn places(rna: &Rna) -> HashMap<String, PointerRna> {
@@ -114,10 +118,12 @@ fn unesc(s: &str) -> String {
 }
 
 /// Writes a value as the script wrote it down, and asks for the update the script's assignment
-/// asks for (an update that isn't ported is left out, which the differences then show).
-fn write(rna: &mut Rna, data: &PointerRna, id: PropId, text: &str) -> Res<()> {
+/// asks for; one that isn't ported is noted in `missing`.
+fn write(rna: &mut Rna, data: &PointerRna, id: PropId, text: &str, missing: &mut BTreeMap<String, usize>) -> Res<()> {
     write_value(rna, data, id, text)?;
-    let _ = rna.property_update(data, id);
+    if let Err(e) = rna.property_update(data, id) {
+        *missing.entry(e.to_string()).or_default() += 1;
+    }
     Ok(())
 }
 
@@ -162,11 +168,12 @@ fn writes_are_the_originals() {
     let (mut equal, mut different, mut seams, mut lost) = (0, Vec::new(), BTreeMap::new(), 0);
     // What the property had before, put back after its last write as the script does.
     let mut before: Option<(&str, &str, PointerRna, PropId, Res<String>)> = None;
+    let mut updates = BTreeMap::new();
     for line in lines.lines() {
         let [path, name, new, changed] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else { panic!("{line}") };
         if before.as_ref().is_none_or(|b| (b.0, b.1) != (path, name)) {
             if let Some((_, _, ptr, id, Ok(old))) = before.take() {
-                let _ = write(&mut rna, &ptr, id, &old);
+                let _ = write(&mut rna, &ptr, id, &old, &mut updates);
             }
             let Some(ptr) = places.get(path) else {
                 lost += 1;
@@ -177,7 +184,7 @@ fn writes_are_the_originals() {
         }
         let Some((_, _, ptr, id, _)) = &before else { continue };
         let then = snapshot(&rna, ptr);
-        if let Err(e) = write(&mut rna, ptr, *id, new) {
+        if let Err(e) = write(&mut rna, ptr, *id, new, &mut updates) {
             *seams.entry(e.to_string()).or_insert(0usize) += 1;
             continue;
         }
@@ -212,6 +219,11 @@ fn writes_are_the_originals() {
     for d in &different {
         println!("DIFF {d}");
     }
+    for (name, n) in &updates {
+        println!("UPDATE {n} {name}");
+    }
+    println!("WRITES {} {not_ported} {}", different.len(), updates.len());
+    assert!(updates.len() <= UPDATES, "{} updates aren't ported: {:?}", updates.len(), updates.keys());
     assert!(
         different.len() <= KNOWN.0 && not_ported <= KNOWN.1,
         "({}, {not_ported}):\n{}",
