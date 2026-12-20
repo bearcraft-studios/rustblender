@@ -96,9 +96,11 @@ fn values_are_written() {
 /// looked for (1), the editor of an area (7: the original clears `butspacetype` when it reads an
 /// area, our loader does not yet), the colour space of the sequencer by its interop ID (1), and
 /// the menus that hold the render engine of an add-on, the studio lights and the colour spaces
-/// found in the files of the program (7).
+/// found in the files of the program (7). The older two files also differ in the shader nodes
+/// their upgrade makes (the Principled BSDF's inputs and panel numbers, the sockets that hide
+/// their values, `is_runtime_data` and `is_valid`): that is the loader's, not RNA's.
 const KNOWN: &[(&str, usize, usize)] =
-    &[("v503_scene", 83, 4077), ("v503_everything", 276, 33120), ("v500_scene", 117, 4431), ("v405_scene", 104, 6049)];
+    &[("v503_scene", 83, 4077), ("v503_everything", 275, 33120), ("v500_scene", 119, 4196), ("v405_scene", 114, 4198)];
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
