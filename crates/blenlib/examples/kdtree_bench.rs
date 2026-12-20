@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! How long the two kd-trees take to build and to search: `cargo run --release --example kdtree_bench`.
+//! How long the two kd-trees take to build and to search: `cargo run --release --example kdtree_bench`. The original's
+//! side is `tools/kdtree_bench.py`.
 
 use blenlib::kdtree::KDTree;
 use blenlib::kdtree_new::KDTreeNew;
@@ -33,12 +34,14 @@ fn main() {
         println!("{} points", points.len());
         time("  build", || KDTreeNew::new(&points));
         let tree = KDTreeNew::new(&points);
+        // As "Merge by Distance" does it: the points as the tree has them, which is faster.
+        let near_order: Vec<i32> = tree.tree_indices().collect();
         for (what, distance) in [("nothing to merge, near", 0.001), ("nothing to merge, wide", 0.99), ("merging", 1.5)]
         {
             time(&format!("  {what}"), || tree.calc_duplicates(distance, &order, &mut vec![-1; points.len()]));
         }
+        time("  merging, in the tree's order", || tree.calc_duplicates(1.5, &near_order, &mut vec![-1; points.len()]));
         // Points near each other ask one after another, which finds more of the tree in the caches.
-        let near_order: Vec<i32> = tree.tree_indices().collect();
         time("  nearest other of each", || {
             let near = |&i: &i32| {
                 let position = points.get(i as usize)?;

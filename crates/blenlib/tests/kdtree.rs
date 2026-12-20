@@ -22,6 +22,11 @@ fn points(name: &str) -> Vec<[f32; 3]> {
         "line" => (9000, |i, k| if k > 0 { 0.5 } else { (i * 37 % 4500) as f64 / 100.0 }),
         "one place" => (300, |_, _| 2.0),
         "few" => (40, |i, k| ((i * i * 13 + k * 29) % 41) as f64 / 4.0),
+        "many" => (600_000, |i, k| match k {
+            0 => (i % 1000) as f64 * 0.25,
+            1 => (i / 1000) as f64 * 0.25,
+            _ => (i * 7919 % 11) as f64 / 40.0,
+        }),
         _ => panic!("{name}"),
     };
     (0..count).map(|i| [0, 1, 2].map(|k| place(i, k) as f32)).collect()
@@ -69,5 +74,5 @@ fn neighbors_are_the_originals() {
         }
     }
     println!("neighbors: {differing} of {total} arrays differ");
-    assert_eq!((total, differing), (18, 0));
+    assert_eq!((total, differing), (21, 0));
 }

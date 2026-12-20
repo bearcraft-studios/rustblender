@@ -782,6 +782,7 @@ def neighbor_checks():
         "line": (9000, 0.011, lambda i, k: 0.5 if k else i * 37 % 4500 / 100),
         "one place": (300, 0.1, lambda i, k: 2.0),
         "few": (40, 3.0, lambda i, k: (i * i * 13 + k * 29) % 41 / 4),
+        "many": (600000, 0.3, lambda i, k: [i % 1000 * 0.25, i // 1000 * 0.25, i * 7919 % 11 / 40][k]),
     }.items():
         me = bpy.data.meshes.new(name)
         me.from_pydata([[place(i, k) for k in range(3)] for i in range(count)], [], [])
