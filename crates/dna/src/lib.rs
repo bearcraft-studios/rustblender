@@ -10,14 +10,19 @@
 //!
 //! Names are the code's (`Light`, `verts_num`); the names files store (`Lamp`, `totvert`) are in
 //! each item's docs and in [`DnaStruct::NAME`]. `char` arrays are `u8` arrays (strings, read with
-//! [`str_of`]); a single `char` is `i8`. Pointers are [`Ptr`]: the address the data had when it
-//! was written, followed through the file's block lookups.
+//! [`str_of`]); a single `char` is `i8`, with the original's bits but not its sign: the original is
+//! built with unsigned `char`, so a value that may be above 127 is widened with `cast_unsigned`.
+//! Pointers are [`Ptr`]: the address the data had when it was written, followed through the
+//! file's block lookups.
 
 #![allow(non_camel_case_types, non_snake_case)]
 
 #[allow(clippy::all)]
 #[rustfmt::skip]
 mod generated;
+#[allow(clippy::all)]
+#[rustfmt::skip]
+mod defaults;
 
 pub use generated::*;
 
@@ -55,6 +60,16 @@ pub trait DnaStruct: Pod {
     const SDNA_INDEX: usize;
     /// Its name as stored in files.
     const NAME: &'static str;
+}
+
+/// What a new struct starts with: the original's `MEM_new<T>()`, which gives members the values its
+/// headers set for them (`float lens = 50.0f;`). For structs of files use `zeroed`: members a file
+/// does not have are zero there.
+pub trait DnaDefault: DnaStruct {
+    #[must_use]
+    fn dna_default() -> Self {
+        Self::zeroed()
+    }
 }
 
 /// The SDNA of these structs, byte for byte as the original writes it into every file
@@ -98,5 +113,25 @@ mod tests {
         assert_eq!(str_of(&a), "héll");
         set_str(&mut a, "ab");
         assert_eq!(a, [b'a', b'b', 0, 0, 0, 0]);
+    }
+
+    /// Some members of new structs, from the original's headers.
+    #[test]
+    fn new_structs_start_as_the_original_s() {
+        let c = Camera::dna_default();
+        assert_eq!((c.lens, c.clip_start, c.clip_end, c.sensor_x), (50.0, 0.1, 1000.0, 36.0));
+        assert_eq!((c.fisheye_fov, c.latitude_min), (std::f32::consts::PI, -std::f32::consts::FRAC_PI_2));
+        let s = Scene::dna_default();
+        assert_eq!((s.r.xsch, s.r.ysch, s.r.sfra, s.r.efra, s.r.frs_sec), (1920, 1080, 1, 250, 24));
+        assert_eq!(str_of(&s.r.pic), "//");
+        assert_eq!(s.eevee.taa_render_samples, 64);
+        // An editor opened in an area: its members, those of the structs in it, and zeros elsewhere.
+        let v = View3D::dna_default();
+        assert_eq!((v.lens, v.clip_start, v.grid), (50.0, 0.01, 1.0));
+        assert_eq!((v.shading.r#type, v.shading.single_color), (3, [0.8; 3]));
+        assert_eq!((v.spacetype, v.regionbase.first_), (1, Ptr::NULL));
+        // Matrices and quaternions start as no turn.
+        let o = Object::dna_default();
+        assert_eq!((o.quat, o.scale), ([1.0, 0.0, 0.0, 0.0], [1.0; 3]));
     }
 }
