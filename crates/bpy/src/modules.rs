@@ -388,7 +388,7 @@ fn blender(py: &mut Interp, s: &Rc<Session>) {
         Ok(Value::None)
     });
     let session = s.clone();
-    *types.missing.borrow_mut() = Some(Rc::new(move |py: &mut Interp, name: &Text| -> Res<Option<Value>> {
+    *types.missing.borrow_mut() = Some(Rc::new(move |_: &mut Interp, name: &Text| -> Res<Option<Value>> {
         if let Some(c) = session.registered_named(name) {
             return Ok(Some(Value::Class(c)));
         }

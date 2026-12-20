@@ -182,7 +182,9 @@ fn headers_are_blenders() {
         let script = start.elapsed();
 
         let shared = data.borrow();
-        let r = Rna::new(brna, &*shared);
+        let mut r = Rna::new(brna, &*shared);
+        let here = scripts.s.here();
+        r.context = Some(editors::context::Reader { c: &here, rna: &r }.pointers());
         let reader = editors::context::Reader { c: place, rna: &r };
         let scene = reader.scene().unwrap();
         let unit = r.main().unwrap().dna::<dna::Scene>(scene).unwrap().unit;

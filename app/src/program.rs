@@ -456,7 +456,10 @@ impl Program {
     ) -> T {
         let brna = self.scripts.s.brna;
         let data = self.data.borrow();
-        let rna = rna::Rna::new(brna, &*data);
+        // What some properties offer depends on where they are shown.
+        let mut rna = rna::Rna::new(brna, &*data);
+        let place = &Place { preferences: place.preferences.or(self.scripts.s.preferences.get()), ..*place };
+        rna.context = Some(editors::context::Reader { c: place, rna: &rna }.pointers());
         let scene = editors::context::Reader { c: place, rna: &rna }.scene();
         let unit = scene.and_then(|s| rna.main().ok()?.dna::<dna::Scene>(s).ok().map(|s| s.unit));
         let area = place.area.zip(brna.struct_find("Area"));

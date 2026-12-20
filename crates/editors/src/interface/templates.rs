@@ -311,8 +311,8 @@ pub fn search(
 
 /// `eUserpref_StatusBar_Flag`.
 mod statusbar {
-    pub const SHOW_VERSION: i8 = 1 << 3;
-    pub const SHOW_EXTENSIONS_UPDATES: i8 = 1 << 5;
+    pub const SHOW_VERSION: u8 = 1 << 3;
+    pub const SHOW_EXTENSIONS_UPDATES: u8 = 1 << 5;
 }
 
 /// `uiTemplateStatusInfo`. `online` says whether the program may use the internet. Statistics, the
@@ -320,7 +320,7 @@ mod statusbar {
 pub fn status_info(i: &mut Items<'_, '_>, layout: LayoutId, version: &str, online: bool) {
     let row = i.b.row(layout, true);
     let flags = i.b.ui.user.statusbar_flag;
-    let shown = |f: i8| flags & f != 0;
+    let shown = |f: u8| flags & f != 0;
     let mut before = false;
     if flags & !(statusbar::SHOW_VERSION | statusbar::SHOW_EXTENSIONS_UPDATES) != 0 {
         i.problem("UILayout.template_status_info(): statistics are not ported yet".to_owned());

@@ -42,8 +42,8 @@ pub mod tab {
 }
 
 /// `eSpaceButtons_Flag`.
-const PIN_CONTEXT: i8 = 1 << 1;
-const SHADING_CONTEXT: i8 = 1 << 4;
+const PIN_CONTEXT: u8 = 1 << 1;
+const SHADING_CONTEXT: u8 = 1 << 4;
 
 /// `ObjectType`.
 mod kind {
@@ -66,7 +66,7 @@ mod kind {
 }
 
 /// `OB_EMPTY_IMAGE`.
-const EMPTY_IMAGE: i8 = 8;
+const EMPTY_IMAGE: u8 = 8;
 
 /// The types of data that count as an object's, with the objects that have them.
 const DATA_TYPES: [(&str, &[i16]); 13] = [
@@ -94,7 +94,7 @@ pub struct Shown {
     /// One bit for each tab there is.
     pub pathflag: i32,
     pub dataicon: i32,
-    pub flag: i8,
+    pub flag: u8,
 }
 
 impl Shown {
