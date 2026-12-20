@@ -1,0 +1,510 @@
+// SPDX-FileCopyrightText: 2008 Blender Authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from `source/blender/editors/interface/interface_handlers.cc` (the button under the
+//! pointer and its states: highlighted, a number dragged, a value typed) and the handler order
+//! of `wm_event_do_handlers` (open menus first, then the region under the pointer). What isn't
+//! ported answers "not ported: <name>" in the log, once a run.
+
+use super::{ButtonAt, Content, Program};
+use editors::interface::button::{Button, ButtonType, Extra, Scale};
+use editors::interface::property::PropertyUi;
+use windowmanager::event::{Event, action};
+use windowmanager::event_types::*;
+
+/// `HandleButtonState`, for the states that exist so far.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum State {
+    NumEditing,
+    TextEditing,
+}
+
+/// `HandleButtonData`: the button that has the pointer or the keyboard, and its edit.
+#[derive(Clone, Debug)]
+pub struct Active {
+    pub at: ButtonAt,
+    pub state: State,
+    pub startvalue: f64,
+    pub value: f64,
+    pub dragstartx: i32,
+    pub draglock: bool,
+    pub dragchange: bool,
+    /// What is being typed (`HandleButtonData::text_edit`).
+    pub text: String,
+    /// All of it is selected, as when typing begins: the first key replaces it.
+    pub select_all: bool,
+}
+
+/// `UI_PRECISION_FLOAT_SCALE`.
+const PRECISION_FLOAT_SCALE: f64 = 0.01;
+
+/// `button_is_float` and the number button's step and scale (`ButtonNumber`).
+fn number_of(b: &Button) -> (f32, Scale) {
+    match &b.extra {
+        Extra::Slider { step_size, scale, .. } => (*step_size, *scale),
+        _ => (1.0, Scale::Linear),
+    }
+}
+
+impl Program {
+    /// An event from the system (`wm_event_add_ghostevent`), handled at once with the clicks and
+    /// drags it makes. `time_ms` is when it came, for double clicks.
+    pub fn event(&mut self, kind: EventType, val: i16, xy: [i32; 2], utf8: &str, time_ms: u64) -> u8 {
+        let user = self.ctx.user;
+        let mut events = std::mem::take(&mut self.events);
+        let mut e = events.add(&user, kind, val, xy, utf8, time_ms);
+        let done = events.handlers_do(&user, &mut e, |e| self.handle(e));
+        self.events = events;
+        done
+    }
+
+    /// The middle of the first button made with a text, `nth` from the left of it in tenths of its
+    /// width, in window pixels: for tests that press what a person would.
+    pub fn find(&self, text: &str, tenths: i32) -> Option<[i32; 2]> {
+        let mut keys: Vec<_> = self.shown.keys().copied().collect();
+        keys.sort_by_key(|k| format!("{k:?}"));
+        keys.into_iter().find_map(|key| {
+            let shown = self.shown.get(&key)?;
+            let win = self.ctx.region(self.win, key.0, key.1)?.winrct;
+            let blocks: Vec<(&editors::interface::button::Block, [f32; 2])> = match &shown.content {
+                Content::Header(b) => vec![(b, shown.offset)],
+                Content::Tree(t) => vec![(&t.block, shown.offset)],
+                Content::Panels(all, _) => editors::interface::panel::flat(all)
+                    .into_iter()
+                    .map(|p| (&p.block, [shown.offset[0] + p.at[0] as f32, shown.offset[1] + p.at[1] as f32]))
+                    .collect(),
+            };
+            blocks.into_iter().find_map(|(block, offset)| {
+                // A button of that text, else the first field after a label of that text (fields of
+                // split layouts have none of their own).
+                let own = block.buttons.iter().find(|b| b.str == text && b.kind != ButtonType::Label);
+                let after_label = || {
+                    let label = block.buttons.iter().position(|b| b.str == text && b.kind == ButtonType::Label)?;
+                    block.buttons.iter().skip(label).find(|b| {
+                        matches!(
+                            b.kind,
+                            ButtonType::Num
+                                | ButtonType::NumSlider
+                                | ButtonType::Menu
+                                | ButtonType::Checkbox
+                                | ButtonType::Text
+                        )
+                    })
+                };
+                let b = own.or_else(after_label)?;
+                let r = block.pixel_rect(&b.rect, offset);
+                let x = r.xmin + (r.xmax - r.xmin) * tenths / 10;
+                Some([win.xmin + x, win.ymin + (r.ymin + r.ymax) / 2])
+            })
+        })
+    }
+
+    /// The texts of the buttons laid out, region by region, for a test that didn't find one.
+    pub fn button_names(&self) -> String {
+        let mut out = Vec::new();
+        for (key, shown) in &self.shown {
+            let names: Vec<String> = match &shown.content {
+                Content::Header(b) => b.buttons.iter().map(|b| format!("{:?}:{}", b.kind, b.str)).collect(),
+                Content::Tree(_) => continue,
+                Content::Panels(all, _) => editors::interface::panel::flat(all)
+                    .iter()
+                    .flat_map(|p| p.block.buttons.iter().map(|b| format!("{:?}:{}", b.kind, b.str)))
+                    .collect(),
+            };
+            out.push(format!(
+                "{:?} {}: {}",
+                key.1,
+                names.len(),
+                names.into_iter().take(40).collect::<Vec<_>>().join("|")
+            ));
+        }
+        out.join("\n")
+    }
+
+    /// What the button at a place shows, or is being typed into it.
+    pub fn button_text(&self, xy: [i32; 2]) -> Option<String> {
+        let at = self.button_at(xy)?;
+        if let Some(a) = self.active.as_ref().filter(|a| a.at == at && a.state == State::TextEditing) {
+            return Some(format!("typing {:?}", a.text));
+        }
+        let shown = self.shown.get(&at.0)?;
+        let b = match &shown.content {
+            Content::Header(b) => b.buttons.get(at.2),
+            Content::Tree(t) => t.block.buttons.get(at.2),
+            Content::Panels(all, _) => editors::interface::panel::flat(all).get(at.1)?.block.buttons.get(at.2),
+        }?;
+        Some(b.drawstr.clone())
+    }
+
+    /// `wm_event_do_handlers` for one event of the window: the menus that are open, the button
+    /// being edited, the region under the pointer. The action flags say whether it was used.
+    pub fn handle(&mut self, e: &Event) -> u8 {
+        // `wm_handler_ui_call`: the interface always breaks, so double clicks of anything but the
+        // mouse's buttons aren't given to it; they come again as presses.
+        if e.val == KM_DBL_CLICK && !is_mouse_button(e.kind) {
+            return action::CONTINUE;
+        }
+        if !self.popups.is_empty() {
+            return self.handle_popups(e);
+        }
+        if let Some(a) = self.active.clone() {
+            return match a.state {
+                State::NumEditing => self.num_editing(a, e),
+                State::TextEditing => self.text_editing(a, e),
+            };
+        }
+        match (e.kind, e.val) {
+            (MOUSEMOVE, _) => {
+                self.pointer_moved(e.xy);
+                action::CONTINUE
+            }
+            (LEFTMOUSE, KM_PRESS | KM_DBL_CLICK) => self.press_at(e),
+            (WHEELUPMOUSE | WHEELDOWNMOUSE, _) if e.modifier & KM_CTRL != 0 && self.step_number(e) => action::BREAK,
+            // `view2d.scroll_up` and `view2d.scroll_down` from the "View2D" key map.
+            (WHEELUPMOUSE, _) => self.scrolled(e.xy, 1.0),
+            (WHEELDOWNMOUSE, _) => self.scrolled(e.xy, -1.0),
+            _ => action::CONTINUE,
+        }
+    }
+
+    fn scrolled(&mut self, xy: [i32; 2], steps: f32) -> u8 {
+        if self.scroll(xy, steps) { action::BREAK } else { action::CONTINUE }
+    }
+
+    /// `ui_handler_region_menu` and `ui_handle_menu_event`, as far as menus are ported: the item
+    /// under the pointer lights up, a press chooses it, Escape and a press outside close them.
+    fn handle_popups(&mut self, e: &Event) -> u8 {
+        match (e.kind, e.val) {
+            (MOUSEMOVE, _) => {
+                self.pointer_moved(e.xy);
+            }
+            (LEFTMOUSE, KM_PRESS) => {
+                self.click(e.xy);
+            }
+            (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => {
+                self.close_popups();
+            }
+            _ => {}
+        }
+        action::BREAK
+    }
+
+    /// A press of the left button on what is under the pointer: number fields begin to drag,
+    /// the rest as `click` does (panels' headers, the Outliner's arrows, choices, tabs, menus).
+    fn press_at(&mut self, e: &Event) -> u8 {
+        let Some(at) = self.button_at(e.xy) else {
+            return if self.click(e.xy) { action::BREAK } else { action::CONTINUE };
+        };
+        let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return action::CONTINUE };
+        if b.kind == ButtonType::NumSlider {
+            log::info!("not ported: sliders (do_but_SLI)");
+            return action::BREAK;
+        }
+        if b.kind == ButtonType::Num && b.link.is_some() {
+            if e.modifier & KM_CTRL != 0 && e.val == KM_PRESS {
+                log::info!("not ported: ctrl-press on number fields (multi-number drag)");
+            }
+            // `button_is_cursor_warp`: window pixels. Without continuous grab Blender drags
+            // another way; not ported: number drags without continuous grab.
+            let mx = e.xy[0];
+            self.active = Some(Active {
+                at,
+                state: State::NumEditing,
+                startvalue: b.value,
+                value: b.value,
+                dragstartx: mx,
+                draglock: true,
+                dragchange: false,
+                text: String::new(),
+                select_all: false,
+            });
+            return action::BREAK;
+        }
+        if matches!(b.kind, ButtonType::Text | ButtonType::SearchMenu) {
+            log::info!("not ported: text fields ({})", b.str);
+            return action::BREAK;
+        }
+        if self.click(e.xy) { action::BREAK } else { action::CONTINUE }
+    }
+
+    /// The pointer's place across the button's block, in the block's own units.
+    fn block_x(&self, (key, n, _): ButtonAt, xy: [i32; 2]) -> i32 {
+        let Some((_, at)) = self.region_at(xy) else { return xy[0] };
+        let Some(shown) = self.shown.get(&key) else { return xy[0] };
+        let left = match &shown.content {
+            Content::Panels(all, _) => editors::interface::panel::flat(all).get(n).map_or(0.0, |p| p.at[0] as f32),
+            _ => 0.0,
+        };
+        (at[0] - shown.offset[0] - left) as i32
+    }
+
+    /// `do_but_NUM` in `BUTTON_STATE_NUM_EDITING`.
+    fn num_editing(&mut self, mut a: Active, e: &Event) -> u8 {
+        let Some(b) = self.block_mut(a.at).and_then(|b| b.buttons.get(a.at.2)).cloned() else {
+            self.active = None;
+            return action::CONTINUE;
+        };
+        match (e.kind, e.val) {
+            (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => {
+                // `data->cancel`: the value it had.
+                self.apply_value(&b, a.startvalue);
+                self.active = None;
+            }
+            (LEFTMOUSE, KM_RELEASE) => {
+                if a.dragchange {
+                    self.active = None;
+                } else {
+                    self.num_click(a, &b, e);
+                }
+            }
+            (MOUSEMOVE, _) => {
+                let mx = e.xy[0];
+                let fac = if e.modifier & KM_SHIFT != 0 { 0.1 } else { 1.0 };
+                let float = self.is_float(&b);
+                if numedit_but_num(&b, &mut a, mx, self.drag_threshold(e), fac, float) {
+                    self.apply_value(&b, a.value);
+                }
+                self.active = Some(a);
+            }
+            _ => {}
+        }
+        action::BREAK
+    }
+
+    fn drag_threshold(&self, e: &Event) -> i32 {
+        let mut p = e.clone();
+        p.prev_press_type = LEFTMOUSE;
+        windowmanager::event::drag_threshold(&self.ctx.user, &p)
+    }
+
+    /// The release of a press that didn't drag: a step down or up at the arrows at either end, else
+    /// typing a value (`do_but_NUM`'s `click`).
+    fn num_click(&mut self, mut a: Active, b: &Button, e: &Event) {
+        let mx = self.block_x(a.at, e.xy) as f32;
+        let unit = windowmanager::userdef::unit(&self.ctx.user) as f32;
+        let arrows = b.kind == ButtonType::Num && b.rect.xmax - b.rect.xmin > unit * 2.0;
+        let left = arrows && mx < b.rect.xmin + unit * 0.75;
+        let right = arrows && mx > b.rect.xmax - unit * 0.75;
+        if left || right {
+            let shift = e.modifier & KM_SHIFT != 0;
+            self.step_value(b, a.value, left, shift);
+            self.active = None;
+            return;
+        }
+        let key = a.at.0;
+        a.state = State::TextEditing;
+        a.text = editable_text(b, self.is_float(b));
+        a.select_all = true;
+        self.active = Some(a);
+        self.redraw_region(key, false);
+    }
+
+    /// One step down or up (`do_but_NUM`'s `BUT_HOVER_LEFT` and `BUT_HOVER_RIGHT`).
+    fn step_value(&mut self, b: &Button, value: f64, down: bool, shift: bool) {
+        let (step_size, scale) = number_of(b);
+        let mut step = if self.is_float(b) {
+            if matches!(scale, Scale::Logarithmic) {
+                log::info!("not ported: logarithmic steps");
+            }
+            f64::from(step_size) * PRECISION_FLOAT_SCALE
+        } else {
+            1.0
+        };
+        if shift {
+            step *= 0.1;
+        }
+        let test = if down {
+            f64::from(b.softmin.max((value - step) as f32))
+        } else {
+            f64::from(b.softmax.min((value + step) as f32))
+        };
+        if test != value {
+            self.apply_value(b, test);
+        }
+    }
+
+    /// Ctrl and the wheel over a number field step it (`do_but_NUM` in `BUTTON_STATE_HIGHLIGHT`).
+    fn step_number(&mut self, e: &Event) -> bool {
+        let Some(at) = self.button_at(e.xy) else { return false };
+        let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return false };
+        if b.kind != ButtonType::Num || b.link.is_none() {
+            return false;
+        }
+        self.step_value(&b, b.value, e.kind == WHEELDOWNMOUSE, e.modifier & KM_SHIFT != 0);
+        true
+    }
+
+    /// `do_but_textedit`, for numbers: keys edit the text, Return applies it, Escape keeps the old
+    /// value, a press elsewhere applies it.
+    fn text_editing(&mut self, mut a: Active, e: &Event) -> u8 {
+        let b = self.block_mut(a.at).and_then(|b| b.buttons.get(a.at.2)).cloned();
+        match (e.kind, e.val) {
+            (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => self.active = None,
+            (EVT_RETKEY | EVT_PADENTER, KM_PRESS) | (LEFTMOUSE, KM_PRESS) => {
+                self.active = None;
+                if let Some(b) = b {
+                    match string_eval_number(&a.text) {
+                        Some(v) => {
+                            let v = v.clamp(f64::from(b.hardmin), f64::from(b.hardmax));
+                            self.apply_value(&b, v);
+                        }
+                        None => log::info!("not ported: expressions and units in number fields ({:?})", a.text),
+                    }
+                }
+            }
+            (EVT_BACKSPACEKEY, KM_PRESS) => {
+                if std::mem::take(&mut a.select_all) {
+                    a.text.clear()
+                } else {
+                    a.text.pop();
+                }
+                self.active = Some(a);
+            }
+            (_, KM_PRESS) if !e.utf8.is_empty() => {
+                if std::mem::take(&mut a.select_all) {
+                    a.text.clear();
+                }
+                a.text.push_str(&e.utf8);
+                self.active = Some(a);
+            }
+            _ => {}
+        }
+        if let Some(k) = self.active.as_ref().map(|a| a.at.0) {
+            self.redraw_region(k, false);
+        }
+        action::BREAK
+    }
+
+    /// `ui_but_value_set` and `ui_apply_but_NUM`: the value written through RNA, its update run,
+    /// the region laid out again.
+    pub(super) fn apply_value(&mut self, b: &Button, value: f64) {
+        let Some(l) = b.link.as_deref() else { return };
+        let float = self.is_float(b);
+        let done = self.scripts.s.write(|r| {
+            let array = matches!(r.rna_or_id(&l.ptr, l.prop)?.array_len, Some(n) if n > 0) || l.index > 0;
+            let i = l.index.max(0) as usize;
+            match (float, array) {
+                (true, true) => r.float_set_index(&l.ptr, l.prop, i, value as f32)?,
+                (true, false) => r.float_set(&l.ptr, l.prop, value as f32)?,
+                (false, true) => r.int_set_index(&l.ptr, l.prop, i, value.round() as i32)?,
+                (false, false) => r.int_set(&l.ptr, l.prop, value.round() as i32)?,
+            }
+            r.property_update(&l.ptr, l.prop)
+        });
+        if let Err(e) = done {
+            self.note([(e.to_string(), 1)]);
+        }
+        self.pull_spaces();
+        if let Some(a) = self.active.as_ref().map(|a| a.at.0) {
+            self.redraw_region(a, true);
+        }
+        self.tag_all_regions();
+    }
+
+    /// `button_is_float`: the property's values are floats.
+    fn is_float(&self, b: &Button) -> bool {
+        let Some(l) = b.link.as_deref() else { return false };
+        self.scripts
+            .s
+            .read(|r| Ok(r.brna.prop(r.definition(&l.ptr, l.prop)?).type_ == rna::PROP_FLOAT))
+            .unwrap_or(false)
+    }
+
+    fn tag_all_regions(&mut self) {
+        let keys: Vec<_> = self.shown.keys().copied().collect();
+        for k in keys {
+            self.redraw_region(k, true);
+        }
+    }
+}
+
+/// `ui_but_string_get_ex` for editing: the value without its unit, as many places as it has.
+fn editable_text(b: &Button, float: bool) -> String {
+    if float {
+        let prec = match &b.extra {
+            Extra::Slider { precision, .. } => *precision as usize,
+            _ => 3,
+        };
+        format!("{:.*}", prec.max(1), b.value)
+    } else {
+        format!("{}", b.value as i64)
+    }
+}
+
+/// `ui_but_string_eval_number` for plain numbers; expressions and units go through Python in
+/// Blender (`BPY_run_string_as_number`), which waits for the interpreter's arithmetic.
+fn string_eval_number(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if t.is_empty() {
+        return Some(0.0);
+    }
+    t.parse::<f64>().ok()
+}
+
+/// `numedit_but_NUM`, with the pointer kept in the window (`button_is_cursor_warp`): whether the
+/// value changed.
+fn numedit_but_num(b: &Button, a: &mut Active, mx: i32, threshold: i32, mut fac: f32, float: bool) -> bool {
+    // `but_dragedit_update_mval`.
+    if a.draglock {
+        if (mx - a.dragstartx).abs() < threshold {
+            return false;
+        }
+        a.draglock = false;
+        a.dragstartx = mx;
+    }
+    let (softmin, softmax) = (b.softmin, b.softmax);
+    let (step_size, scale) = number_of(b);
+    if float {
+        fac *= 0.01 * step_size;
+        let dx = (mx - a.dragstartx) as f32;
+        let mut t = match scale {
+            Scale::Linear => a.startvalue as f32 + dx * fac,
+            Scale::Logarithmic => {
+                log::info!("not ported: logarithmic number drags");
+                a.startvalue as f32 + dx * fac
+            }
+            Scale::Cubic => {
+                let c = (a.startvalue as f32).cbrt() + dx * fac;
+                c * c * c
+            }
+        };
+        // Fake moving the click start, nicer for dragging back after passing the limit.
+        if t < softmin {
+            a.dragstartx -= ((softmin - t) / fac) as i32;
+            t = softmin;
+        } else if t > softmax {
+            a.dragstartx -= ((softmax - t) / fac) as i32;
+            t = softmax;
+        }
+        if f64::from(t) != a.value {
+            a.dragchange = true;
+            a.value = f64::from(t);
+            return true;
+        }
+    } else {
+        let softrange = softmax - softmin;
+        let fac = if softrange > 256.0 {
+            1.0
+        } else if softrange > 32.0 {
+            0.5
+        } else {
+            1.0 / 16.0
+        };
+        let mut t = (a.startvalue + f64::from(mx - a.dragstartx) * fac) as i64 as f64;
+        if t < f64::from(softmin) {
+            a.dragstartx -= ((f64::from(softmin) - t) / fac) as i32;
+            t = f64::from(softmin);
+        } else if t > f64::from(softmax) {
+            a.dragstartx += ((t - f64::from(softmax)) / fac) as i32;
+            t = f64::from(softmax);
+        }
+        if t != a.value {
+            a.dragchange = true;
+            a.value = t;
+            return true;
+        }
+    }
+    false
+}

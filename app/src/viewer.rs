@@ -17,6 +17,8 @@ use editors::screen::query::{self, FrameCursor};
 use interface::window::PICTURE_LINEAR_FORMAT;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
+use windowmanager::event_types::*;
 use windowmanager::screen::AzoneKind;
 use windowmanager::{AreaRef, read, userdef};
 use winit::application::ApplicationHandler;
@@ -80,6 +82,8 @@ struct Viewer {
     /// In the window's pixels, y up.
     cursor: [i32; 2],
     mods: ModifiersState,
+    /// When the window opened, for the events' times.
+    opened: Instant,
 }
 
 struct App {
@@ -136,10 +140,73 @@ fn open(path: Option<&Path>, event_loop: &ActiveEventLoop) -> Result<Viewer, Str
     surface.configure(&gpu.device, &config);
     let renderer = Renderer::new(&gpu, PICTURE_LINEAR_FORMAT);
     let painter = Painter::new(gpu, renderer, &program, config.format.remove_srgb_suffix())?;
-    Ok(Viewer { window, surface, config, program, painter, drag: None, cursor: [-1; 2], mods: ModifiersState::empty() })
+    Ok(Viewer {
+        window,
+        surface,
+        config,
+        program,
+        painter,
+        drag: None,
+        cursor: [-1; 2],
+        mods: ModifiersState::empty(),
+        opened: Instant::now(),
+    })
 }
 
 impl Viewer {
+    /// An event for the program's handlers (`wm_event_add_ghostevent`).
+    fn send(&mut self, kind: EventType, val: i16, text: &str) {
+        let ms = self.opened.elapsed().as_millis() as u64;
+        self.program.event(kind, val, self.cursor, text, ms);
+        if self.program.is_tagged() {
+            self.window.request_redraw();
+        }
+    }
+
+    /// The modifier keys as events, those that changed.
+    fn modifiers(&mut self, now: ModifiersState) {
+        let before = self.mods;
+        self.mods = now;
+        for (bit, kind) in [
+            (ModifiersState::SHIFT, EVT_LEFTSHIFTKEY),
+            (ModifiersState::CONTROL, EVT_LEFTCTRLKEY),
+            (ModifiersState::ALT, EVT_LEFTALTKEY),
+            (ModifiersState::SUPER, EVT_OSKEY),
+        ] {
+            if before.contains(bit) != now.contains(bit) {
+                self.send(kind, if now.contains(bit) { KM_PRESS } else { KM_RELEASE }, "");
+            }
+        }
+    }
+
+    /// A key, as Blender names it, and the text it types.
+    fn key(&mut self, key: &Key, pressed: bool, text: Option<&str>) {
+        let kind = match key {
+            Key::Named(NamedKey::Escape) => EVT_ESCKEY,
+            Key::Named(NamedKey::Enter) => EVT_RETKEY,
+            Key::Named(NamedKey::Backspace) => EVT_BACKSPACEKEY,
+            Key::Named(NamedKey::Delete) => EVT_DELKEY,
+            Key::Named(NamedKey::Tab) => EVT_TABKEY,
+            Key::Named(NamedKey::Space) => EVT_SPACEKEY,
+            Key::Named(NamedKey::ArrowLeft) => EVT_LEFTARROWKEY,
+            Key::Named(NamedKey::ArrowRight) => EVT_RIGHTARROWKEY,
+            Key::Named(NamedKey::ArrowUp) => EVT_UPARROWKEY,
+            Key::Named(NamedKey::ArrowDown) => EVT_DOWNARROWKEY,
+            Key::Named(NamedKey::Home) => EVT_HOMEKEY,
+            Key::Named(NamedKey::End) => EVT_ENDKEY,
+            Key::Character(c) => match c.chars().next().map(|c| c.to_ascii_lowercase()) {
+                Some(c @ 'a'..='z') => EVT_AKEY + (c as i16 - 'a' as i16),
+                Some(c @ '0'..='9') => EVT_ZEROKEY + (c as i16 - '0' as i16),
+                Some('-') => EVT_MINUSKEY,
+                Some('.') => EVT_PERIODKEY,
+                _ => EVT_AKEY,
+            },
+            _ => return,
+        };
+        let text = if pressed { text.unwrap_or("") } else { "" };
+        self.send(kind, if pressed { KM_PRESS } else { KM_RELEASE }, text);
+    }
+
     fn redraw(&mut self) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -207,7 +274,8 @@ impl Viewer {
                     Some(FrameCursor::Default) | None => CursorIcon::Default,
                 };
                 self.window.set_cursor(cursor);
-                p.pointer_moved(to);
+                let ms = self.opened.elapsed().as_millis() as u64;
+                p.event(MOUSEMOVE, KM_NOTHING, to, "", ms);
             }
         }
         if self.program.is_tagged() {
@@ -221,8 +289,9 @@ impl Viewer {
         match button {
             MouseButton::Middle => self.drag = p.view_at(at).map(|(key, _)| Drag::View(key)),
             MouseButton::Left if !p.popups.is_empty() => {
-                p.click(at);
+                return self.send(LEFTMOUSE, KM_PRESS, "");
             }
+            MouseButton::Right => return self.send(RIGHTMOUSE, KM_PRESS, ""),
             MouseButton::Left => {
                 // The zones along regions that can be dragged wider, then the edges between areas.
                 let zone = p.ctx.area_refs(win).into_iter().find_map(|aref| {
@@ -238,7 +307,7 @@ impl Viewer {
                 } else if let Some(m) = AreaMove::start(&mut p.ctx, win, at, false, false) {
                     self.drag = Some(Drag::Edge(Box::new(m), at));
                 } else {
-                    p.click(at);
+                    return self.send(LEFTMOUSE, KM_PRESS, "");
                 }
             }
             _ => {}
@@ -248,7 +317,7 @@ impl Viewer {
         }
     }
 
-    fn released(&mut self) {
+    fn released(&mut self, button: MouseButton) {
         let p = &mut self.program;
         match self.drag.take() {
             Some(Drag::View(key)) => {
@@ -257,7 +326,15 @@ impl Viewer {
             }
             Some(Drag::Edge(m, _)) => m.finish(&mut p.ctx),
             Some(Drag::Region(r)) => r.finish(&mut p.ctx, self.cursor, 3),
-            None => return,
+            None => {
+                let kind = match button {
+                    MouseButton::Left => LEFTMOUSE,
+                    MouseButton::Right => RIGHTMOUSE,
+                    MouseButton::Middle => MIDDLEMOUSE,
+                    _ => return,
+                };
+                return self.send(kind, KM_RELEASE, "");
+            }
         }
         screen_refresh(&mut p.ctx, p.win);
         self.window.request_redraw();
@@ -268,8 +345,8 @@ impl Viewer {
         if let Some((key, v)) = p.view_at(self.cursor) {
             v.dist = (v.dist * 1.2f32.powf(-steps)).max(1e-3);
             p.tag(key);
-        } else {
-            p.scroll(self.cursor, steps);
+        } else if steps != 0.0 {
+            return self.send(if steps > 0.0 { WHEELUPMOUSE } else { WHEELDOWNMOUSE }, KM_PRESS, "");
         }
         if self.program.is_tagged() {
             self.window.request_redraw();
@@ -296,19 +373,15 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => v.resize(size),
             WindowEvent::RedrawRequested => v.redraw(),
-            WindowEvent::ModifiersChanged(m) => v.mods = m.state(),
+            WindowEvent::ModifiersChanged(m) => v.modifiers(m.state()),
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => v.pressed(button),
-            WindowEvent::MouseInput { state: ElementState::Released, .. } => v.released(),
+            WindowEvent::MouseInput { state: ElementState::Released, button, .. } => v.released(button),
             WindowEvent::CursorMoved { position, .. } => {
                 let y = v.config.height as i32 - 1 - position.y as i32;
                 v.moved([position.x as i32, y]);
             }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed() && event.logical_key == Key::Named(NamedKey::Escape) =>
-            {
-                if v.program.close_popups() {
-                    v.window.request_redraw();
-                }
+            WindowEvent::KeyboardInput { event, .. } => {
+                v.key(&event.logical_key, event.state.is_pressed(), event.text.as_deref());
             }
             WindowEvent::MouseWheel { delta, .. } => v.wheel(match delta {
                 MouseScrollDelta::LineDelta(_, y) => y,

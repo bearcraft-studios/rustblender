@@ -6,6 +6,7 @@
 //! interface's scripts ask for, drawn, and answering the pointer. The same for the command that
 //! makes pictures (`ui`) and for the real window (`view`).
 
+mod handlers;
 mod popups;
 
 use crate::scene_view::frame_settings;
@@ -90,6 +91,10 @@ pub struct Program {
     trees: HashMap<RegionKey, Store>,
     list: DrawList,
     hover: Option<ButtonAt>,
+    /// The button being dragged or typed into.
+    active: Option<handlers::Active>,
+    /// The window's events so far, for clicks and drags.
+    pub events: windowmanager::event::EventState,
     /// The menus and pop-overs that are open, each from the one before it.
     pub popups: Vec<popups::Open>,
     /// Something was closed, so that what was under it has to be put together again.
@@ -351,6 +356,8 @@ impl Program {
             trees: HashMap::new(),
             list: DrawList::default(),
             hover: None,
+            active: None,
+            events: windowmanager::event::EventState::default(),
             popups: Vec::new(),
             popups_changed: false,
             problems: Vec::new(),

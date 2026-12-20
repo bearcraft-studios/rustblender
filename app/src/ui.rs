@@ -15,6 +15,7 @@ use editors::screen::edit::{screen_refresh, workspace_change};
 use interface::window::PICTURE_LINEAR_FORMAT;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use windowmanager::event_types::*;
 use windowmanager::screen::region_type;
 use windowmanager::space::space_type;
 use windowmanager::{Context, WindowId, read, userdef};
@@ -62,7 +63,7 @@ fn parse_size(s: &str) -> Option<(i32, i32)> {
 }
 
 /// Runs `ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]
-/// [--click X,Y;X,Y]`.
+/// [--click X,Y;X,Y] [--events STEPS]`.
 /// `started` is when the program started.
 pub fn run(path: Option<&Path>, args: &Args, started: Instant) -> Result<(), String> {
     let out = PathBuf::from(args.value("out").ok_or("--out PNG is missing")?);
@@ -116,8 +117,79 @@ pub fn run(path: Option<&Path>, args: &Args, started: Instant) -> Result<(), Str
             x.trim().parse().map_err(|_| "--click takes numbers")?,
             y.trim().parse().map_err(|_| "--click takes numbers")?,
         ];
-        window.program.pointer_moved(xy);
-        window.program.click(xy);
+        let p = &mut window.program;
+        p.event(MOUSEMOVE, KM_NOTHING, xy, "", 0);
+        p.event(LEFTMOUSE, KM_PRESS, xy, "", 0);
+        p.event(LEFTMOUSE, KM_RELEASE, xy, "", 1);
+        window.draw();
+    }
+    // Events as the window would send them: `move X,Y`, `press KEY`, `release KEY`, `click`,
+    // `type TEXT`, `wheel STEPS`, `show` (what the button under the pointer shows), `draw`.
+    let mut xy = [0, 0];
+    for (n, step) in args.value("events").into_iter().flat_map(|c| c.split(';')).enumerate() {
+        let (verb, rest) = step.trim().split_once(' ').unwrap_or((step.trim(), ""));
+        let time = n as u64 * 400;
+        let p = &mut window.program;
+        let key = |k: &str| match k {
+            "LEFTMOUSE" | "" => Some(LEFTMOUSE),
+            "RIGHTMOUSE" => Some(RIGHTMOUSE),
+            "ESC" => Some(EVT_ESCKEY),
+            "RET" => Some(EVT_RETKEY),
+            "BACKSPACE" => Some(EVT_BACKSPACEKEY),
+            "SHIFT" => Some(EVT_LEFTSHIFTKEY),
+            "CTRL" => Some(EVT_LEFTCTRLKEY),
+            _ => None,
+        };
+        let done = match verb {
+            "move" => {
+                let (x, y) = rest.split_once(',').ok_or("move takes X,Y")?;
+                xy = [
+                    x.trim().parse().map_err(|_| "move takes numbers")?,
+                    y.trim().parse().map_err(|_| "move takes numbers")?,
+                ];
+                p.event(MOUSEMOVE, KM_NOTHING, xy, "", time)
+            }
+            "by" => {
+                let (x, y) = rest.split_once(',').ok_or("by takes DX,DY")?;
+                xy[0] += x.trim().parse::<i32>().map_err(|_| "by takes numbers")?;
+                xy[1] += y.trim().parse::<i32>().map_err(|_| "by takes numbers")?;
+                p.event(MOUSEMOVE, KM_NOTHING, xy, "", time)
+            }
+            "press" | "release" => {
+                let k = key(rest.trim()).ok_or_else(|| format!("no key {rest}"))?;
+                p.event(k, if verb == "press" { KM_PRESS } else { KM_RELEASE }, xy, "", time)
+            }
+            "click" => p.event(LEFTMOUSE, KM_PRESS, xy, "", time) | p.event(LEFTMOUSE, KM_RELEASE, xy, "", time + 1),
+            "type" => rest.chars().fold(0, |a, c| {
+                a | p.event(EVT_AKEY, KM_PRESS, xy, &c.to_string(), time) | p.event(EVT_AKEY, KM_RELEASE, xy, "", time)
+            }),
+            "wheel" => {
+                let steps: i32 = rest.trim().parse().map_err(|_| "wheel takes a number")?;
+                let kind = if steps > 0 { WHEELUPMOUSE } else { WHEELDOWNMOUSE };
+                (0..steps.abs()).fold(0, |a, _| a | p.event(kind, KM_PRESS, xy, "", time))
+            }
+            "find" => {
+                // `find TEXT` or `find TEXT@TENTHS`: the pointer onto a button made with that text.
+                let (text, tenths) = rest.rsplit_once('@').map_or((rest, 5), |(t, n)| (t, n.parse().unwrap_or(5)));
+                window.draw();
+                let p = &mut window.program;
+                xy = p
+                    .find(text.trim(), tenths)
+                    .ok_or_else(|| format!("no button {text}; laid out:\n{}", p.button_names()))?;
+                p.event(MOUSEMOVE, KM_NOTHING, xy, "", time)
+            }
+            "show" => {
+                window.draw();
+                println!("at {},{}: {:?}", xy[0], xy[1], window.program.button_text(xy));
+                continue;
+            }
+            "draw" => {
+                window.draw();
+                continue;
+            }
+            _ => return Err(format!("no event {verb}")),
+        };
+        println!("{step}: {}", if done == 0 { "not used" } else { "used" });
         window.draw();
     }
     write_png(&out, window.output.size.0, window.output.size.1, &window.output.read_rgba(&window.painter.gpu)?)?;
