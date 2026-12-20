@@ -122,6 +122,24 @@ impl<T: Copy> Heap<T> {
         self.tree.first().map(|n| n.value)
     }
 
+    /// `BLI_heap_top`: the key and item with the smallest value.
+    #[must_use]
+    pub fn top(&self) -> Option<(u32, T)> {
+        self.tree.first().map(|n| (n.key, n.item))
+    }
+
+    /// `BLI_heap_node_value`: the value a key has; `None` when it isn't in the heap.
+    #[must_use]
+    pub fn value_of(&self, key: u32) -> Option<f32> {
+        self.find(key).map(|i| self.value(i))
+    }
+
+    /// `BLI_heap_node_ptr`: the item with a key, if it is in the heap.
+    #[must_use]
+    pub fn item_of(&self, key: u32) -> Option<T> {
+        self.find(key).and_then(|i| self.tree.get(i)).map(|n| n.item)
+    }
+
     /// `BLI_heap_pop_min`.
     pub fn pop_min(&mut self) -> Option<T> {
         let last = self.tree.len().checked_sub(1)?;

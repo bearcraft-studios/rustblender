@@ -223,6 +223,11 @@ impl<const D: usize> KDTree<D> {
         found
     }
 
+    /// The points' indices in the order the balanced tree keeps them, which some searches go by.
+    pub fn node_indices(&self) -> impl Iterator<Item = i32> + '_ {
+        self.nodes.iter().map(|n| n.index)
+    }
+
     /// `kdtree_range_search_cb`: calls `f` with every point within `range` (index, position,
     /// squared distance) until it returns `false`.
     pub fn range_search_cb(&self, co: [f32; D], range: f32, mut f: impl FnMut(i32, &[f32; D], f32) -> bool) {
