@@ -9,5 +9,7 @@
 //! The Actions themselves (slots, layers, strips, channelbags) are in [`blenkernel::action`]: the
 //! animation system evaluates them, and crates can't need each other both ways.
 
+pub mod bone_collections;
 pub mod fcurve;
 pub mod keyframing;
+pub mod names;
