@@ -10,7 +10,8 @@
 #include "workbench_world_light.wgsl"
 
 struct VertOut {
-    @builtin(position) position: vec4<f32>,
+    // Overlays and shadow volumes are compared with this depth, where theirs may be equal to it.
+    @invariant @builtin(position) position: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) uv: vec2<f32>,
@@ -27,7 +28,7 @@ struct VertOut {
 // The same with the clip distances, which only the vertex stage has.
 struct VertStageOut {
     @builtin(clip_distances) clip_distances: array<f32, 6>,
-    @builtin(position) position: vec4<f32>,
+    @invariant @builtin(position) position: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) uv: vec2<f32>,

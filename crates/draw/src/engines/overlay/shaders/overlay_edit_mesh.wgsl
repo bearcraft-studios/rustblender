@@ -72,8 +72,10 @@ fn edit_position(lP: vec3<f32>, resource_id: u32) -> EditVert {
     let world_pos = model_point_object_to_world(matrix_buf[resource_id], lP);
     var v: EditVert;
     v.view_pos = (view.viewmat * vec4<f32>(world_pos, 1.0)).xyz;
-    v.position = view.winmat * vec4<f32>(v.view_pos, 1.0);
-    v.position.z += get_homogenous_z_offset(view.winmat, v.view_pos.z, v.position.w, push.retopology_offset);
+    v.position = view_point_world_to_homogenous(view, world_pos);
+    if (push.retopology_offset != 0.0) {
+        v.position.z += get_homogenous_z_offset(view.winmat, v.view_pos.z, v.position.w, push.retopology_offset);
+    }
     return v;
 }
 
@@ -221,7 +223,8 @@ fn frag_edges(v_in: VertOut) -> FragOut {
 
 #ifdef FACE
 struct VertOut {
-    @builtin(position) position: vec4<f32>,
+    // The same depth as the surface below, to be equal to it.
+    @invariant @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat, either) final_color: vec4<f32>,
 }
 
@@ -256,7 +259,10 @@ fn vert_faces(v_in: VertexIn, @builtin(instance_index) inst_id: u32) -> VertOut 
     v_out.final_color = face_color(m_data.x);
     v_out.final_color.a *= push.alpha;
     var p = vert.position;
-    p.z -= push.ndc_offset_factor * push.ndc_offset;
+    // Only the faces of a cage are moved. The others keep the very depth of the surface below them.
+    if (push.ndc_offset != 0.0) {
+        p.z -= push.ndc_offset_factor * push.ndc_offset;
+    }
     v_out.position = clip_position(p);
     return v_out;
 }

@@ -9,6 +9,9 @@
 // edge; others make one quad on their open edges and two on silhouette edges with two faces.
 // Each vertex shader run reads a whole line with adjacency (or a triangle, for the caps) and makes
 // one vertex of what a geometry shader would have made of it.
+//
+// The front ends lie in the surface itself, so their depth has to be the very one of the surface:
+// positions are invariant here and in workbench_prepass.wgsl.
 #include "draw_shader_shared.wgsl"
 
 struct ShadowPassData {
@@ -49,7 +52,7 @@ fn length_squared(v: vec3<f32>) -> f32 {
 }
 
 @vertex
-fn shadow_vert(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> @builtin(position) vec4<f32> {
+fn shadow_vert(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> @invariant @builtin(position) vec4<f32> {
     // Two triangles per quad, one quad per line, or two where every edge counts twice.
     let invocations = select(1u, 2u, double_manifold);
     let in_primitive = vert_id / (6u * invocations);
@@ -124,7 +127,7 @@ fn shadow_vert(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) ins
 }
 
 @vertex
-fn shadow_vert_caps(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> @builtin(position) vec4<f32> {
+fn shadow_vert_caps(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> @invariant @builtin(position) vec4<f32> {
     // One triangle for the front cap, one for the back.
     let in_primitive = vert_id / 6u;
     let first = in_primitive * 3u;
