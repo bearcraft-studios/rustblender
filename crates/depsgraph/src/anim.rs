@@ -11,10 +11,10 @@
 //! What is parsed from an ID's `AnimData` stays with its evaluated copy until that is made again, as the
 //! original's copy of it does.
 
-use crate::anim_props::{DnaProp, PropTable, describe_found, read_by_rna};
+use crate::anim_props::{DnaProp, PropTable, describe_found, find_animated, read_by_rna};
 use crate::builder::rna::context_pointer;
 use crate::builder::rna_paths::{pointer_rna, rna_id_pointer};
-use crate::depsgraph::EvalId;
+use crate::depsgraph::{Depsgraph, EvalId};
 use crate::parts::{Animation, EvalContext, RnaPointer};
 use crate::rig::rig_object;
 use crate::rna_data::MainData;
@@ -33,6 +33,7 @@ use blenlib::Float4x4;
 use dna::{Object, Ptr};
 use makesrna::blender_rna;
 use rna::{PropRef, Rna};
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -42,6 +43,26 @@ struct AnimState {
     cache: AnimCache,
     props: PropTable,
     drivers: Arc<Vec<DriverState>>,
+}
+
+impl Depsgraph {
+    /// The evaluated value of a property by its path from an ID, a number for each element.
+    #[must_use]
+    pub fn value(&self, id: IdRef, path: &str) -> Option<Vec<f32>> {
+        let data = self.evaluated(id)?.data.clone();
+        let p = find_animated(&data, path, &mut BTreeSet::new())?;
+        (0..p.info.array_length.max(1)).map(|i| p.read(&data, i)).collect()
+    }
+
+    /// Callbacks of RNA that animation in this graph needs and that aren't ported yet.
+    #[must_use]
+    pub fn missing_callbacks(&self) -> BTreeSet<String> {
+        let nodes = (0..self.id_nodes.len()).filter_map(|n| self.eval(u32::try_from(n).ok()?));
+        nodes
+            .filter_map(|e| Some(e.anim.as_ref()?.downcast_ref::<AnimState>()?.props.missing.clone()))
+            .flatten()
+            .collect()
+    }
 }
 
 /// A driver, and whether it can't be evaluated until it is changed (`DRIVER_FLAG_INVALID`).

@@ -14,11 +14,13 @@ use bytemuck::Zeroable;
 use dna::{IDProperty, Ptr};
 use makesdna::Prim;
 use makesrna::blender_rna;
+use rna::RnaError;
 use rna::{
     DataPtr, PROP_ANIMATABLE, PROP_AXISANGLE, PROP_COLOR, PROP_COLOR_GAMMA, PROP_PROPORTIONAL, PROP_QUATERNION,
     PathResolved, PointerRna, PropRef, PropertyKind, PropertyRna, PropertySubType, Rna,
 };
 use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::mem::offset_of;
 
 /// The range of a property without limits.
@@ -47,6 +49,10 @@ pub(crate) struct DnaProp {
     range: [f32; 2],
     /// Read and written by RNA.
     callbacks: Option<Box<(PointerRna, rna::PropId)>>,
+    /// The range depends on other values: RNA is asked at each write.
+    asks: Option<Box<(PointerRna, rna::PropId)>>,
+    /// Callbacks of it that aren't ported.
+    missing: Vec<String>,
 }
 
 /// A number as DNA has it.
@@ -136,7 +142,11 @@ impl DnaProp {
             return;
         }
         let Some(&(at, store)) = self.elements.get(index) else { return };
-        let [min, max] = self.range;
+        let asked = self.asks.as_ref().and_then(|c| {
+            let one = OneId::Ref(&*data);
+            range_by_rna(&Rna::new(blender_rna(), &one), &c.0, c.1, self.info.kind)
+        });
+        let [min, max] = asked.unwrap_or(self.range);
         let limited = if value < min {
             min
         } else if value > max {
@@ -173,6 +183,45 @@ impl DnaProp {
             }
         }
     }
+}
+
+/// The range of a number now.
+fn range_by_rna(rna: &Rna<'_>, ptr: &PointerRna, prop: rna::PropId, kind: PropKind) -> Option<[f32; 2]> {
+    if kind == PropKind::Float {
+        rna.float_range(ptr, prop).ok().map(|r| [r.min, r.max])
+    } else {
+        rna.int_range(ptr, prop).ok().map(|r| [r.min as f32, r.max as f32])
+    }
+}
+
+/// The callbacks of a property that aren't ported, and whether one gives its range.
+fn callbacks_of(p: &PropertyRna) -> (Vec<String>, bool) {
+    let (mut missing, mut asks) = (Vec::new(), false);
+    macro_rules! note {
+        ($($slot:expr),+) => {
+            $(if let Err(RnaError::NotPorted(name)) = $slot.get() {
+                missing.push(name.into_owned());
+            })+
+        };
+    }
+    match &p.kind {
+        PropertyKind::Float(k) => {
+            note!(k.get, k.set, k.getarray, k.setarray, k.range);
+            asks = matches!(k.range.get(), Ok(Some(_)));
+        }
+        PropertyKind::Int(k) => {
+            note!(k.get, k.set, k.getarray, k.setarray, k.range);
+            asks = matches!(k.range.get(), Ok(Some(_)));
+        }
+        PropertyKind::Bool(k) => {
+            note!(k.get, k.set, k.getarray, k.setarray);
+        }
+        PropertyKind::Enum(k) => {
+            note!(k.get, k.set);
+        }
+        _ => {}
+    }
+    (missing, asks)
 }
 
 /// An element through RNA.
@@ -301,7 +350,10 @@ fn describe<'d>(
         array_length: length.unwrap_or(0),
         mix_mode: mix_mode(p, n),
     };
-    let mut prop = DnaProp { info, elements: Vec::new(), default: default.unwrap_or_default(), range, callbacks: None };
+    let (missing, asks) = callbacks_of(p);
+    let asks = asks.then(|| Box::new((ptr.clone(), id)));
+    let default = default.unwrap_or_default();
+    let mut prop = DnaProp { info, elements: Vec::new(), default, range, callbacks: None, asks, missing };
     prop.default.resize(n, 0.0);
     match direct(rna, p, ptr, n, place).filter(|_| !has_callbacks) {
         Some(elements) => prop.elements = elements,
@@ -350,11 +402,17 @@ fn direct<'d>(
 }
 
 /// The animated property a path from an ID leads to.
-fn find_animated(data: &IdData, path: &str) -> Option<DnaProp> {
+pub(crate) fn find_animated(data: &IdData, path: &str, missing: &mut BTreeSet<String>) -> Option<DnaProp> {
     let one = OneId::Ref(data);
     let rna = Rna::new(blender_rna(), &one);
     let start = rna.id_pointer_create(OneId::data_ptr(data, data.addr)?).ok()?;
-    let found = rna.path_resolve_property(&start, path).map_err(|e| log::debug!("the path {path}: {e}")).ok()??;
+    let found = rna.path_resolve_property(&start, path).map_err(|e| {
+        log::debug!("the path {path}: {e}");
+        if let RnaError::NotPorted(name) = e {
+            missing.insert(name.into_owned());
+        }
+    });
+    let found = found.ok()??;
     // `BKE_animsys_rna_path_resolve`.
     if matches!(found.prop, Some(PropRef::Rna(p)) if rna.brna.prop(p).flag & PROP_ANIMATABLE == 0) {
         return None;
@@ -414,7 +472,8 @@ fn custom(data: &IdData, at: Ptr) -> Option<DnaProp> {
     let array_length = if is_array { elements.len() } else { 0 };
     let info = PropInfo { kind, subtype: PropSubType::Other, array_length, mix_mode: MixMode::Add };
     let default = vec![0.0; elements.len()];
-    let mut prop = DnaProp { info, elements, default, range: EVERYTHING, callbacks: None };
+    let mut prop =
+        DnaProp { info, elements, default, range: EVERYTHING, callbacks: None, asks: None, missing: Vec::new() };
     // Defaults and range are with the settings for its button.
     let mut defaults = |single: f32, array: Vec<f32>| {
         prop.default.fill(single);
@@ -451,6 +510,8 @@ fn custom(data: &IdData, at: Ptr) -> Option<DnaProp> {
 pub(crate) struct PropTable {
     props: Vec<DnaProp>,
     by_path: FxHashMap<String, Option<PropId>>,
+    /// Callbacks that paths in use need and that aren't ported yet.
+    pub(crate) missing: BTreeSet<String>,
 }
 
 impl PropTable {
@@ -486,9 +547,11 @@ impl AnimatedData for PropsOf<'_> {
         if let Some(id) = self.table.by_path.get(rna_path) {
             return *id;
         }
-        let id = find_animated(self.data, rna_path).and_then(|p| {
-            self.table.props.push(p);
-            PropId::try_from(self.table.props.len() - 1).ok()
+        let table = &mut *self.table;
+        let id = find_animated(self.data, rna_path, &mut table.missing).and_then(|p| {
+            table.missing.extend(p.missing.iter().cloned());
+            table.props.push(p);
+            PropId::try_from(table.props.len() - 1).ok()
         });
         self.table.by_path.insert(rna_path.to_owned(), id);
         id
