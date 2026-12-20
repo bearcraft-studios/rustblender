@@ -9,7 +9,7 @@
 //! Points deformed by the bones of a posed armature: by vertex groups with the names of bones, by
 //! the distance to bones, with linear mixing or dual quaternions.
 
-use crate::armature::{Armature, Bone, Pose, PoseChannel, bbone_deform_segment_index};
+use crate::armature::{Armature, BBoneCache, Bone, Pose, PoseChannel, bbone_deform_segment_index};
 use crate::object_eval::{DeformVerts, defvert_find};
 use crate::rig_enums::{
     ARM_DEF_ENVELOPE, ARM_DEF_INVERT_VGROUP, ARM_DEF_QUATERNION, ARM_DEF_VGROUP, BONE_MULT_VG_ENV, BONE_NO_DEFORM,
@@ -56,80 +56,128 @@ pub fn distfactor_to_bone(position: Float3, bone: &Bone) -> f32 {
     envelope_falloff(from_head - height * height, closest_radius, bone.dist)
 }
 
-/// The two ways to mix the transforms of several bones (`BoneDeformLinearMixer`,
-/// `BoneDeformDualQuaternionMixer`).
-enum Mixer {
-    Linear { delta: Float3, deform: Float3x3 },
-    DualQuaternion(DualQuat),
+/// The two ways to mix the transforms of several bones. With `FULL` the turn of each point is mixed
+/// too, not only its place.
+trait Mixer {
+    fn new() -> Self;
+    /// Adds a transform, given both as a matrix and a dual quaternion.
+    fn accumulate(&mut self, mat: &Float4x4, dq: &DualQuat, co: Float3, weight: f32);
+    /// The movement of the point, and the matrix of it.
+    fn finalize(self, co: Float3, total: f32, armature_weight: f32) -> (Float3, Float3x3);
 }
 
 const ZERO: Float3x3 = Float3x3([[0.0; 3]; 3]);
 
-impl Mixer {
-    fn new(quaternion: bool) -> Mixer {
-        if quaternion {
-            Mixer::DualQuaternion(DualQuat::default())
-        } else {
-            Mixer::Linear { delta: [0.0; 3], deform: ZERO }
+/// `BoneDeformLinearMixer`. The fourth number of `delta` only fills the lane.
+struct Linear<const FULL: bool> {
+    delta: [f32; 4],
+    deform: Float3x3,
+}
+
+impl<const FULL: bool> Mixer for Linear<FULL> {
+    fn new() -> Self {
+        Linear { delta: [0.0; 4], deform: ZERO }
+    }
+
+    #[inline]
+    fn accumulate(&mut self, mat: &Float4x4, _dq: &DualQuat, [x, y, z]: Float3, weight: f32) {
+        let Float4x4([a, b, c, d]) = mat;
+        let moved = [
+            x * a[0] + y * b[0] + c[0] * z + d[0],
+            x * a[1] + y * b[1] + c[1] * z + d[1],
+            x * a[2] + y * b[2] + c[2] * z + d[2],
+            x * a[3] + y * b[3] + c[3] * z + d[3],
+        ];
+        let s = self.delta;
+        self.delta = [
+            s[0] + (moved[0] - x) * weight,
+            s[1] + (moved[1] - y) * weight,
+            s[2] + (moved[2] - z) * weight,
+            s[3] + (moved[3] - 0.0) * weight,
+        ];
+        if FULL {
+            self.deform = self.deform.add(&mat.to_3x3().mul_fl(weight));
         }
     }
 
-    /// Adds a transform, given both as a matrix and a dual quaternion.
-    fn accumulate(&mut self, mat: &Float4x4, dq: &DualQuat, co: Float3, weight: f32, full: bool) {
-        match self {
-            Mixer::Linear { delta, deform } => {
-                *delta = add_v3(*delta, mul_v3_fl(sub_v3(mat.transform_point(co), co), weight));
-                if full {
-                    *deform = deform.add(&mat.to_3x3().mul_fl(weight));
-                }
-            }
-            Mixer::DualQuaternion(sum) => sum.add_weighted_pivot(dq, co, weight, full),
-        }
-    }
-
-    /// The bone, or the two joints of a bendy bone next to the point. Returns the weight.
-    fn add_bone(&mut self, bone: &Bone, c: &PoseChannel, co: Float3, weight: f32, full: bool) -> f32 {
-        if weight == 0.0 {
-            return 0.0;
-        }
-        match c.bbone.as_ref().filter(|b| bone.segments() > 1 && b.segments() == bone.segments()) {
-            Some(cache) => {
-                let (index, blend) = bbone_deform_segment_index(bone, cache, co);
-                for (i, w) in [(index, weight * (1.0 - blend)), (index + 1, weight * blend)] {
-                    if let (Some(mat), Some(dq)) = (cache.deform_mats.get(i + 1), cache.dual_quats.get(i)) {
-                        self.accumulate(mat, dq, co, w, full);
-                    }
-                }
-            }
-            None => self.accumulate(&c.chan_mat, &c.deform_dual_quat, co, weight, full),
-        }
-        weight
-    }
-
-    /// The movement of the point, and the matrix of it.
-    fn finalize(self, co: Float3, total: f32, armature_weight: f32) -> (Float3, Float3x3) {
-        match self {
-            Mixer::Linear { delta, deform } => {
-                let scale = armature_weight / total;
-                (mul_v3_fl(delta, scale), deform.mul_fl(scale))
-            }
-            Mixer::DualQuaternion(mut dq) => {
-                dq.normalize(total);
-                let (dco, dmat) = dq.transform_point(co);
-                (mul_v3_fl(sub_v3(dco, co), armature_weight), dmat)
-            }
-        }
+    fn finalize(self, _co: Float3, total: f32, armature_weight: f32) -> (Float3, Float3x3) {
+        let scale = armature_weight / total;
+        let [x, y, z, _] = self.delta;
+        (mul_v3_fl([x, y, z], scale), if FULL { self.deform.mul_fl(scale) } else { ZERO })
     }
 }
 
-/// What deforms: the armature with its pose, and how (`ArmatureDeformParams`).
+/// `BoneDeformDualQuaternionMixer`.
+struct Dual<const FULL: bool>(DualQuat);
+
+impl<const FULL: bool> Mixer for Dual<FULL> {
+    fn new() -> Self {
+        Dual(DualQuat::default())
+    }
+
+    #[inline]
+    fn accumulate(&mut self, _mat: &Float4x4, dq: &DualQuat, co: Float3, weight: f32) {
+        self.0.add_weighted_pivot(dq, co, weight, FULL);
+    }
+
+    fn finalize(mut self, co: Float3, total: f32, armature_weight: f32) -> (Float3, Float3x3) {
+        self.0.normalize(total);
+        let (dco, dmat) = self.0.transform_point(co);
+        (mul_v3_fl(sub_v3(dco, co), armature_weight), dmat)
+    }
+}
+
+/// What the loop over the points needs of a bone, close together.
+struct DeformBone<'a> {
+    mat: Float4x4,
+    dual_quat: &'a DualQuat,
+    bone: &'a Bone,
+    /// Of a bendy bone.
+    bendy: Option<&'a BBoneCache>,
+    is_weight_times_envelope: bool,
+}
+
+impl<'a> DeformBone<'a> {
+    fn new(bone: &'a Bone, c: &'a PoseChannel) -> DeformBone<'a> {
+        DeformBone {
+            mat: c.chan_mat,
+            dual_quat: &c.deform_dual_quat,
+            bone,
+            bendy: c.bbone.as_deref().filter(|b| bone.segments() > 1 && b.segments() == bone.segments()),
+            is_weight_times_envelope: bone.flag & BONE_MULT_VG_ENV != 0,
+        }
+    }
+
+    /// The bone, or the two joints of a bendy bone next to the point. Returns the weight
+    /// (`pchan_bone_deform`).
+    #[inline]
+    fn add_to(&self, mixer: &mut impl Mixer, co: Float3, weight: f32) -> f32 {
+        if weight == 0.0 {
+            return 0.0;
+        }
+        match self.bendy {
+            Some(cache) => {
+                let (index, blend) = bbone_deform_segment_index(self.bone, cache, co);
+                for (i, w) in [(index, weight * (1.0 - blend)), (index + 1, weight * blend)] {
+                    if let (Some(mat), Some(dq)) = (cache.deform_mats.get(i + 1), cache.dual_quats.get(i)) {
+                        mixer.accumulate(mat, dq, co, w);
+                    }
+                }
+            }
+            None => mixer.accumulate(&self.mat, self.dual_quat, co, weight),
+        }
+        weight
+    }
+}
+
+/// What deforms: the bones of an armature with their pose, and how (`ArmatureDeformParams`).
 pub struct ArmatureDeform<'a> {
-    pub arm: &'a Armature,
-    pub pose: &'a Pose,
     /// `eArmature_DeformFlag`.
-    pub deformflag: i16,
-    /// The channel for each vertex group.
-    by_group: Vec<Option<usize>>,
+    deformflag: i16,
+    /// The bone for each vertex group.
+    by_group: Vec<Option<DeformBone<'a>>>,
+    /// Those whose envelopes reach points without a group of a bone.
+    envelopes: Vec<DeformBone<'a>>,
     /// The group that masks the armature, if any.
     mask: Option<i32>,
     target_to_armature: Float4x4,
@@ -149,12 +197,21 @@ impl<'a> ArmatureDeform<'a> {
         mask_group: &str,
     ) -> ArmatureDeform<'a> {
         let armature_to_target = world_to_target.mul(armature_to_world);
-        let by_group = groups.iter().map(|g| arm.find(g).filter(|&i| arm.bone(i).flag & BONE_NO_DEFORM == 0)).collect();
+        let does_deform = |b: &Bone| b.flag & BONE_NO_DEFORM == 0;
+        let of_group = |g: &String| {
+            let i = arm.find(g).filter(|&i| does_deform(arm.bone(i)))?;
+            Some(DeformBone::new(arm.bone(i), pose.at(i)))
+        };
+        let envelopes = arm.bones.iter().zip(&pose.channels).filter(|(b, _)| does_deform(b) && b.weight != 0.0);
+        let uses = |flag| deformflag & flag != 0;
         ArmatureDeform {
-            arm,
-            pose,
             deformflag,
-            by_group: if deformflag & ARM_DEF_VGROUP != 0 { by_group } else { Vec::new() },
+            by_group: if uses(ARM_DEF_VGROUP) { groups.iter().map(of_group).collect() } else { Vec::new() },
+            envelopes: if uses(ARM_DEF_ENVELOPE) {
+                envelopes.map(|(b, c)| DeformBone::new(b, c)).collect()
+            } else {
+                Vec::new()
+            },
             mask: groups.iter().position(|g| g == mask_group).and_then(|i| i32::try_from(i).ok()),
             target_to_armature: armature_to_target.inverted().unwrap_or(Float4x4::ZERO),
             armature_to_target,
@@ -162,17 +219,18 @@ impl<'a> ArmatureDeform<'a> {
     }
 
     /// `armature_vert_task_with_mixer`: one point. `prev` is where it was before the modifiers that
-    /// this one is mixed with (`vert_coords_prev`), `weights` its weights when it has any.
-    fn vertex(
+    /// this one is mixed with (`vert_coords_prev`), `weights` its weights in a mesh that has any.
+    #[inline]
+    fn vertex<M: Mixer>(
         &self,
         co: &mut Float3,
         prev: Option<Float3>,
         mat: Option<&mut Float3x3>,
         weights: Option<&[MDeformWeight]>,
     ) {
-        let invert = self.deformflag & ARM_DEF_INVERT_VGROUP != 0;
         let (mut armature_weight, mut prevco_weight) = (1.0, 0.0);
         if let (Some(group), Some(weights)) = (self.mask, weights) {
+            let invert = self.deformflag & ARM_DEF_INVERT_VGROUP != 0;
             let mask = defvert_find(weights, group).unwrap_or(0.0);
             if prev.is_some() {
                 prevco_weight = if invert { mask } else { 1.0 - mask };
@@ -186,29 +244,25 @@ impl<'a> ArmatureDeform<'a> {
                 }
             }
         }
-        let full = mat.is_some();
-        let mut mixer = Mixer::new(self.deformflag & ARM_DEF_QUATERNION != 0);
+        let mut mixer = M::new();
         // In the space of the armature.
         let mut p = self.target_to_armature.transform_point(prev.unwrap_or(*co));
         let (mut contrib, mut deformed) = (0.0f32, false);
         for dw in weights.unwrap_or(&[]) {
-            let Some(i) = usize::try_from(dw.def_nr).ok().and_then(|g| *self.by_group.get(g)?) else { continue };
-            let bone = self.arm.bone(i);
+            let Some(Some(b)) = usize::try_from(dw.def_nr).ok().and_then(|g| self.by_group.get(g)) else { continue };
             let mut weight = dw.weight;
-            if bone.flag & BONE_MULT_VG_ENV != 0 {
-                weight *= distfactor_to_bone(p, bone);
+            if b.is_weight_times_envelope {
+                weight *= distfactor_to_bone(p, b.bone);
             }
-            contrib += mixer.add_bone(bone, self.pose.at(i), p, weight, full);
+            contrib += b.add_to(&mut mixer, p, weight);
             deformed = true;
         }
         // Envelopes are only for points without any group of a bone.
-        if !deformed && self.deformflag & ARM_DEF_ENVELOPE != 0 {
-            for (bone, c) in self.arm.bones.iter().zip(&self.pose.channels) {
-                if bone.flag & BONE_NO_DEFORM == 0 && bone.weight != 0.0 {
-                    // `dist_bone_deform`.
-                    let weight = distfactor_to_bone(p, bone) * bone.weight;
-                    contrib += mixer.add_bone(bone, c, p, weight, full);
-                }
+        if !deformed {
+            for b in &self.envelopes {
+                // `dist_bone_deform`.
+                let weight = distfactor_to_bone(p, b.bone) * b.bone.weight;
+                contrib += b.add_to(&mut mixer, p, weight);
             }
         }
         if contrib > 0.0001 {
@@ -232,21 +286,45 @@ impl<'a> ArmatureDeform<'a> {
         mats: Option<&mut [Float3x3]>,
         deform_verts: Option<&DeformVerts>,
     ) {
-        const GRAIN: usize = 32;
-        let weights = |i: usize| deform_verts.filter(|d| !d.is_empty() && i < d.len()).map(|d| d.vert(i));
-        let prev = |i: usize| prev.and_then(|p| p.get(i)).copied();
+        match (mats, self.deformflag & ARM_DEF_QUATERNION != 0) {
+            (Some(mats), false) => self.points::<Linear<true>>(coords, prev, Some(mats), deform_verts),
+            (Some(mats), true) => self.points::<Dual<true>>(coords, prev, Some(mats), deform_verts),
+            (None, false) => self.points::<Linear<false>>(coords, prev, None, deform_verts),
+            (None, true) => self.points::<Dual<false>>(coords, prev, None, deform_verts),
+        }
+    }
+
+    /// Points in pieces, on all threads (`armature_vert_task_with_dvert`).
+    fn points<M: Mixer>(
+        &self,
+        coords: &mut [Float3],
+        prev: Option<&[Float3]>,
+        mats: Option<&mut [Float3x3]>,
+        deform_verts: Option<&DeformVerts>,
+    ) {
+        const GRAIN: usize = 512;
+        let piece = |n: usize, coords: &mut [Float3], mats: Option<&mut [Float3x3]>| {
+            let start = n * GRAIN;
+            let prev = |i: usize| prev.and_then(|p| p.get(start + i)).copied();
+            let weights = |i: usize| deform_verts.filter(|d| start + i < d.len()).map(|d| d.vert(start + i));
+            match mats {
+                Some(mats) => coords
+                    .iter_mut()
+                    .zip(mats)
+                    .enumerate()
+                    .for_each(|(i, (co, mat))| self.vertex::<M>(co, prev(i), Some(mat), weights(i))),
+                None => {
+                    coords.iter_mut().enumerate().for_each(|(i, co)| self.vertex::<M>(co, prev(i), None, weights(i)));
+                }
+            }
+        };
+        let pieces = coords.par_chunks_mut(GRAIN);
         match mats {
-            Some(mats) => coords
-                .par_iter_mut()
-                .zip(mats.par_iter_mut())
-                .with_min_len(GRAIN)
-                .enumerate()
-                .for_each(|(i, (co, mat))| self.vertex(co, prev(i), Some(mat), weights(i))),
-            None => coords
-                .par_iter_mut()
-                .with_min_len(GRAIN)
-                .enumerate()
-                .for_each(|(i, co)| self.vertex(co, prev(i), None, weights(i))),
+            Some(mats) => {
+                let mats = mats.par_chunks_mut(GRAIN);
+                pieces.zip(mats).enumerate().for_each(|(n, (co, mats))| piece(n, co, Some(mats)));
+            }
+            None => pieces.enumerate().for_each(|(n, co)| piece(n, co, None)),
         }
     }
 }
