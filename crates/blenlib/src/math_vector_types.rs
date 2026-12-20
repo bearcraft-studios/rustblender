@@ -63,6 +63,9 @@ impl<T: Copy, const N: usize> VecBase<T, N> {
 }
 
 /// An operator between two vectors, and between a vector and a number.
+///
+/// The original also multiplies a vector of floats by a double (`v * std::numbers::pi`), which it rounds
+/// once, after the product: write that as `v.map(|x| (f64::from(x) * PI) as f32)`.
 macro_rules! vec_op {
     ($op:ident $f:ident, $assign:ident $g:ident) => {
         impl<T: Copy + Default + $op<Output = T>, const N: usize> $op for VecBase<T, N> {
