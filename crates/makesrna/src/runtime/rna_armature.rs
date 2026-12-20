@@ -166,6 +166,11 @@ pub(super) fn key_of(r: &Rna, id: DataPtr) -> Res<Option<DataPtr>> {
         [b'M', b'E', ..] => offset_of!(Mesh, key),
         [b'C', b'U', ..] if i32::from(main.dna::<dna::Curve>(id)?.ob_type) != OB_FONT => offset_of!(dna::Curve, key),
         [b'L', b'T', ..] => offset_of!(Lattice, key),
+        // `BKE_key_from_object`.
+        [b'O', b'B', ..] => {
+            let data = main.follow(id.offset(offset_of!(Object, data)))?;
+            return data.map_or(Ok(None), |d| key_of(r, d));
+        }
         _ => return Ok(None),
     };
     main.follow(id.offset(at))
@@ -177,6 +182,21 @@ pub(super) fn shape_key(r: &Rna, id: DataPtr, index: i32) -> Res<PointerRna> {
     let blocks = links(r, key.offset(offset_of!(Key, block)))?;
     let block = usize::try_from(index).ok().and_then(|i| blocks.get(i));
     r.pointer_create(Some(id), of_name(r, "ShapeKey")?, block.map_or(Data::Null, |b| Data::Dna(*b)))
+}
+
+/// `armdef_get_tars`: the targets an Armature constraint has in a list of its own.
+fn armature_targets(r: &Rna, data: DataPtr) -> Res<bool> {
+    let main = r.main()?;
+    for at in links(r, data.offset(offset_of!(dna::bArmatureConstraint, targets)))? {
+        let custom = i32::from(main.dna::<dna::bConstraintTarget>(at)?.flag) & CONSTRAINT_TAR_CUSTOM_SPACE != 0;
+        if let Some(ob) = main.follow(at.offset(offset_of!(dna::bConstraintTarget, tar)))?
+            && !custom
+            && i32::from(main.dna::<Object>(ob)?.r#type) == OB_ARMATURE
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `BKE_constraint_targets_get`, as far as whether one of them is an armature used as such.
@@ -198,7 +218,8 @@ fn targets_bone(r: &Rna, p: &PointerRna) -> Res<bool> {
                 CONSTRAINT_TYPE_GEOMETRY_ATTRIBUTE => is_armature(offset_of!(dna::bGeometryAttributeConstraint, target)),
                 CONSTRAINT_TYPE_KINEMATIC => Ok(is_armature(offset_of!(dna::bKinematicConstraint, tar))?
                     || is_armature(offset_of!(dna::bKinematicConstraint, poletar))?),
-                // The others have no targets, or (Armature) many with a space of their own.
+                CONSTRAINT_TYPE_ARMATURE => armature_targets(r, data),
+                // The others have no targets.
                 _ => Ok(false),
             }
         };
