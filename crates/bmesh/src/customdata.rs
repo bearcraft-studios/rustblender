@@ -17,6 +17,7 @@ use blenlib::math_base::round_fl_to_uchar_clamp;
 use blenlib::math_rotation::{expmap_to_quat, quat_to_expmap};
 use blenlib::math_vector::{len_squared_v2v2, normalize_v3};
 use blenlib::string_utils::uniquename;
+use rayon::prelude::*;
 use std::borrow::Cow;
 
 /// `MDeformWeight`: how much a vertex belongs to a vertex group.
@@ -144,7 +145,7 @@ macro_rules! layer_types {
             pub fn gather(&self, places: &[usize]) -> Self {
                 match self {
                     $(Self::$name(v) => {
-                        Self::$name(places.iter().map(|&i| v.get(i).cloned().unwrap_or($default)).collect())
+                        Self::$name(places.par_iter().with_min_len(4096).map(|&i| v.get(i).cloned().unwrap_or($default)).collect())
                     })+
                 }
             }

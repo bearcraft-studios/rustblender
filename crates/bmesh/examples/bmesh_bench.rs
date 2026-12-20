@@ -63,6 +63,9 @@ fn main() {
         let mesh = sheet(n);
         println!("{} vertices, {} threads", mesh.positions.len(), rayon::current_num_threads());
         let is_big = verts > 1_000_000;
+        // With BMESH_OPS=NAME,NAME only some.
+        let only = std::env::var("BMESH_OPS").unwrap_or_default();
+        let is_wanted = |name: &str| only.is_empty() || only.split(',').any(|o| o == name);
         let runs = if is_big { 1 } else { 3 };
         let loaded = || {
             let mut bm = BMesh::default();
@@ -70,15 +73,26 @@ fn main() {
             bm.from_mesh(&mesh, &FromMeshParams::default()).unwrap();
             bm
         };
-        best("from_mesh", runs, BMesh::default, |bm| bm.from_mesh(&mesh, &FromMeshParams::default()).unwrap());
-        best("to_mesh", runs, loaded, |bm| {
-            bm.to_mesh();
-        });
-        best("copy", runs, loaded, |bm| {
-            bm.copy();
-        });
-        best("normal_update", runs, loaded, BMesh::normals_update);
+        if is_wanted("from_mesh") {
+            best("from_mesh", runs, BMesh::default, |bm| bm.from_mesh(&mesh, &FromMeshParams::default()).unwrap());
+        }
+        if is_wanted("to_mesh") {
+            best("to_mesh", runs, loaded, |bm| {
+                bm.to_mesh();
+            });
+        }
+        if is_wanted("copy") {
+            best("copy", runs, loaded, |bm| {
+                bm.copy();
+            });
+        }
+        if is_wanted("normal_update") {
+            best("normal_update", runs, loaded, BMesh::normals_update);
+        }
         let op = |name: &str, slot: &str, htype: u8, set: &dyn Fn(&mut Slots, &BMesh)| {
+            if !is_wanted(name) {
+                return;
+            }
             best(name, runs, loaded, |bm| {
                 let elems = bm.elems_all(htype);
                 let mut op = bmesh::BMOperator::new(name).unwrap();

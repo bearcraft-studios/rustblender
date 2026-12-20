@@ -14,7 +14,8 @@
 use crate::array::Array;
 use crate::bmesh_class::{
     BM_EDGE, BM_ELEM_HIDDEN, BM_ELEM_SEAM, BM_ELEM_SELECT, BM_ELEM_SELECT_UV, BM_ELEM_SELECT_UV_EDGE, BM_ELEM_SMOOTH,
-    BM_FACE, BM_LOOP, BM_VERT, BMEdge, BMFace, BMLoop, BMVert, BMesh, EdgeId, Elem, ElemId, FaceId, LoopId, VertId,
+    BM_FACE, BM_LOOP, BM_VERT, BMEdge, BMFace, BMLoop, BMVert, BMesh, EdgeId, Elem, ElemId, Element, FaceId, LoopId,
+    Pool, VertId,
 };
 use crate::bmesh_core::SKIP_CD;
 use crate::bmesh_iterators::{Cursor, LoopsOfFace};
@@ -490,52 +491,81 @@ impl BMesh {
     /// `BM_mesh_bm_to_me`: the mesh as arrays. The indices of the elements are brought up to date.
     pub fn to_mesh(&mut self) -> MeshData {
         self.elem_index_ensure(BM_VERT | BM_EDGE | BM_FACE | BM_LOOP);
-        let places = Table {
-            verts: self.verts.ids().map(ElemId::slot).collect(),
-            edges: self.edges.ids().map(ElemId::slot).collect(),
-            faces: self.faces.ids().map(ElemId::slot).collect(),
-            loops: self.loops_in_order().into_iter().map(ElemId::slot).collect(),
-        };
         let (verts, edges, loops, faces) = (&self.verts, &self.edges, &self.loops, &self.faces);
-        let vert = |&i: &usize| &verts[VertId::from_slot(i)];
-        let edge = |&i: &usize| &edges[EdgeId::from_slot(i)];
-        let corner = |&i: &usize| &loops[LoopId::from_slot(i)];
-        let face = |&i: &usize| &faces[FaceId::from_slot(i)];
+        let (v_rows, e_rows, f_rows) = (rows_of(verts), rows_of(edges), rows_of(faces));
+        // With no free places between them, an element's number is its place.
+        let vert = |id: VertId| if v_rows.is_none() { number(id) } else { verts[id].index() };
+        let edge = |id: EdgeId| if e_rows.is_none() { number(id) } else { edges[id].index() };
 
-        let mut mesh = MeshData {
-            positions: places.verts.par_iter().map(|i| vert(i).co).collect(),
-            edges: places.edges.par_iter().map(|i| [verts[edge(i).v1].index(), verts[edge(i).v2].index()]).collect(),
-            corner_verts: places.loops.par_iter().map(|i| verts[corner(i).v].index()).collect(),
-            corner_edges: places.loops.par_iter().map(|i| edges[corner(i).e].index()).collect(),
-            ..MeshData::default()
-        };
-        mesh.face_offsets = std::iter::once(0)
-            .chain(places.faces.iter().scan(0, |at, i| {
-                *at += i32::try_from(face(i).len).unwrap_or(0);
-                Some(*at)
-            }))
-            .collect();
+        let (positions, v_flags) = read_all(verts, v_rows.as_deref(), |v| (v.co, v.head.hflag));
+        let (edge_verts, e_flags) = read_all(edges, e_rows.as_deref(), |e| ([vert(e.v1), vert(e.v2)], e.head.hflag));
+        let (shapes, f_looks) = read_all(faces, f_rows.as_deref(), |f| ((f.l_first, f.len), (f.head.hflag, f.mat_nr)));
+        let (f_flags, materials): (Vec<u8>, Vec<i16>) = f_looks.into_iter().unzip();
+        let mut mesh = MeshData { positions, edges: edge_verts, ..MeshData::default() };
+        mesh.face_offsets = Vec::with_capacity(shapes.len() + 1);
+        let mut corners = 0;
+        mesh.face_offsets.push(0);
+        mesh.face_offsets.extend(shapes.iter().map(|&(_, len)| {
+            corners += len;
+            i32::try_from(corners).unwrap_or(0)
+        }));
+        let need_uv_select = self.ldata.has_layer(CdType::Float2);
+        mesh.corner_verts = vec![0; corners];
+        mesh.corner_edges = vec![0; corners];
+        let mut l_flags = vec![0; if need_uv_select { corners } else { 0 }];
+        // Each thread gets some faces and the places of their corners.
+        let mut parts = Vec::with_capacity(shapes.len() / FACES + 1);
+        let mut rest = (mesh.corner_verts.as_mut_slice(), mesh.corner_edges.as_mut_slice(), l_flags.as_mut_slice());
+        for shapes in shapes.chunks(FACES) {
+            let len = shapes.iter().map(|&(_, len)| len).sum();
+            let (v, e, flags) = rest;
+            let (Some((v, v_rest)), Some((e, e_rest))) = (v.split_at_mut_checked(len), e.split_at_mut_checked(len))
+            else {
+                break;
+            };
+            let (flags, flags_rest) = flags.split_at_mut_checked(len).unwrap_or_default();
+            parts.push((shapes, v, e, flags));
+            rest = (v_rest, e_rest, flags_rest);
+        }
+        parts.into_par_iter().for_each(|(shapes, v, e, flags)| {
+            let (mut corners, mut flags) = (v.iter_mut().zip(e), flags.iter_mut());
+            for &(first, len) in shapes {
+                let mut l = first;
+                for (v, e) in corners.by_ref().take(len) {
+                    let corner = &loops[l];
+                    (*v, *e) = (vert(corner.v), edge(corner.e));
+                    if let Some(flag) = flags.next() {
+                        *flag = corner.head.hflag;
+                    }
+                    l = corner.next;
+                }
+            }
+        });
 
-        for (cd, domain, rows) in [
-            (&self.vdata, AttrDomain::Point, &places.verts),
-            (&self.edata, AttrDomain::Edge, &places.edges),
-            (&self.pdata, AttrDomain::Face, &places.faces),
-            (&self.ldata, AttrDomain::Corner, &places.loops),
+        let all = |rows: &Option<Vec<usize>>, n: usize| rows.clone().unwrap_or_else(|| (0..n).collect());
+        for (cd, domain) in [
+            (&self.vdata, AttrDomain::Point),
+            (&self.edata, AttrDomain::Edge),
+            (&self.pdata, AttrDomain::Face),
+            (&self.ldata, AttrDomain::Corner),
         ] {
-            add_layers_to_mesh(&mut mesh, cd, domain, rows);
+            if cd.layers.is_empty() {
+                continue;
+            }
+            let rows = match domain {
+                AttrDomain::Point => all(&v_rows, verts.len()),
+                AttrDomain::Edge => all(&e_rows, edges.len()),
+                AttrDomain::Face => all(&f_rows, faces.len()),
+                _ => self.loops_in_order().into_iter().map(ElemId::slot).collect(),
+            };
+            add_layers_to_mesh(&mut mesh, cd, domain, &rows);
         }
         let name_of = |i: Option<usize>| i.and_then(|i| self.ldata.layers.get(i)).map(|l| l.name.clone());
         mesh.active_uv_map = name_of(self.ldata.active_layer_index(CdType::Float2));
         mesh.default_uv_map = name_of(self.ldata.render_layer_index(CdType::Float2));
 
         // What an element's flags say is an attribute only if it is so anywhere.
-        let need_uv_select = self.ldata.has_layer(CdType::Float2);
         mesh.uv_select_sync_valid = need_uv_select && self.uv_select_sync_valid;
-        let v_flags: Vec<u8> = places.verts.par_iter().map(|i| vert(i).head.hflag).collect();
-        let e_flags: Vec<u8> = places.edges.par_iter().map(|i| edge(i).head.hflag).collect();
-        let f_flags: Vec<u8> = places.faces.par_iter().map(|i| face(i).head.hflag).collect();
-        let l_flags: Vec<u8> =
-            if need_uv_select { places.loops.par_iter().map(|i| corner(i).head.hflag).collect() } else { Vec::new() };
         let (point, edge_d, face_d, corner_d) =
             (AttrDomain::Point, AttrDomain::Edge, AttrDomain::Face, AttrDomain::Corner);
         for (name, domain, flags, flag, inverse, always) in [
@@ -553,13 +583,13 @@ impl BMesh {
             (".uv_select_face", face_d, &f_flags, BM_ELEM_SELECT_UV, false, need_uv_select),
         ] {
             let is = |f: u8| (f & flag != 0) != inverse;
-            if always || (!name.starts_with(".uv_select") && flags.iter().any(|&f| is(f))) {
+            if always || (!name.starts_with(".uv_select") && flags.par_iter().with_min_len(4096).any(|&f| is(f))) {
                 let values: Vec<u8> = flags.par_iter().map(|&f| u8::from(is(f))).collect();
                 add_attribute(&mut mesh.attributes, name, domain, AttrValues::Bool(Cow::Owned(values)));
             }
         }
-        if faces.iter().any(|f| f.mat_nr != 0) {
-            let values: Vec<i32> = places.faces.par_iter().map(|i| i32::from(face(i).mat_nr)).collect();
+        if materials.iter().any(|&m| m != 0) {
+            let values: Vec<i32> = materials.iter().map(|&m| i32::from(m)).collect();
             add_attribute(&mut mesh.attributes, "material_index", face_d, AttrValues::Int32(Cow::Owned(values)));
         }
 
@@ -582,12 +612,34 @@ impl BMesh {
     }
 }
 
-/// The places of a mesh's elements in their arenas, in order.
-struct Table {
-    verts: Vec<usize>,
-    edges: Vec<usize>,
-    faces: Vec<usize>,
-    loops: Vec<usize>,
+/// Faces a thread takes at a time.
+const FACES: usize = 2048;
+
+/// The places in use of an arena, in order; none if all are.
+fn rows_of<T: Element>(pool: &Pool<T>) -> Option<Vec<usize>> {
+    (pool.len() != pool.places()).then(|| pool.ids().map(ElemId::slot).collect())
+}
+
+fn number(id: impl ElemId) -> i32 {
+    i32::try_from(id.slot()).unwrap_or(0)
+}
+
+/// Two things of each element, in order.
+fn read_all<T: Element + Sync, A: Send, B: Send>(
+    pool: &Pool<T>,
+    rows: Option<&[usize]>,
+    read: impl Fn(&T) -> (A, B) + Send + Sync,
+) -> (Vec<A>, Vec<B>) {
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    let (items, null) = (pool.items(), T::NULL);
+    match rows {
+        None => items.par_iter().with_min_len(4096).map(read).unzip_into_vecs(&mut a, &mut b),
+        Some(rows) => {
+            let element = |&i: &usize| read(items.get(i).unwrap_or(&null));
+            rows.par_iter().with_min_len(4096).map(element).unzip_into_vecs(&mut a, &mut b);
+        }
+    }
+    (a, b)
 }
 
 /// Where the elements of a mesh went; `None` where the place is the element's number.
@@ -673,6 +725,9 @@ fn add_attribute(storage: &mut AttributeStorage<'static>, name: &str, domain: At
     }
     let one =
         single!(Bool Int8 Int16_2D Int32 Int32_2D Float Float2 Float3 Float4x4 ColorByte ColorFloat Quaternion Float4);
-    let data = one.map_or_else(|| AttrData::Array(values.clone()), AttrData::Single);
+    let data = match one {
+        Some(one) => AttrData::Single(one),
+        None => AttrData::Array(values),
+    };
     storage.add(Attribute { name: name.to_owned(), domain, data });
 }
