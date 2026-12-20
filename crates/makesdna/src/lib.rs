@@ -57,11 +57,13 @@ pub enum Prim {
 }
 
 impl Prim {
+    /// The original is built with unsigned `char` on every platform ("Chars are always unsigned",
+    /// dna_genfile.cc): only `int8_t` is signed.
     #[must_use]
     pub fn from_type_name(name: &str) -> Self {
         match name {
-            "char" | "int8_t" => Prim::I8,
-            "uchar" | "uint8_t" | "bool" => Prim::U8,
+            "char" | "uchar" | "uint8_t" | "bool" => Prim::U8,
+            "int8_t" => Prim::I8,
             "short" | "int16_t" => Prim::I16,
             "ushort" | "uint16_t" => Prim::U16,
             "int" | "int32_t" => Prim::I32,

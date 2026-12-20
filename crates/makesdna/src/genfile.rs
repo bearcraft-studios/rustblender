@@ -388,20 +388,21 @@ fn write(d: &mut [u8], at: usize, v: &[u8]) {
 }
 
 /// `cast_primitive_type`: integers keep their bits through a 64-bit integer (signed values sign
-/// extended), floats go through a double; `char`/`uchar` to float divides by 255.
+/// extended; `char` is unsigned, as the original is built), floats go through a double;
+/// `char`/`uchar` to float divides by 255.
 fn cast_primitive(old_type: usize, new_type: usize, array_len: usize, old: &[u8], new: &mut [u8]) {
     let (Some(old_len), Some(new_len)) = (elem_type_size(old_type), elem_type_size(new_type)) else { return };
     for a in 0..array_len {
         let at = a * old_len;
         let (vi, mut vf): (u64, f64) = match old_type {
-            TYPE_CHAR | TYPE_INT8 => match read::<1>(old, at) {
+            TYPE_INT8 => match read::<1>(old, at) {
                 Some(b) => {
                     let v = i8::from_le_bytes(b);
                     (v as i64 as u64, f64::from(v))
                 }
                 None => return,
             },
-            TYPE_UCHAR => match read::<1>(old, at) {
+            TYPE_CHAR | TYPE_UCHAR => match read::<1>(old, at) {
                 Some(b) => {
                     let v = u8::from_le_bytes(b);
                     (u64::from(v), f64::from(v))
@@ -648,7 +649,7 @@ mod tests {
         d.extend_from_slice(&2.5f32.to_le_bytes());
         d.extend_from_slice(&7i32.to_le_bytes());
         d.extend_from_slice(&(-3i16).to_le_bytes());
-        d.push(255); // char -1 as signed, /255 when cast to float
+        d.push(255); // a char, which is unsigned: /255 when cast to float
         d.push(9);
         d.extend_from_slice(&0xABCD_u32.to_le_bytes());
         d.extend_from_slice(&11i32.to_le_bytes());
@@ -661,10 +662,21 @@ mod tests {
         assert_eq!(u64::from_le_bytes(out[0..8].try_into().unwrap()), 0xABCD);
         assert_eq!((f(8), f(12), f(16)), (1.5, 2.5, 0.0));
         assert_eq!(f(20), -3.0);
-        assert_eq!(f(24), -1.0 / 255.0);
+        assert_eq!(f(24), 1.0);
         assert_eq!(i(28), 7);
         assert_eq!((i(32), i(36), i(40)), (11, 12, 0));
         assert_eq!(i(44), 0, "a new member starts zero");
+    }
+
+    #[test]
+    fn chars_above_127_stay_positive_when_widened() {
+        let old = sdna(8, &[("Thing", &[("char", "a"), ("uchar", "b"), ("int8_t", "c"), ("char", "d")])]);
+        let new = sdna(8, &[("Thing", &[("short", "a"), ("int", "b"), ("int", "c"), ("int64_t", "d")])]);
+        let out = Reconstruct::new(&old, &new).reconstruct(1, 1, &[200, 201, 202, 255]).unwrap();
+        assert_eq!(out[0..2], 200i16.to_le_bytes());
+        assert_eq!(out[2..6], 201i32.to_le_bytes());
+        assert_eq!(out[6..10], (-54i32).to_le_bytes());
+        assert_eq!(out[10..18], 255i64.to_le_bytes());
     }
 
     #[test]
