@@ -90,7 +90,7 @@ fn values_are_written() {
 /// The 68 that differ are what the original sets while it loads a file, not what is in the file:
 /// the users of IDs and whether they have an extra one (65), whether a collection of a view layer
 /// shows (2), and that updates of extensions were not looked for (1).
-const KNOWN: (usize, usize) = (68, 4935);
+const KNOWN: (usize, usize) = (68, 4298);
 
 const ITEMS: usize = 4;
 const DEPTH: usize = 8;

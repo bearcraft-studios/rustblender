@@ -24,6 +24,12 @@ fn parse<'a>(lines: impl Iterator<Item = &'a str>) -> Lines<'a> {
 fn definitions_have_no_errors() {
     let brna = makesrna::build();
     assert!(brna.def.errors.is_empty(), "{:#?}", brna.def.errors);
+    let (all, seams) = (brna.callbacks(), brna.seams());
+    println!("{} of {} callbacks ported", all.len() - seams.len(), all.len());
+    if let Ok(path) = std::env::var("RNA_SEAMS") {
+        let lines: Vec<_> = seams.iter().map(|(name, uses)| format!("{name}\t{uses}\n")).collect();
+        std::fs::write(path, lines.concat()).unwrap();
+    }
 }
 
 #[test]

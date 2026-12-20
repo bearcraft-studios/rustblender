@@ -128,4 +128,3 @@ pub static NODE_ITEMS: &[(&str, Func)] = &[
 %s];
 """ % ("".join(f"// {x}\n" for x in sorted(files)), funcs, "".join(f'    ("{n}", {n}),\n' for n in names), filters))
     print(f"{count} properties of {len(names)} node types, {filters.count('Func::')} item filters; left:", left)
-
