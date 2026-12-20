@@ -331,16 +331,27 @@ fn newell4(e: Lanes, c: Lanes) -> f32 {
     (((0.0 - t[0]) - t[1]) - t[2]) - t[3]
 }
 
-/// A quad's normal (`normal_calc_ngon`) and the angles at its corners, all four sides at once.
+/// A quad's normal (`normal_calc_ngon`) and its sides, each from its corner to the next.
 #[inline(always)]
-fn quad(p: [Float3; 4]) -> (Float3, Lanes) {
+fn quad_sides(p: [Float3; 4]) -> (Float3, [Lanes; 3]) {
     let x = [p[0][0], p[1][0], p[2][0], p[3][0]];
     let y = [p[0][1], p[1][1], p[2][1], p[3][1]];
     let z = [p[0][2], p[1][2], p[2][2], p[3][2]];
-    // Along each side, from its corner to the next.
     let (ex, ey, ez) = (sub4(next4(x), x), sub4(next4(y), y), sub4(next4(z), z));
     let (n, len) = normalize_v3([newell4(ey, z), newell4(ez, x), newell4(ex, y)]);
-    let n = if len == 0.0 { [0.0, 0.0, 1.0] } else { n };
+    (if len == 0.0 { [0.0, 0.0, 1.0] } else { n }, [ex, ey, ez])
+}
+
+/// A quad's normal by itself.
+#[inline(always)]
+pub(crate) fn quad_normal(p: [Float3; 4]) -> Float3 {
+    quad_sides(p).0
+}
+
+/// A quad's normal and the angles at its corners, all four sides at once.
+#[inline(always)]
+fn quad(p: [Float3; 4]) -> (Float3, Lanes) {
+    let (n, [ex, ey, ez]) = quad_sides(p);
 
     let len_sq = add4(add4(mul4(ex, ex), mul4(ey, ey)), mul4(ez, ez));
     let len = [len_sq[0].sqrt(), len_sq[1].sqrt(), len_sq[2].sqrt(), len_sq[3].sqrt()];

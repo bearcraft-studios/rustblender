@@ -11,6 +11,7 @@
 // `corner_space_custom_data_to_normal`).
 
 use crate::Mesh;
+use crate::mesh_geometry::quad_normal;
 use crate::mesh_tessellate::split_by_face_blocks;
 use crate::threading::{parallel_blocks, parallel_for, parallel_map};
 use blenlib::math_geom::{normal_poly_newell, safe_acos_approx};
@@ -24,12 +25,28 @@ const GRAIN: usize = 1024;
 /// `normals_calc_faces`.
 #[must_use]
 pub fn face_normals(mesh: &Mesh<'_>) -> Vec<[f32; 3]> {
-    parallel_map(mesh.faces_num(), GRAIN, |f| {
-        let range = mesh.face(f);
-        let cv = mesh.corner_verts.get(range).unwrap_or(&[]);
-        let last = cv.last().map_or([0.0; 3], |&v| mesh.position(v));
-        normal_poly_newell(cv.iter().map(|&v| mesh.position(v)), last)
-    })
+    let (positions, corner_verts) = (&mesh.positions[..], &mesh.corner_verts[..]);
+    let at = |v: i32| positions.get(v.cast_unsigned() as usize).copied().unwrap_or([0.0; 3]);
+    let mut normals = vec![[0.0; 3]; mesh.faces_num()];
+    parallel_blocks(normals.chunks_mut(GRAIN).enumerate().collect(), |(block, normals)| {
+        let first = block * GRAIN;
+        let ends = mesh.face_offsets.get(first..).unwrap_or(&[]).windows(2);
+        for (i, (normal, ends)) in normals.iter_mut().zip(ends).enumerate() {
+            let corners = match *ends {
+                [start, end] => corner_verts.get(start.cast_unsigned() as usize..end.cast_unsigned() as usize),
+                _ => None,
+            };
+            // A broken face has what corners there are.
+            let cv = corners.unwrap_or_else(|| corner_verts.get(mesh.face(first + i)).unwrap_or(&[]));
+            *normal = if let &[a, b, c, d] = cv {
+                quad_normal([at(a), at(b), at(c), at(d)])
+            } else {
+                let last = cv.last().map_or([0.0; 3], |&v| at(v));
+                normal_poly_newell(cv.iter().map(|&v| at(v)), last)
+            };
+        }
+    });
+    normals
 }
 
 /// For each corner, its face (filled in parallel, a block of faces per task).
