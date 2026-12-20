@@ -20,6 +20,7 @@ members = [
     "crates/editors",
     "crates/interface",
     "crates/python",
+    "crates/bpy",
     "app",
 ]
 
@@ -66,6 +67,7 @@ windowmanager = { package = "rustblender-windowmanager", path = "crates/windowma
 editors = { package = "rustblender-editors", path = "crates/editors" }
 interface = { package = "rustblender-interface", path = "crates/interface" }
 python = { package = "rustblender-python", path = "crates/python" }
+bpy = { package = "rustblender-bpy", path = "crates/bpy" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"
