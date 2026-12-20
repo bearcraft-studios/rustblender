@@ -10,6 +10,7 @@
 // wait for EEVEE and for editing.
 
 use super::draw_attributes::{AttributeValues, attribute_values};
+use super::draw_command::{EXPAND_INDEX_SLOT, EXPAND_POS_SLOT};
 use super::until_blenkernel_curves::{
     CurveType, bezier_evaluated_offsets, catmull_rom_evaluated_num, catmull_rom_hull, knots_mode, nurbs_basis, ranges,
 };
@@ -37,6 +38,8 @@ pub enum CurveShape {
     /// A line, one pixel wide.
     #[default]
     Strand,
+    /// The same as quads that cover the pixels the original's lines do (draw_line_lib.wgsl).
+    StrandQuads,
     /// A band that faces the view.
     Strip,
     Cylinder,
@@ -56,10 +59,17 @@ impl CurveShape {
     #[must_use]
     pub fn faces(self) -> u32 {
         match self {
-            Self::Strand => 0,
+            Self::Strand | Self::StrandQuads => 0,
             Self::Strip => 1,
             Self::Cylinder => 3,
         }
+    }
+
+    /// What to draw `segments` lines of hair with: quads, unless there are more than
+    /// `quad_lines_max`.
+    #[must_use]
+    pub fn with_quads(self, segments: u32, quad_lines_max: u32) -> Self {
+        if self == Self::Strand && segments <= quad_lines_max { Self::StrandQuads } else { self }
     }
 
     /// What each segment is drawn with: the primitives of the original's strip that start in it.
@@ -67,10 +77,31 @@ impl CurveShape {
     pub fn expand(self) -> (PrimType, u32) {
         match self {
             Self::Strand => (PrimType::Lines, 1),
-            Self::Strip => (PrimType::Tris, 2),
+            Self::StrandQuads | Self::Strip => (PrimType::Tris, 2),
             Self::Cylinder => (PrimType::Tris, 9),
         }
     }
+}
+
+/// What a shader that draws curves with draw_curves_lib.wgsl is described by.
+#[must_use]
+pub fn curves_vertex(info: ShaderCreateInfo, shape: CurveShape) -> ShaderCreateInfo {
+    let faces = shape.faces();
+    // Vertices of the strip for each step along the curve.
+    let per_segment = if faces < 2 { faces + 1 } else { (faces + 1) * 2 + 1 };
+    let (corners, define) = match shape {
+        CurveShape::Strand | CurveShape::StrandQuads => (2, "CURVES_STRAND"),
+        CurveShape::Strip => (3, "CURVES_STRIP"),
+        CurveShape::Cylinder => (3, "CURVES_CYLINDER"),
+    };
+    let info = if shape == CurveShape::StrandQuads { info.define("CURVES_STRAND_QUADS") } else { info };
+    info.storage(EXPAND_POS_SLOT, "curves_pos_rad", "array<vec4<f32>>", Frequency::Batch)
+        .storage(EXPAND_INDEX_SLOT, "curves_indirection", "array<i32>", Frequency::Batch)
+        .constant("CURVES_FACES", "u32", faces.to_string())
+        .constant("CURVES_VERTEX_PER_SEGMENT", "u32", per_segment.to_string())
+        .constant("CURVES_CORNERS", "u32", corners.to_string())
+        .define("CURVES_VERTEX")
+        .define(define)
 }
 
 /// One curve, as the shaders read it.
@@ -360,6 +391,12 @@ pub fn topology_info() -> ShaderCreateInfo {
 }
 
 impl CurvesEvalCache {
+    /// Lines its strands are drawn with, at most.
+    #[must_use]
+    pub fn segments(&self) -> u32 {
+        self.ribbon.as_ref().map_or(0, |b| b.len)
+    }
+
     /// `batch_get`: the strip to draw.
     #[must_use]
     pub fn batch(&self, shape: CurveShape) -> Option<&Batch> {

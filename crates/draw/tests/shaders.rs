@@ -52,7 +52,7 @@ fn every_variant_validates() {
         draw_curves::interpolate_info(),
         draw_curves::topology_info(),
     ];
-    manager.extend(overlay::all());
+    manager.extend(overlay::overlay_shader::all());
     for info in manager {
         check(&info);
         names.insert(info.name.to_string());

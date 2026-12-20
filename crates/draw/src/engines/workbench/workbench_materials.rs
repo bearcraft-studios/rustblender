@@ -162,6 +162,13 @@ impl MaterialImage {
             3 => ExtendMode::MirroredRepeat,
             _ => ExtendMode::Extend,
         };
+        let image = Self::read_image(&image)?;
+        Some(Self { sampler: SamplerState { linear, mipmap: false, extend_x: extend, extend_yz: extend }, ..image })
+    }
+
+    /// The pixels of an image block.
+    #[must_use]
+    pub fn read_image(image: &StructRef<'_>) -> Option<Self> {
         let packed = image
             .list("packedfiles")
             .next()
@@ -182,7 +189,7 @@ impl MaterialImage {
             width: png.width,
             height: png.height,
             rgba: png.rgba,
-            sampler: SamplerState { linear, mipmap: false, extend_x: extend, extend_yz: extend },
+            sampler: SamplerState { linear: true, ..SamplerState::DEFAULT },
             premultiplied: alpha_mode == 1,
             alpha_cutoff: !matches!(alpha_mode, 2 | 3),
         })

@@ -15,6 +15,9 @@ blenlib.workspace = true
 blenloader.workspace = true
 blenkernel.workspace = true
 gpu.workspace = true
+dna.workspace = true
+# The default theme, where the original has it.
+editors.workspace = true
 wgpu.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true

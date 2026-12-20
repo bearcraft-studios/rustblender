@@ -9,6 +9,9 @@
 
 use crate::intern::draw_attributes;
 use crate::intern::mesh_extractors::extract_mesh::{MeshRenderData, VertexLayout};
+use crate::intern::mesh_extractors::extract_mesh_ibo_lines::{
+    LINE_STRIDE, LINE_VERTICES, LOOSE_EDGE, LooseGeometry, extract_lines, extract_loose,
+};
 use crate::intern::mesh_extractors::extract_mesh_ibo_lines_adjacency::extract_lines_adjacency;
 use crate::intern::mesh_extractors::extract_mesh_ibo_tris::{Tris, extract_tris};
 use crate::intern::mesh_extractors::extract_mesh_vbo_attributes::{AttributeData, extract_attribute};
@@ -16,7 +19,8 @@ use crate::intern::mesh_extractors::extract_mesh_vbo_lnor::extract_normals;
 use crate::intern::mesh_extractors::extract_mesh_vbo_pos::extract_positions;
 use blenkernel::Mesh;
 use blenloader::BlendFile;
-use gpu::mesh_pool::{self, MeshArrays};
+use gpu::batch::VertexBuffer;
+use gpu::mesh_pool::{self, IndexArray, MeshArrays};
 use gpu::vertex_format::VertexAttribute;
 use gpu::{Batch, BatchBuffers, PrimType};
 use rayon::prelude::*;
@@ -24,6 +28,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wgpu::util::DeviceExt;
 
 /// What is wanted of a mesh besides its surface (`DRWBatchFlag`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -34,8 +39,12 @@ pub struct MeshBatchRequest {
     pub color: bool,
     /// The active UV map, if there is one.
     pub uv: bool,
-    /// Edges with adjacency, for shadow volumes.
+    /// Edges with adjacency, for shadow volumes and outlines.
     pub edge_detection: bool,
+    /// Edges of faces as lines, for wireframes.
+    pub wires: bool,
+    /// What has no faces: loose edges, and the points of a mesh without edges.
+    pub loose: bool,
 }
 
 impl MeshBatchRequest {
@@ -47,6 +56,8 @@ impl MeshBatchRequest {
             color: self.color || o.color,
             uv: self.uv || o.uv,
             edge_detection: self.edge_detection || o.edge_detection,
+            wires: self.wires || o.wires,
+            loose: self.loose || o.loose,
         }
     }
 
@@ -127,6 +138,11 @@ pub struct MeshBatchCache {
     /// Edges with adjacency (`DRW_cache_mesh_edge_detection_get`).
     pub edge_detection: Option<Batch>,
     pub is_manifold: bool,
+    /// Edges of faces (`wire_edges`), in numbers of three each (see extract_mesh_ibo_lines.rs).
+    pub wires: Option<Batch>,
+    /// Edges without faces, in the same form, and points of a mesh without edges.
+    pub loose_edges: Option<Batch>,
+    pub loose_points: Option<Batch>,
     /// Whether the buffers have a colour (`ac`) and a UV map (`au`).
     pub has_color: bool,
     pub has_uv: bool,
@@ -183,7 +199,11 @@ pub fn upload_meshes(
             };
             let all = range(&(0..m.tris.indices.len() as u32));
             MeshBatchCache {
-                request: *request,
+                // Lines for overlays are added later (`add_lines`).
+                request: MeshBatchRequest { wires: false, loose: false, ..*request },
+                wires: None,
+                loose_edges: None,
+                loose_points: None,
                 surface_per_mat: m.tris.materials.iter().map(range).collect(),
                 edge_detection: m.edge_detection.as_ref().zip(at.first_index.get(1)).and_then(|((lines, _), first)| {
                     (!lines.is_empty()).then(|| {
@@ -205,40 +225,122 @@ pub fn upload_meshes(
         .collect())
 }
 
-/// Adds the edges shadows are cast from to meshes that have everything else.
-pub fn add_edges(
+/// Lines of one mesh that `add_lines` makes.
+#[derive(Default)]
+struct MeshLines {
+    edge_detection: Option<(Vec<[u32; 4]>, bool)>,
+    wires: Option<Vec<[u32; LINE_STRIDE]>>,
+    loose: Option<LooseGeometry>,
+}
+
+/// Adds the lines `wanted` has to meshes whose surfaces are there already: edges shadows are cast
+/// from and outlines are made of, wires and what has no faces.
+pub fn add_lines(
     device: &wgpu::Device,
     file: &BlendFile,
     caches: &mut [(u32, MeshBatchCache)],
+    wanted: &[MeshBatchRequest],
 ) -> Result<CacheStats, String> {
     let t0 = Instant::now();
-    let edges: Vec<Option<(Vec<[u32; 4]>, bool)>> = caches
+    let made: Vec<MeshLines> = caches
         .par_iter()
-        .map(|(b, c)| {
-            let mesh = Mesh::read(file.block(*b)?).ok()?;
-            Some(extract_lines_adjacency(&MeshRenderData::topology(&mesh, c.layout)))
+        .zip(wanted)
+        .map(|((b, c), want)| {
+            let mut lines = MeshLines::default();
+            let has = c.request;
+            let Some(mesh) = file.block(*b).and_then(|b| Mesh::read(b).ok()) else { return lines };
+            let (edges, wires) = (want.edge_detection && !has.edge_detection, want.wires && !has.wires);
+            if edges || wires {
+                let mr = MeshRenderData::topology(&mesh, c.layout, edges);
+                lines.edge_detection = edges.then(|| extract_lines_adjacency(&mr));
+                lines.wires = wires.then(|| extract_lines(&mr));
+            }
+            lines.loose = (want.loose && !has.loose).then(|| extract_loose(&mesh));
+            lines
         })
         .collect();
     let t1 = Instant::now();
-    let items: Vec<(Arc<BatchBuffers>, u32, &[u32])> = caches
-        .iter()
-        .zip(&edges)
-        .map(|((_, c), e)| {
-            let lines = e.as_ref().map_or(&[][..], |(lines, _)| lines);
-            (c.buffers.clone(), c.first_vertex, bytemuck::cast_slice(lines))
-        })
-        .collect();
-    let placed = mesh_pool::upload_indices(device, &items)?;
-    for (((_, c), e), (buffers, first)) in caches.iter_mut().zip(&edges).zip(placed) {
-        c.request.edge_detection = true;
-        let Some((lines, is_manifold)) = e else { continue };
-        c.is_manifold = *is_manifold;
-        c.edge_detection =
-            (!lines.is_empty()).then(|| Batch::new(PrimType::LinesAdjacency, buffers, first, lines.len() as u32 * 4));
+    let upload = |data: &dyn Fn(&MeshLines) -> IndexArray<'_>| {
+        let items: Vec<_> =
+            caches.iter().zip(&made).map(|((_, c), m)| (c.buffers.clone(), c.first_vertex, data(m))).collect();
+        mesh_pool::upload_indices(device, &items)
+    };
+    let edges = upload(&|m| {
+        IndexArray::plain(m.edge_detection.as_ref().map_or(&[][..], |(lines, _)| bytemuck::cast_slice(lines)))
+    })?;
+    let wires = upload(&|m| IndexArray {
+        data: m.wires.as_ref().map_or(&[][..], |lines| bytemuck::cast_slice(lines)),
+        stride: LINE_STRIDE,
+        vertices: LINE_VERTICES,
+    })?;
+    let loose = upload_loose(device, &made);
+    for (((((_, c), m), edges), wires), (loose_edges, loose_points)) in
+        caches.iter_mut().zip(&made).zip(edges).zip(wires).zip(loose)
+    {
+        if let Some((lines, is_manifold)) = &m.edge_detection {
+            let (buffers, first) = edges;
+            c.request.edge_detection = true;
+            c.is_manifold = *is_manifold;
+            c.edge_detection = (!lines.is_empty())
+                .then(|| Batch::new(PrimType::LinesAdjacency, buffers, first, lines.len() as u32 * 4));
+        }
+        if let Some(lines) = &m.wires {
+            let (buffers, first) = wires;
+            c.request.wires = true;
+            // Counted as if there were two numbers to a line, as in any batch of lines.
+            c.wires = (!lines.is_empty())
+                .then(|| Batch::new(PrimType::Lines, buffers, first / LINE_STRIDE as u32 * 2, lines.len() as u32 * 2));
+        }
+        if m.loose.is_some() {
+            c.request.loose = true;
+            (c.loose_edges, c.loose_points) = (loose_edges, loose_points);
+        }
     }
     let stats = CacheStats { extract: t1 - t0, upload: t1.elapsed(), ..CacheStats::default() };
-    log::debug!("edges of {} meshes extracted in {:?}, uploaded in {:?}", caches.len(), stats.extract, stats.upload);
+    log::debug!("lines of {} meshes extracted in {:?}, uploaded in {:?}", caches.len(), stats.extract, stats.upload);
     Ok(stats)
+}
+
+/// Puts what has no faces into one set of buffers: each mesh's edges and points.
+fn upload_loose(device: &wgpu::Device, made: &[MeshLines]) -> Vec<(Option<Batch>, Option<Batch>)> {
+    let mut pos: Vec<[f32; 3]> = Vec::new();
+    let mut elem: Vec<[u32; LINE_STRIDE]> = Vec::new();
+    let mut ranges = Vec::with_capacity(made.len());
+    for m in made {
+        let empty = LooseGeometry::default();
+        let loose = m.loose.as_ref().unwrap_or(&empty);
+        let (first_line, first) = (elem.len() as u32, pos.len() as u32);
+        pos.extend_from_slice(&loose.edges);
+        let lines = loose.edges.len() as u32 / 2;
+        elem.extend((0..lines).map(|i| [first + 2 * i, first + 2 * i + 1, LOOSE_EDGE]));
+        let first_point = pos.len() as u32;
+        pos.extend_from_slice(&loose.points);
+        ranges.push((first_line, lines, first_point, loose.points.len() as u32));
+    }
+    if pos.is_empty() {
+        return vec![(None, None); made.len()];
+    }
+    let buffer = |label: &'static str, contents: &[u8], usage: wgpu::BufferUsages| {
+        let usage = usage | wgpu::BufferUsages::STORAGE;
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+    };
+    let verts = buffer("loose vertices", bytemuck::cast_slice(&pos), wgpu::BufferUsages::VERTEX);
+    if elem.is_empty() {
+        elem.push([0; LINE_STRIDE]);
+    }
+    let elem = buffer("loose edges", bytemuck::cast_slice(&elem), wgpu::BufferUsages::INDEX);
+    let attribute =
+        |name: &str, format| VertexBuffer { buffer: verts.clone(), attribute: VertexAttribute::new(name, format) };
+    // They have no normals; the shader does not look at those, but something has to be bound.
+    let verts = vec![attribute("pos", wgpu::VertexFormat::Float32x3), attribute("nor", wgpu::VertexFormat::Uint32)];
+    let buffers = BatchBuffers::new(verts, Some(elem));
+    let batch = |prim, first, len| (len != 0).then(|| Batch::new(prim, buffers.clone(), first, len));
+    ranges
+        .into_iter()
+        .map(|(line, lines, point, points)| {
+            (batch(PrimType::Lines, line * 2, lines * 2), batch(PrimType::Points, point, points))
+        })
+        .collect()
 }
 
 /// Timings and sizes of getting meshes ready to draw.

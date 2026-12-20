@@ -7,7 +7,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use blenkernel::material::MaterialDisplay;
 use blenlib::Float4x4;
 use blenlib::rand::RandomNumberGenerator;
 use draw::engine::{read_buffer, shader_source};
@@ -36,21 +35,11 @@ fn object(i: u32, rng: &mut RandomNumberGenerator) -> ObjectRef {
     m[3] = [r(-40.0, 40.0), r(-40.0, 40.0), r(-10.0, 10.0), 1.0];
     ObjectRef {
         object: i,
-        data: None,
         id_name: format!("OB{i}"),
-        library: None,
-        ob_type: 1,
         object_to_world: Float4x4(m),
-        color: [1.0; 4],
-        dt: 5,
-        dtx: 0,
-        index: 0,
-        is_selected: false,
-        is_active: false,
         // Some have no bounds and are always drawn.
         bounds: (!i.is_multiple_of(17)).then_some(([-1.0; 3], [1.0; 3])),
-        materials: vec![MaterialDisplay::DEFAULT],
-        material_blocks: vec![None],
+        ..ObjectRef::default()
     }
 }
 

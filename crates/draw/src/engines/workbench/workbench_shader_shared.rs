@@ -93,6 +93,7 @@ impl GeometryType {
             Self::Mesh => "mesh",
             Self::PointCloud => "ptcloud",
             Self::Curves(CurveShape::Strand) => "strands",
+            Self::Curves(CurveShape::StrandQuads) => "strand_quads",
             Self::Curves(CurveShape::Strip) => "strips",
             Self::Curves(CurveShape::Cylinder) => "cylinders",
         }

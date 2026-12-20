@@ -12,6 +12,7 @@
 //! picture. [`VertexLayout`] says which a mesh has.
 
 pub mod extract_mesh;
+pub mod extract_mesh_ibo_lines;
 pub mod extract_mesh_ibo_lines_adjacency;
 pub mod extract_mesh_ibo_tris;
 pub mod extract_mesh_vbo_attributes;

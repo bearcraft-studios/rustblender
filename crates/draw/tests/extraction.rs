@@ -86,7 +86,13 @@ fn check(file: &str, numbers: &str) {
         .ids(*b"ME")
         .filter_map(|b| {
             let e = expected.get(&b.id_name())?;
-            let request = MeshBatchRequest { materials: e.slots, color: true, uv: true, edge_detection: false };
+            let request = MeshBatchRequest {
+                materials: e.slots,
+                color: true,
+                uv: true,
+                edge_detection: false,
+                ..MeshBatchRequest::default()
+            };
             Some((b.index, request))
         })
         .collect();
@@ -181,7 +187,13 @@ fn adjacency_one_thread(m: &MeshBatchData<'_>, ids: &dyn Fn(u32) -> u32) -> (Vec
 fn shadow_edges_are_the_originals() {
     for file in ["workbench/scene.blend", "v503_normals.blend", "v503_scene.blend"] {
         let f = BlendFile::open(data(file)).unwrap();
-        let request = MeshBatchRequest { materials: 1, color: false, uv: false, edge_detection: true };
+        let request = MeshBatchRequest {
+            materials: 1,
+            color: false,
+            uv: false,
+            edge_detection: true,
+            ..MeshBatchRequest::default()
+        };
         let wanted: Vec<_> = f.ids(*b"ME").map(|b| (b.index, request)).collect();
         let meshes = read_meshes(&f, &wanted);
         for ((_, _, mesh), (block, _, m)) in meshes.iter().zip(extract_meshes(&f, &meshes)) {

@@ -67,9 +67,10 @@ impl<'m, 'a> MeshRenderData<'m, 'a> {
         }
     }
 
-    /// Only what the edges need, for a mesh whose vertices are on the GPU already in `layout`.
+    /// Only what the edges need, for a mesh whose vertices are on the GPU already in `layout`. With
+    /// `tris` also its triangles.
     #[must_use]
-    pub fn topology(mesh: &'m Mesh<'a>, layout: VertexLayout) -> Self {
+    pub fn topology(mesh: &'m Mesh<'a>, layout: VertexLayout, tris: bool) -> Self {
         let face_normals = face_normals(mesh);
         Self {
             mesh,
@@ -77,7 +78,7 @@ impl<'m, 'a> MeshRenderData<'m, 'a> {
             layout,
             vert_normals: Vec::new(),
             corner_normals: Vec::new(),
-            corner_tris: corner_tris(mesh, &face_normals),
+            corner_tris: if tris { corner_tris(mesh, &face_normals) } else { Vec::new() },
             face_normals,
             materials_num: 1,
         }

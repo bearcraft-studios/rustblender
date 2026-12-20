@@ -28,6 +28,9 @@ MODES = {
     "cavity": {"show_cavity": True, "cavity_type": "BOTH"},
     "shadow": {"show_shadows": True},
     "xray": {"show_xray": True},
+    # With overlays only: wires over the surfaces, and the wireframe mode.
+    "wires": {"WIRES": True},
+    "wire": {"type": "WIREFRAME"},
 }
 
 
@@ -73,9 +76,14 @@ def main():
         prefs.viewport_aa = samples
         space.overlay.show_overlays = overlays
         for mode in modes:
+            if mode.startswith("wire") and not overlays:
+                continue
+            shading.type = "SOLID"
             shading.show_cavity = shading.show_shadows = shading.show_xray = False
+            space.overlay.show_wireframes = "WIRES" in MODES[mode]
             for k, v in MODES[mode].items():
-                setattr(shading, k, v)
+                if k != "WIRES":
+                    setattr(shading, k, v)
             times = [frame(i) for i in range(frames + 1)]
             print(
                 "WBTIME %-8s samples %s overlays %-3s first %8.2f ms, then %7.2f ms (%.2f-%.2f)"

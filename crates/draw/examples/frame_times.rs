@@ -5,19 +5,22 @@
 //! Times the 3D view of a file, off screen, for `tools/blender_view_times.py`'s times of the
 //! original to be held against: the same view, turned by the same half degree every frame.
 //!
-//!     cargo run --release -p blendercraft-draw --example frame_times -- FILE [WIDTH HEIGHT [FRAMES [MODE,...]]]
+//!     cargo run --release -p blendercraft-draw --example frame_times -- FILE [WIDTH HEIGHT [FRAMES [MODE,... [LINES]]]]
 //!
 //! Prints the extraction of the meshes with one thread and with all, then for each mode the first
 //! frame, the middle one of the rest with one sample (the view moves), the processor's part of it,
-//! and what a view at rest takes to gather its eight samples.
+//! and what a view at rest takes to gather its eight samples. Overlays are on. LINES is how many
+//! lines of hair or wires are drawn as quads at most.
 
 use blenkernel::DisplayScene;
 use blenkernel::view3d::{saved_view, shading_flag};
 use blenlib::math_rotation::axis_angle_to_mat3;
 use blenloader::BlendFile;
 use draw::engine::{Offscreen, extract_scene, wait_idle};
+use draw::engines::overlay::overlay_private::overlay_flag;
 use draw::engines::workbench::shading_flag::XRAY;
 use draw::intern::draw_cache_extract::{MeshBatchRequest, extract_meshes, read_meshes};
+use draw::intern::draw_context::draw_type;
 use draw::{FrameSettings, Gpu, GpuScene, Renderer};
 use std::time::{Duration, Instant};
 
@@ -37,7 +40,7 @@ fn main() -> Result<(), String> {
     let Some(path) = args.first() else { return Err("usage: FILE [WIDTH HEIGHT [FRAMES [MODE,...]]]".into()) };
     let number = |i: usize, d: u32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(d);
     let (w, h, frames) = (number(1, 1574), number(2, 954), number(3, 30));
-    let modes = args.get(4).cloned().unwrap_or_else(|| "solid,cavity,shadow,xray".into());
+    let modes = args.get(4).cloned().unwrap_or_else(|| "solid,cavity,shadow,xray,wires,wire".into());
 
     let file = BlendFile::open(path).map_err(|e| e.to_string())?;
     let scene = DisplayScene::read(&file);
@@ -75,6 +78,7 @@ fn main() -> Result<(), String> {
     let t = Instant::now();
     let mut gpu_scene = GpuScene::build(&gpu, &file, &scene)?;
     println!("{}; {w}x{h}; scene built in {:.1} ms", gpu.describe(), ms(t));
+    gpu_scene.quad_lines_max = number(5, gpu_scene.quad_lines_max);
     let mut turn = 0;
     for (i, mode) in modes.split(',').enumerate() {
         let mut shading = view.shading.clone();
@@ -85,6 +89,13 @@ fn main() -> Result<(), String> {
             "xray" => XRAY,
             _ => 0,
         };
+        // Wires over the surfaces, or nothing but wires.
+        let kind = if mode == "wire" { draw_type::WIRE } else { draw_type::SOLID };
+        (gpu_scene.view_shading.shading_type, gpu_scene.overlay.shading_type) = (kind, kind);
+        gpu_scene.overlay.flag &= !overlay_flag::WIREFRAMES;
+        if mode == "wires" {
+            gpu_scene.overlay.flag |= overlay_flag::WIREFRAMES;
+        }
         let mut merged = draw::engine::merged_shading(&gpu_scene.view_shading, &shading);
         // Screen and world both.
         merged.cavity_type = 2;

@@ -9,10 +9,11 @@
 // `PassSimple` draws exactly what was recorded. A pass is kept and submitted again until
 // something it draws changes; only the commands are made anew for a new view.
 
-use crate::intern::draw_command::DrawMultiBuf;
+use crate::intern::draw_command::{DrawMultiBuf, EXPAND_INDEX_SLOT, EXPAND_POS_SLOT};
 use crate::intern::draw_handle::ResourceHandle;
 use crate::intern::draw_shader_shared::DRW_RESOURCE_ID_SLOT;
 use crate::intern::draw_state::DrawState;
+use gpu::batch::draw_expanded_parameters;
 use gpu::{Batch, Context, PassEncoder, PrimType, SamplerState, Shader, StorageArrayBuffer};
 use std::ops::Range;
 use std::sync::Arc;
@@ -205,6 +206,30 @@ impl Pass {
         self.push(sub, Command::PushConstant { name, value: value.into() });
     }
 
+    /// Changes a value recorded before, where it depends on the view and the draws do not.
+    pub fn push_constant_update(&mut self, sub: SubPassId, name: &'static str, value: impl Into<PushValue>) {
+        let commands = self.subs.get_mut(sub.0).map(|s| s.commands.iter_mut()).into_iter().flatten();
+        let value = value.into();
+        for c in commands {
+            if let Command::PushConstant { name: n, value: v } = c
+                && *n == name
+            {
+                *v = value.clone();
+            }
+        }
+    }
+
+    /// Changes the texture in a slot, or binds one before everything else in `sub`.
+    pub fn bind_texture_update(&mut self, sub: SubPassId, slot: u32, view: &wgpu::TextureView, sampler: SamplerState) {
+        let Some(s) = self.subs.get_mut(sub.0) else { return };
+        let command = Command::BindTexture { slot, view: view.clone(), sampler };
+        let old = s.commands.iter_mut().find(|c| matches!(c, Command::BindTexture { slot: n, .. } if *n == slot));
+        match old {
+            Some(c) => *c = command,
+            None => s.commands.insert(0, command),
+        }
+    }
+
     /// Draws `batch` for each resource of `handle`.
     pub fn draw(&mut self, sub: SubPassId, batch: &Batch, handle: ResourceHandle, custom_id: u32) {
         self.draw_ex(sub, batch, None, 1, handle, custom_id, None);
@@ -252,6 +277,24 @@ impl Pass {
             }
         };
         multi.append_draw(draw, batch, instance_len, vertices, handle, custom_id, expand);
+    }
+
+    /// Draws `batch` several times in a simple pass, each primitive as `expand` says, made up by the
+    /// vertex shader from the batch's buffers (`draw_expand` with an instance count).
+    pub fn draw_shape(&mut self, sub: SubPassId, batch: &Batch, expand: (PrimType, u32), instances: u32) {
+        let (prim, count) = expand;
+        let Some((first, len)) = draw_expanded_parameters(batch.prim, prim, batch.first, batch.len, count) else {
+            return;
+        };
+        if let Some(pos) = batch.buffers.attribute("pos") {
+            self.bind_storage(sub, EXPAND_POS_SLOT, &pos.buffer);
+        }
+        if let Some(elem) = &batch.buffers.elem {
+            self.bind_storage(sub, EXPAND_INDEX_SLOT, elem);
+        }
+        self.has_draws = true;
+        let id = ResourceHandle::default();
+        self.push(sub, Command::Draw { batch: None, prim, vertices: first..first + len, instances, id });
     }
 
     /// Draws vertices the shader makes up. In a simple pass only.

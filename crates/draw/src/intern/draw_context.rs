@@ -9,9 +9,10 @@
 //! and instances expanded. Here an [`ObjectRef`] is filled from a `DisplayScene` and the object's
 //! block in the file, so it is the object as it was saved.
 
+use crate::engines::overlay::overlay_object::OverlayObject;
 use blenkernel::material::MaterialDisplay;
 use blenkernel::object::ob_type;
-use blenkernel::scene::DisplayObject;
+use blenkernel::scene::{DisplayObject, DisplayScene};
 use blenlib::Float4x4;
 use blenlib::hash::{hash_int_2d_to_float, hash_string};
 use blenloader::BlendFile;
@@ -28,8 +29,23 @@ pub mod draw_type {
 
 /// Object display options (`Object.dtx`).
 pub mod draw_extra {
+    pub const DRAWWIRE: i64 = 1 << 5;
     pub const DRAW_IN_FRONT: i64 = 1 << 6;
+    pub const DRAW_ALL_EDGES: i64 = 1 << 8;
     pub const DRAW_NO_SHADOW_CAST: i64 = 1 << 9;
+}
+
+/// `eObjectMode`.
+pub mod object_mode {
+    pub const OBJECT: i64 = 0;
+    pub const EDIT: i64 = 1 << 0;
+    pub const SCULPT: i64 = 1 << 1;
+    pub const VERTEX_PAINT: i64 = 1 << 2;
+    pub const WEIGHT_PAINT: i64 = 1 << 3;
+    pub const TEXTURE_PAINT: i64 = 1 << 4;
+    pub const POSE: i64 = 1 << 6;
+    /// Those of Grease Pencil and curves included.
+    pub const ALL_PAINT: i64 = SCULPT | VERTEX_PAINT | WEIGHT_PAINT | TEXTURE_PAINT | (0b1_1111 << 8);
 }
 
 /// One object for an engine to draw.
@@ -48,6 +64,8 @@ pub struct ObjectRef {
     pub dt: i64,
     pub dtx: i64,
     pub index: i64,
+    /// The mode it was saved in ([`object_mode`]).
+    pub mode: i64,
     pub is_selected: bool,
     pub is_active: bool,
     /// Lowest and highest corner of its data, object space.
@@ -56,12 +74,38 @@ pub struct ObjectRef {
     pub materials: Vec<MaterialDisplay>,
     /// Blocks of those materials.
     pub material_blocks: Vec<Option<u32>>,
+    /// What only overlays show of it.
+    pub overlay: OverlayObject,
+}
+
+impl Default for ObjectRef {
+    fn default() -> Self {
+        Self {
+            object: 0,
+            data: None,
+            id_name: String::new(),
+            library: None,
+            ob_type: ob_type::MESH,
+            object_to_world: Float4x4::IDENTITY,
+            color: [1.0; 4],
+            dt: draw_type::TEXTURE,
+            dtx: 0,
+            index: 0,
+            mode: object_mode::OBJECT,
+            is_selected: false,
+            is_active: false,
+            bounds: None,
+            materials: vec![MaterialDisplay::DEFAULT],
+            material_blocks: vec![None],
+            overlay: OverlayObject::default(),
+        }
+    }
 }
 
 impl ObjectRef {
     /// Reads what `DisplayObject` does not carry from the object's block.
     #[must_use]
-    pub fn read(file: &BlendFile, o: &DisplayObject) -> Self {
+    pub fn read(file: &BlendFile, scene: &DisplayScene, o: &DisplayObject) -> Self {
         let ob = file.block(o.object).and_then(|b| b.first());
         let int = |name: &str, or: i64| ob.as_ref().and_then(|s| s.int(name)).unwrap_or(or);
         let library = ob
@@ -104,17 +148,24 @@ impl ObjectRef {
             dt: int("dt", draw_type::TEXTURE),
             dtx: int("dtx", 0),
             index: int("index", 0),
+            mode: int("mode", object_mode::OBJECT),
             is_selected: o.selected,
             is_active: o.active,
             bounds: None,
             materials,
             material_blocks,
+            overlay: OverlayObject::read(file, scene, o),
         }
     }
 
     #[must_use]
     pub fn is_mesh(&self) -> bool {
         self.ob_type == ob_type::MESH
+    }
+
+    #[must_use]
+    pub fn is_in_edit_mode(&self) -> bool {
+        self.mode & object_mode::EDIT != 0
     }
 
     #[must_use]

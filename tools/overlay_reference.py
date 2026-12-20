@@ -1,0 +1,401 @@
+# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Makes small scenes for the overlays of the 3D view and draws them as the original does.
+
+    blender -b --factory-startup --python tools/overlay_reference.py -- OUT_DIR WIDTH HEIGHT [--png] [SCENE/MODE,...]
+
+The 3D view is drawn off screen with `GPUOffScreen.draw_view3d`, which needs no window, overlays
+and colour management on. Each scene holds one group of overlays; each mode turns on some of them.
+Writes SCENE.MODE.f32 (RGBA as shown on the display, 0 to 1, top row first) or .png, and
+SCENE.MODE.blend: the scene with its view set up that way.
+"""
+
+import ctypes
+import math
+import os
+import struct
+import sys
+import zlib
+
+import bpy
+import gpu
+import numpy as np
+from mathutils import Euler, Matrix, Vector
+
+# Every overlay a mode does not name is off.
+OFF = {
+    "show_floor": False, "show_ortho_grid": False, "show_axis_x": False, "show_axis_y": False, "show_axis_z": False,
+    "show_cursor": False, "show_outline_selected": False, "show_object_origins": False,
+    "show_object_origins_all": False, "show_relationship_lines": False, "show_extras": False, "show_bones": False,
+    "show_motion_paths": False, "show_wireframes": False, "show_face_orientation": False, "show_text": False,
+    "show_stats": False, "show_annotation": False, "show_light_colors": False,
+    "show_fade_inactive": False, "show_xray_bone": False, "grid_scale": 1.0, "grid_subdivisions": 10,
+    "wireframe_threshold": 1.0, "wireframe_opacity": 1.0,
+    "show_faces": False, "show_face_center": False, "show_edge_seams": False, "show_edge_sharp": False,
+    "show_edge_crease": False, "show_edge_bevel_weight": False, "show_face_normals": False,
+    "show_vertex_normals": False, "show_split_normals": False, "use_normals_constant_screen_size": False,
+    "normals_length": 0.1, "show_retopology": False,
+}
+GRID = {"show_floor": True, "show_axis_x": True, "show_axis_y": True}
+EXTRAS = {"show_extras": True}
+
+
+def link(name, data=None, loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), select=False):
+    o = bpy.data.objects.new(name, data)
+    o.location, o.rotation_euler, o.scale = loc, Euler(rot), scale
+    bpy.context.scene.collection.objects.link(o)
+    o.select_set(select)
+    return o
+
+
+def mesh(kind, name, size=1.0, smooth=False):
+    import bmesh
+
+    bm = bmesh.new()
+    if kind == "cube":
+        bmesh.ops.create_cube(bm, size=size)
+    elif kind == "sphere":
+        bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=size / 2)
+    elif kind == "monkey":
+        bmesh.ops.create_monkey(bm)
+    elif kind == "plane":
+        bmesh.ops.create_grid(bm, x_segments=3, y_segments=3, size=size / 2)
+    m = bpy.data.meshes.new(name)
+    bm.to_mesh(m)
+    bm.free()
+    if smooth:
+        m.shade_smooth()
+    return m
+
+
+def scene_grid():
+    link("cube", mesh("cube", "cube", 2.0), (0, 0, 0.4))
+    link("ground", mesh("plane", "ground", 4.0), (3, 2, 0))
+    return {
+        "floor": GRID,
+        "axes": {"show_axis_x": True, "show_axis_y": True, "show_axis_z": True},
+        "scale": {**GRID, "grid_scale": 0.5, "grid_subdivisions": 4},
+        "xray": {**GRID, "shading.show_xray": True},
+        "wire": {**GRID, "shading.type": "WIREFRAME"},
+        "top_ortho": {"show_ortho_grid": True, **GRID, "view": "TOP"},
+        "front_ortho": {"show_ortho_grid": True, **GRID, "view": "FRONT"},
+        "user_ortho": {**GRID, "view": "ORTHO"},
+        "cursor": {**GRID, "show_cursor": True},
+        "background_world": {"shading.background_type": "WORLD"},
+        "background_viewport": {"shading.background_type": "VIEWPORT"},
+    }
+
+
+def scene_objects():
+    active = link("active", mesh("monkey", "monkey", smooth=True), (0, 0, 0.6), select=True)
+    link("selected", mesh("cube", "cube", 1.4), (2.4, 0.3, 0.7), (0, 0, 0.5), select=True)
+    link("beside", mesh("sphere", "sphere", 1.6), (-2.5, 0.2, 0.8))
+    link("flat", mesh("plane", "flat", 2.0), (0, 2.6, 0.01), select=True)
+    front = link("in front", mesh("cube", "front", 0.8), (-1.6, 1.4, 0.4), select=True)
+    front.show_in_front = True
+    for i, kind in enumerate(("BOUNDS", "WIRE")):
+        o = link(kind.lower(), mesh("monkey", kind), (-3.0 + i * 1.6, -2.2, 0.6), (0, 0, 0.4), (0.6, 0.6, 0.6))
+        o.display_type = kind
+    for i, kind in enumerate(("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")):
+        o = link("bounds " + kind, mesh("sphere", kind, 0.9), (0.2 + i * 1.1, -2.3, 0.45), scale=(1, 0.8, 1.2))
+        o.show_bounds, o.display_bounds_type = True, kind
+    loose = bpy.data.meshes.new("loose")
+    loose.from_pydata([(0, 0, 0), (0.6, 0, 0.5), (0, 0.6, 1.0), (0.8, 0.6, 0.2)], [(0, 1), (1, 2)], [])
+    link("loose", loose, (3.6, 1.6, 0))
+    named = link("axes and name", mesh("cube", "named", 0.5), (3.6, -0.9, 0.3), (0.2, 0.4, 0))
+    named.show_axis, named.show_name = True, True
+    bpy.context.view_layer.objects.active = active
+    return {
+        "outline": {"show_outline_selected": True},
+        "outline_xray": {"show_outline_selected": True, "shading.show_xray": True},
+        "origins": {"show_object_origins": True},
+        "origins_all": {"show_object_origins": True, "show_object_origins_all": True},
+        "extras": EXTRAS,
+        "wireframes": {"show_wireframes": True},
+        "wireframes_part": {"show_wireframes": True, "wireframe_threshold": 0.4, "wireframe_opacity": 0.5},
+        "face_orientation": {"show_face_orientation": True},
+        "text": {"show_text": True},
+        "wire_mode": {"shading.type": "WIREFRAME"},
+        "wire_mode_xray_off": {"shading.type": "WIREFRAME", "shading.show_xray_wireframe": False},
+        "all": {
+            **GRID, "show_cursor": True, "show_outline_selected": True, "show_object_origins": True,
+            "show_relationship_lines": True, "show_extras": True, "show_text": True},
+    }
+
+
+def scene_empties():
+    kinds = ["PLAIN_AXES", "ARROWS", "SINGLE_ARROW", "CIRCLE", "CUBE", "SPHERE", "CONE", "IMAGE"]
+    image = bpy.data.images.new("picture", 32, 16)
+    image.pixels = [v for i in range(32 * 16) for v in ((i % 32) / 31, (i // 32) / 15, 0.5, 0.4 + 0.6 * ((i // 4) % 2))]
+    image.pack()
+    for i, kind in enumerate(kinds):
+        e = link(kind, None, (-2.6 + (i % 4) * 1.8, 1.2 - (i // 4) * 2.2, 0.5), (0.1 * i, 0.2, 0.3 * i), select=i in (1, 4))
+        e.empty_display_type, e.empty_display_size = kind, 0.7
+        if kind == "IMAGE":
+            e.data = image
+            e.empty_display_size = 1.6
+    bpy.context.view_layer.objects.active = bpy.data.objects["CUBE"]
+    child = link("child", None, (0.6, -2.4, 1.2))
+    child.parent = bpy.data.objects["CIRCLE"]
+    track = bpy.data.objects["CONE"].constraints.new("TRACK_TO")
+    track.target = bpy.data.objects["ARROWS"]
+    # Only its line: what constraints do to objects is for other tests.
+    track.influence = 0.0
+    for i, kind in enumerate(("FORCE", "WIND", "VORTEX", "TURBULENCE", "HARMONIC")):
+        f = link("field " + kind, None, (-2.6 + i * 1.4, -3.2, 0.4), (0.3, 0, 0))
+        bpy.context.view_layer.objects.active = f
+        with bpy.context.temp_override(object=f, active_object=f):
+            bpy.ops.object.forcefield_toggle()
+        f.field.type = kind
+        f.field.strength = 1.5 + i
+        if i == 0:
+            f.field.use_max_distance, f.field.distance_max = True, 0.9
+    bpy.context.view_layer.objects.active = bpy.data.objects["CUBE"]
+    return {"extras": EXTRAS, "relations": {"show_extras": True, "show_relationship_lines": True}}
+
+
+def scene_lights():
+    for i, (kind, shape) in enumerate(
+        (("POINT", None), ("SUN", None), ("SPOT", None), ("AREA", "SQUARE"), ("AREA", "RECTANGLE"), ("AREA", "DISK"),
+         ("AREA", "ELLIPSE"))
+    ):
+        light = bpy.data.lights.new(f"{kind} {shape}", kind)
+        light.color = (1.0, 0.3 + 0.1 * i, 0.2)
+        if kind == "AREA":
+            light.shape, light.size, light.size_y = shape, 0.9, 0.5
+        if kind == "SPOT":
+            light.spot_size, light.spot_blend, light.show_cone = 0.9, 0.4, True
+            light.shadow_soft_size = 0.2
+        if kind == "POINT":
+            light.shadow_soft_size = 0.4
+        link(light.name, light, (-2.8 + (i % 4) * 1.8, 1.4 - (i // 4) * 2.4, 1.6), (0.3, 0.2 * i, 0), select=i in (0, 2))
+    bpy.context.view_layer.objects.active = bpy.data.objects["SPOT None"]
+    for i, kind in enumerate(("SPHERE", "PLANE", "VOLUME")):
+        probe = bpy.data.lightprobes.new(kind, kind)
+        if kind != "PLANE":
+            probe.show_influence = True
+        link("probe " + kind, probe, (-2.4 + i * 2.2, -2.8, 0.6), scale=(0.7, 0.7, 0.7), select=kind == "VOLUME")
+    speaker = bpy.data.speakers.new("speaker")
+    link("speaker", speaker, (3.4, -2.0, 0.6), (0.4, 0, 0.4), (0.6, 0.6, 0.6))
+    return {"extras": EXTRAS, "light_colors": {**EXTRAS, "show_light_colors": True}}
+
+
+def scene_cameras():
+    for i, kind in enumerate(("PERSP", "ORTHO", "PANO")):
+        cam = bpy.data.cameras.new(kind)
+        cam.type = kind
+        cam.ortho_scale, cam.display_size = 1.2, 0.8
+        cam.show_limits, cam.show_mist, cam.show_sensor = i == 0, i == 0, i == 2
+        cam.clip_end = 6
+        cam.dof.use_dof, cam.dof.focus_distance = i == 0, 3.0
+        link(kind, cam, (-2.4 + i * 2.2, 0.4, 1.2), (1.1, 0, 0.5 - i * 0.3), select=i == 1)
+    scene = bpy.context.scene
+    scene.camera = bpy.data.objects["PERSP"]
+    scene.world = scene.world or bpy.data.worlds.new("World")
+    scene.world.mist_settings.start, scene.world.mist_settings.depth = 1.0, 3.0
+    link("cube", mesh("cube", "cube", 1.0), (-3.2, 2.8, 0.5))
+    bpy.context.view_layer.objects.active = bpy.data.objects["ORTHO"]
+    return {"extras": EXTRAS, "through_camera": {**EXTRAS, **GRID, "view": "CAMERA"}}
+
+
+def scene_edit():
+    """A mesh in edit mode: some of it selected, marked, hidden or without faces."""
+    import bmesh
+
+    data = bpy.data.meshes.new("edited")
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=7, radius=1.6)
+    for v in bm.verts:
+        v.co.x *= 1.5
+    loose = [bm.verts.new(co) for co in ((2.8, -1.2, 0.2), (3.4, -0.6, 1.0), (3.6, -1.6, 0.4))]
+    bm.edges.new(loose[:2])
+    bm.to_mesh(data)
+    bm.free()
+    data.shade_smooth()
+    obj = link("edited", data, (0, 0, 0.6), (0.1, 0, 0.4), select=True)
+    link("beside", mesh("cube", "beside", 1.0), (-3.0, -1.0, 0.5))
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    bm = bmesh.from_edit_mesh(data)
+    bm.verts.ensure_lookup_table(), bm.edges.ensure_lookup_table(), bm.faces.ensure_lookup_table()
+    edge_crease = bm.edges.layers.float.new("crease_edge")
+    edge_bevel = bm.edges.layers.float.new("bevel_weight_edge")
+    vert_crease = bm.verts.layers.float.new("crease_vert")
+    for i, e in enumerate(bm.edges):
+        e.seam, e.smooth = i % 11 == 0, i % 13 != 0
+        e[edge_crease] = 0.7 if i % 17 == 0 else 0.0
+        e[edge_bevel] = 0.5 if i % 19 == 0 else 0.0
+    for i, v in enumerate(bm.verts):
+        v[vert_crease] = 0.8 if i % 9 == 0 else 0.0
+    for f in bm.faces[40:44]:
+        f.hide_set(True)
+    bmesh.update_edit_mesh(data)
+    marks = {
+        "show_faces": True, "show_edge_seams": True, "show_edge_sharp": True, "show_edge_crease": True,
+        "show_edge_bevel_weight": True,
+    }
+    return {
+        "vert": {**marks, "SELECT": "VERT"},
+        "edge": {**marks, "SELECT": "EDGE"},
+        "face": {**marks, "SELECT": "FACE"},
+        "face_dots": {**marks, "SELECT": "FACE", "show_face_center": True},
+        "plain": {"SELECT": "VERT"},
+        "normals": {
+            "SELECT": "VERT", "show_face_normals": True, "show_vertex_normals": True, "show_split_normals": True,
+            "normals_length": 0.3},
+        "normals_screen": {"SELECT": "VERT", "show_vertex_normals": True, "use_normals_constant_screen_size": True},
+        "retopology": {**marks, "SELECT": "FACE", "show_retopology": True},
+        "xray": {**marks, "SELECT": "VERT", "shading.show_xray": True},
+        "wire": {**marks, "SELECT": "FACE", "shading.type": "WIREFRAME"},
+    }
+
+
+def select(kind):
+    """Selects some of the mesh being edited, the last of it active."""
+    import bmesh
+
+    bpy.context.scene.tool_settings.mesh_select_mode = tuple(kind == k for k in ("VERT", "EDGE", "FACE"))
+    data = bpy.context.view_layer.objects.active.data
+    bm = bmesh.from_edit_mesh(data)
+    items = {"VERT": bm.verts, "EDGE": bm.edges, "FACE": bm.faces}[kind]
+    for group in (bm.verts, bm.edges, bm.faces):
+        for item in group:
+            item.select_set(False)
+    bm.select_history.clear()
+    items.ensure_lookup_table()
+    for item in list(items)[12:30]:
+        if not item.hide:
+            item.select_set(True)
+            last = item
+    bm.select_history.add(last)
+    if kind == "FACE":
+        bm.faces.active = last
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(data)
+
+
+SCENES = {
+    "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
+    "cameras": scene_cameras, "edit": scene_edit,
+}
+
+
+def write_png(path, rgba):
+    height, width, _ = rgba.shape
+    px = np.clip(np.floor(rgba * 255 + 0.5), 0, 255).astype(np.uint8)
+    raw = b"".join(b"\0" + px[y].tobytes() for y in range(height))
+    chunk = lambda tag, data: struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 6, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def set_region_size(region, width):
+    """Gives a region the width it would have in a window of this size (`ARegion.sizex`).
+
+    The window's layout does that, which background mode never makes; without it the grid of views
+    along an axis has no spacing and is not drawn.
+    """
+    # Offsets in the ARegion of Blender 5.3 (its SDNA).
+    winx, sizex = (ctypes.c_short.from_address(region.as_pointer() + offset) for offset in (184, 198))
+    if bpy.app.version[:2] != (5, 3) or winx.value != region.width:
+        raise RuntimeError("ARegion is not laid out as in Blender 5.3")
+    sizex.value = width
+
+
+def view_setup(context, kind, width, height):
+    """Points the view; gives its matrix and the window matrix the original makes for this size."""
+    space = context["space_data"]
+    r3d = space.region_3d
+    space.lens, space.clip_start, space.clip_end = 50, 0.1, 100
+    if kind in ("TOP", "FRONT"):
+        # Only the operator marks a view as one along an axis, which the grid asks for.
+        with bpy.context.temp_override(**context):
+            bpy.ops.view3d.view_axis(type=kind)
+    else:
+        r3d.view_rotation = Euler((math.radians(62), 0, math.radians(28))).to_quaternion()
+    r3d.view_perspective = "PERSP" if kind == "PERSP" else "ORTHO"
+    r3d.view_location, r3d.view_distance = Vector((0, -0.4, 0.4)), 12.0
+    r3d.update()
+    if kind == "CAMERA":
+        r3d.view_perspective = "CAMERA"
+        r3d.update()
+        camera = bpy.context.scene.camera
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        return camera.matrix_world.inverted(), camera.calc_matrix_camera(depsgraph, x=width, y=height)
+    near, far = space.clip_start, space.clip_end
+    if kind == "PERSP":
+        x = near * 36.0 / space.lens
+        y = x * height / width
+        depth = far - near
+        win = ((near / x, 0, 0, 0), (0, near / y, 0, 0), (0, 0, -(far + near) / depth, -2 * far * near / depth), (0, 0, -1, 0))
+    else:
+        x = r3d.view_distance * 36.0 / space.lens
+        y = x * height / width
+        win = ((1 / x, 0, 0, 0), (0, 1 / y, 0, 0), (0, 0, -1 / (far / 2), 0), (0, 0, 0, 1))
+    return r3d.view_matrix.copy(), Matrix(win)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1 :]
+    as_png = "--png" in argv
+    argv = [a for a in argv if not a.startswith("--")]
+    out, width, height = argv[0], int(argv[1]), int(argv[2])
+    wanted = argv[3].split(",") if len(argv) > 3 else None
+    os.makedirs(out, exist_ok=True)
+    gpu.init()
+    for name, make in SCENES.items():
+        if wanted and not any(w.split("/")[0] == name for w in wanted):
+            continue
+        bpy.ops.wm.read_factory_settings()
+        for o in list(bpy.data.objects):
+            bpy.data.objects.remove(o)
+        scene = bpy.context.scene
+        scene.view_settings.view_transform = "Standard"
+        modes = make()
+        layer = bpy.context.view_layer
+        layer.update()
+        window = bpy.context.window_manager.windows[0]
+        area = next(a for a in window.screen.areas if a.type == "VIEW_3D")
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        space = area.spaces.active
+        context = dict(window=window, screen=window.screen, area=area, region=region, space_data=space)
+        set_region_size(region, width)
+        scene.cursor.location = (1.2, -1.0, 0.8)
+        # Views along an axis at once, not turned to over some frames.
+        bpy.context.preferences.view.smooth_view = 0
+        for mode, settings in modes.items():
+            full = f"{name}/{mode}"
+            if wanted and name not in wanted and full not in wanted:
+                continue
+            shading, overlay = space.shading, space.overlay
+            shading.type, shading.show_xray, shading.show_xray_wireframe = "SOLID", False, True
+            shading.background_type, shading.background_color = "THEME", (0.2, 0.25, 0.3)
+            for k, v in OFF.items():
+                setattr(overlay, k, v)
+            for k, v in settings.items():
+                if k.startswith("shading."):
+                    setattr(shading, k[8:], v)
+                elif k == "SELECT":
+                    select(v)
+                elif k != "view":
+                    setattr(overlay, k, v)
+            view, win = view_setup(context, settings.get("view", "PERSP"), width, height)
+            offscreen = gpu.types.GPUOffScreen(width, height, format="RGBA16F")
+            offscreen.draw_view3d(scene, layer, space, region, view, win, do_color_management=True)
+            with offscreen.bind():
+                data = gpu.state.active_framebuffer_get().read_color(0, 0, width, height, 4, 0, "FLOAT")
+            data.dimensions = width * height * 4
+            pixels = np.array(data, np.float32).reshape(height, width, 4)[::-1]
+            offscreen.free()
+            path = os.path.join(out, f"{name}.{mode}")
+            if as_png:
+                write_png(path + ".png", pixels)
+            else:
+                pixels.tofile(path + ".f32")
+            bpy.ops.wm.save_as_mainfile(filepath=path + ".blend", copy=True, compress=True)
+            print("OVREF", full, pixels[0, 0])
+
+
+main()

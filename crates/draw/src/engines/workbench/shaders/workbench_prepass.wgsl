@@ -63,21 +63,7 @@ fn clip_set(world_pos: vec3<f32>, v_out: ptr<function, VertStageOut>) {
 }
 
 #ifdef GEOMETRY_POINTCLOUD
-// Ported from draw_pointcloud.bsl.hh: seven corners of a dome that faces the view, as a strip.
-// `i` is the triangle of the strip, `corner` one of its three.
-fn pointcloud_shape_pos(i: u32, corner: u32) -> vec3<f32> {
-    // Every other triangle of a strip is turned round.
-    let c = select(corner, select(corner, 1u - corner, corner < 2u), (i & 1u) != 0u);
-    switch (i + c) {
-        case 0u: { return vec3<f32>(-1.0, 0.0, 0.0); }
-        case 1u: { return vec3<f32>(0.0, -1.0, 0.0); }
-        case 2u: { return vec3<f32>(0.0, 0.0, 1.0); }
-        case 3u: { return vec3<f32>(1.0, 0.0, 0.0); }
-        case 4u: { return vec3<f32>(0.0, 0.0, 1.0); }
-        case 5u: { return vec3<f32>(0.0, 1.0, 0.0); }
-        default: { return vec3<f32>(-1.0, 0.0, 0.0); }
-    }
-}
+#include "draw_pointcloud_lib.wgsl"
 
 @vertex
 fn vert_pointcloud(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> VertStageOut {
@@ -87,23 +73,12 @@ fn vert_pointcloud(@builtin(vertex_index) vert_id: u32, @builtin(instance_index)
     let view = view_buf[0];
     let obj = matrix_buf[resource_id];
 
-    let pos_rad = ptcloud_pos_rad[vert_id / 15u];
-    let P = model_point_object_to_world(obj, pos_rad.xyz);
-    let scale = vec3<f32>(length(obj.model[0].xyz), length(obj.model[1].xyz), length(obj.model[2].xyz));
-    let radius = pos_rad.w * length(scale) * 0.57735026918962576451;
-    // A basis that faces the view.
-    let V = view_world_incident_vector(view, P);
-    let facing_y = normalize(cross(view.viewinv[1].xyz, V));
-    let facing = mat3x3<f32>(cross(facing_y, V), facing_y, V);
-    var N = facing * pointcloud_shape_pos((vert_id % 15u) / 3u, vert_id % 3u);
-    if ((infos_buf[resource_id].flag & OBJECT_NEGATIVE_SCALE) != 0u) {
-        N = -N;
-    }
-    let world_pos = P + N * radius;
-    v_out.position = clip_position(view_point_world_to_homogenous(view, world_pos));
-    v_out.normal = normalize(view_normal_world_to_view(view, N));
+    let is_mirrored = (infos_buf[resource_id].flag & OBJECT_NEGATIVE_SCALE) != 0u;
+    let pt = pointcloud_shape_point_get(view, obj, is_mirrored, vert_id);
+    v_out.position = clip_position(view_point_world_to_homogenous(view, pt.P));
+    v_out.normal = normalize(view_normal_world_to_view(view, pt.N));
     v_out.object_id = (resource_id & 0xFFFFu) + 1u;
-    clip_set(world_pos, &v_out);
+    clip_set(pt.P, &v_out);
     material_data_get(custom_id, vec3<f32>(1.0), &v_out);
     return v_out;
 }
@@ -118,10 +93,6 @@ fn integer_noise(n: i32) -> f32 {
     return f32(nn) / 1073741824.0;
 }
 
-fn sin_from_cos(c: f32) -> f32 {
-    return sqrt(max(0.0, 1.0 - c * c));
-}
-
 // To look like strands that shine along their length, each has its normal turned a little.
 fn hair_random_normal(tangent: vec3<f32>, binor: vec3<f32>, nor: vec3<f32>, rand: f32) -> vec3<f32> {
     let n = normalize(mix(nor, -tangent, rand * 0.1));
@@ -129,57 +100,34 @@ fn hair_random_normal(tangent: vec3<f32>, binor: vec3<f32>, nor: vec3<f32>, rand
     return n * sin_from_cos(cos_theta) + binor * cos_theta;
 }
 
-@vertex
-fn vert_curves(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> VertStageOut {
+struct CurvesVert {
+    v_out: VertStageOut,
+    world_pos: vec3<f32>,
+    position: vec4<f32>,
+}
+
+// A point of a curve, with everything but its place in the window.
+fn curves_vertex(pt: CurvesPoint, inst_id: u32) -> CurvesVert {
     var v_out: VertStageOut;
     let resource_id = resource_id_buf[inst_id * 2u];
     let custom_id = resource_id_buf[inst_id * 2u + 1u];
     let view = view_buf[0];
-    let obj = matrix_buf[resource_id];
-
-    let prim = vert_id / CURVES_CORNERS;
-    var pt: CurvesPoint;
-    var is_cut = false;
-    for (var corner = 0u; corner < CURVES_CORNERS; corner++) {
-        let p = curves_point_get(curves_strip_vertex(prim, corner));
-        is_cut = is_cut || p.is_restart;
-        if (corner == vert_id % CURVES_CORNERS) {
-            pt = p;
-        }
-    }
-
-    // `object_to_world`
-    let P = model_point_object_to_world(obj, pt.P);
-    let T = normalize((obj.model * vec4<f32>(pt.T, 0.0)).xyz);
-    let scale = vec3<f32>(length(obj.model[0].xyz), length(obj.model[1].xyz), length(obj.model[2].xyz));
-    let radius = pt.radius * length(scale) * 0.57735026918962576451;
-
-    // `shape_point_get`
-    let curve_B = normalize(cross(T, view_world_incident_vector(view, P)));
-    let curve_N = cross(curve_B, T);
-    let N = curve_B * pt.azimuthal_offset + curve_N * sin_from_cos(abs(pt.azimuthal_offset));
-#ifdef CURVES_STRAND
-    let world_pos = P;
-#else
-    let world_pos = P + N * radius;
-#endif
-    v_out.position = clip_position(view_point_world_to_homogenous(view, world_pos));
+    let shape = curves_shape_point_get(view, matrix_buf[resource_id], pt, 0.0);
 
     let hair_rand = integer_noise(pt.curve_id);
 #ifdef CURVES_STRAND
-    let nor = hair_random_normal(-T, curve_B, curve_N, hair_rand);
+    let nor = hair_random_normal(-shape.T, shape.curve_B, shape.curve_N, hair_rand);
 #endif
 #ifdef CURVES_STRIP
     // A cheap smooth normal: the true ones at the edges would not mix like those of a cylinder, so
     // they are kept within a narrower range.
-    let nor = N + curve_N;
+    let nor = shape.N + shape.curve_N;
 #endif
 #ifdef CURVES_CYLINDER
-    let nor = N;
+    let nor = shape.N;
 #endif
     v_out.normal = normalize(view_normal_world_to_view(view, nor));
     v_out.object_id = (resource_id & 0xFFFFu) + 1u;
-    clip_set(world_pos, &v_out);
     material_data_get(custom_id, vec3<f32>(0.0), &v_out);
     // Hair has many layers and soon covers everything else, so it is made more see-through.
     v_out.alpha *= 0.3;
@@ -187,11 +135,43 @@ fn vert_curves(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) ins
     let rand = (hair_rand - 0.5) * 0.1;
     v_out.material.x = saturate(v_out.material.x + rand);
     v_out.color = saturate(v_out.color + rand * (v_out.color + 0.05));
-    if (is_cut) {
-        v_out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    return CurvesVert(v_out, shape.P, view_point_world_to_homogenous(view, shape.P));
+}
+
+#ifdef CURVES_STRAND_QUADS
+#include "draw_line_lib.wgsl"
+
+@vertex
+fn vert_curves(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> VertStageOut {
+    let segment = vert_id / 6u;
+    let pa = curves_point_get(segment);
+    let pb = curves_point_get(segment + 1u);
+    let a = curves_vertex(pa, inst_id);
+    let b = curves_vertex(pb, inst_id);
+    let corner = line_quad_corner(a.position, b.position, vert_id % 6u, world_data.viewport_size);
+    var v_out = a.v_out;
+    v_out.normal = mix(a.v_out.normal, b.v_out.normal, corner.t_smooth);
+    clip_set(mix(a.world_pos, b.world_pos, corner.t_smooth), &v_out);
+    v_out.position = clip_position(corner.position);
+    if (pa.is_restart || pb.is_restart) {
+        v_out.position = CLIP_DISCARD;
     }
     return v_out;
 }
+#else
+@vertex
+fn vert_curves(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) inst_id: u32) -> VertStageOut {
+    let pt = curves_corner_get(vert_id);
+    let vert = curves_vertex(pt, inst_id);
+    var v_out = vert.v_out;
+    clip_set(vert.world_pos, &v_out);
+    v_out.position = clip_position(vert.position);
+    if (pt.is_restart) {
+        v_out.position = CLIP_DISCARD;
+    }
+    return v_out;
+}
+#endif
 #endif
 
 #ifdef GEOMETRY_MESH

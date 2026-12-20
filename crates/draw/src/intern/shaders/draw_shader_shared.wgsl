@@ -82,6 +82,14 @@ fn view_position(v: ViewMatrices) -> vec3<f32> {
     return v.viewinv[3].xyz;
 }
 
+// Where the far plane is in view space, so below zero.
+fn view_far(v: ViewMatrices) -> f32 {
+    if (view_is_perspective(v)) {
+        return -v.winmat[3][2] / (v.winmat[2][2] + 1.0);
+    }
+    return -(v.winmat[3][2] - 1.0) / v.winmat[2][2];
+}
+
 fn view_world_incident_vector(v: ViewMatrices, P: vec3<f32>) -> vec3<f32> {
     if (view_is_perspective(v)) {
         return normalize(view_position(v) - P);

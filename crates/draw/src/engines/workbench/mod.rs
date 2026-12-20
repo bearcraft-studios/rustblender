@@ -28,6 +28,8 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("draw_intersect.wgsl", include_str!("../../intern/shaders/draw_intersect.wgsl")),
     ("draw_visibility.wgsl", include_str!("../../intern/shaders/draw_visibility.wgsl")),
     ("draw_curves_interpolation.wgsl", include_str!("../../intern/shaders/draw_curves_interpolation.wgsl")),
+    ("draw_line_lib.wgsl", include_str!("../../intern/shaders/draw_line_lib.wgsl")),
+    ("draw_pointcloud_lib.wgsl", include_str!("../../intern/shaders/draw_pointcloud_lib.wgsl")),
     ("draw_curves_lib.wgsl", include_str!("../../intern/shaders/draw_curves_lib.wgsl")),
     ("draw_command_generate.wgsl", include_str!("../../intern/shaders/draw_command_generate.wgsl")),
     ("draw_resource_finalize.wgsl", include_str!("../../intern/shaders/draw_resource_finalize.wgsl")),

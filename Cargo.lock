@@ -254,6 +254,8 @@ dependencies = [
  "blendercraft-blenkernel",
  "blendercraft-blenlib",
  "blendercraft-blenloader",
+ "blendercraft-dna",
+ "blendercraft-editors",
  "blendercraft-gpu",
  "bytemuck",
  "env_logger",

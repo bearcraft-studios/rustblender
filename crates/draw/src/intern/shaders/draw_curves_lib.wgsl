@@ -96,4 +96,52 @@ fn curves_point_get(vertex_id: u32) -> CurvesPoint {
     pt.is_restart = is_restart;
     return pt;
 }
+
+// The point corner `vert_id` of the triangles (or lines) made of the strip is at. `is_restart` is
+// set for all corners of one that has an end mark in it.
+fn curves_corner_get(vert_id: u32) -> CurvesPoint {
+    let prim = vert_id / CURVES_CORNERS;
+    var pt: CurvesPoint;
+    var is_cut = false;
+    for (var corner = 0u; corner < CURVES_CORNERS; corner++) {
+        let p = curves_point_get(curves_strip_vertex(prim, corner));
+        is_cut = is_cut || p.is_restart;
+        if (corner == vert_id % CURVES_CORNERS) {
+            pt = p;
+        }
+    }
+    pt.is_restart = is_cut;
+    return pt;
+}
+
+fn sin_from_cos(c: f32) -> f32 {
+    return sqrt(max(0.0, 1.0 - c * c));
+}
+
+// A point of the surface around a curve, in world space.
+struct CurvesShapePoint {
+    P: vec3<f32>,
+    N: vec3<f32>,
+    // The curve's own directions: along it, across it and towards the view.
+    T: vec3<f32>,
+    curve_B: vec3<f32>,
+    curve_N: vec3<f32>,
+}
+
+// `object_to_world` and `shape_point_get`, with a radius of at least `min_radius` in the world.
+fn curves_shape_point_get(
+    view: ViewMatrices, obj: ObjectMatrices, pt: CurvesPoint, min_radius: f32
+) -> CurvesShapePoint {
+    var shape: CurvesShapePoint;
+    shape.P = model_point_object_to_world(obj, pt.P);
+    shape.T = normalize((obj.model * vec4<f32>(pt.T, 0.0)).xyz);
+    shape.curve_B = normalize(cross(shape.T, view_world_incident_vector(view, shape.P)));
+    shape.curve_N = cross(shape.curve_B, shape.T);
+    shape.N = shape.curve_B * pt.azimuthal_offset + shape.curve_N * sin_from_cos(abs(pt.azimuthal_offset));
+#ifndef CURVES_STRAND
+    let scale = vec3<f32>(length(obj.model[0].xyz), length(obj.model[1].xyz), length(obj.model[2].xyz));
+    shape.P += shape.N * max(pt.radius * length(scale) * 0.57735026918962576451, min_radius);
+#endif
+    return shape;
+}
 #endif

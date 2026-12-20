@@ -22,6 +22,7 @@ use std::ops::Range;
 /// Storage slots an expanded batch's buffers are read from by its shader.
 pub const EXPAND_POS_SLOT: u32 = 3;
 pub const EXPAND_INDEX_SLOT: u32 = 4;
+pub const EXPAND_NOR_SLOT: u32 = 5;
 
 /// What a group draws, kept on the CPU.
 #[derive(Debug, Clone)]
@@ -398,6 +399,9 @@ impl DrawMultiBuf {
                     }
                     if let Some(elem) = &buffers.elem {
                         pass.ctx.bind_storage(EXPAND_INDEX_SLOT, elem);
+                    }
+                    if let Some(nor) = buffers.attribute("nor") {
+                        pass.ctx.bind_storage(EXPAND_NOR_SLOT, &nor.buffer);
                     }
                     (prim, None)
                 }

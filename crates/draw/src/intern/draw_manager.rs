@@ -296,6 +296,24 @@ impl Manager {
         ctx.render_pass(fb, |p| pass.submit(p, inverted));
     }
 
+    /// Draws passes one after the other, in one render pass.
+    pub fn submit_all(&self, ctx: &mut Context, passes: &mut [&mut Pass], view: &mut View, fb: &FrameBuffer) {
+        let clears = fb.clears();
+        if !clears && passes.iter().all(|p| p.is_empty()) {
+            return;
+        }
+        for pass in passes.iter_mut() {
+            self.prepare(ctx, pass, view);
+        }
+        self.bind(ctx, view);
+        let inverted = view.is_inverted();
+        ctx.render_pass(fb, |p| {
+            for pass in passes.iter().filter(|p| !p.is_empty()) {
+                pass.submit(p, inverted);
+            }
+        });
+    }
+
     /// `Manager::submit`: draws a pass as `view` sees it into `fb`.
     pub fn submit(&self, ctx: &mut Context, pass: &mut Pass, view: &mut View, fb: &FrameBuffer) {
         if pass.is_empty() {

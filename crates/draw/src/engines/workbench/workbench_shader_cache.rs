@@ -12,7 +12,7 @@ use super::workbench_shader_shared::{
     WB_TILE_ARRAY_SLOT, WB_TILE_DATA_SLOT, WB_WORLD_SLOT,
 };
 use crate::intern::draw_command::{EXPAND_INDEX_SLOT, EXPAND_POS_SLOT};
-use crate::intern::draw_curves::CurveShape;
+use crate::intern::draw_curves::{CurveShape, curves_vertex};
 use crate::intern::draw_shader_shared::{
     DRW_CLIPPING_UBO_SLOT, DRW_OBJ_INFOS_SLOT, DRW_OBJ_MAT_SLOT, DRW_RESOURCE_ID_SLOT, DRW_VIEW_CULLING_UBO_SLOT,
     DRW_VIEW_UBO_SLOT,
@@ -73,24 +73,7 @@ pub fn prepass(
             .storage(DRW_OBJ_INFOS_SLOT, "infos_buf", "array<ObjectInfos>", PASS)
             .storage(EXPAND_POS_SLOT, "ptcloud_pos_rad", "array<vec4<f32>>", BATCH)
             .define("GEOMETRY_POINTCLOUD"),
-        GeometryType::Curves(shape) => {
-            let faces = shape.faces();
-            // Vertices of the strip for each step along the curve.
-            let per_segment = if faces < 2 { faces + 1 } else { (faces + 1) * 2 + 1 };
-            let (corners, define) = match shape {
-                CurveShape::Strand => (2, "CURVES_STRAND"),
-                CurveShape::Strip => (3, "CURVES_STRIP"),
-                CurveShape::Cylinder => (3, "CURVES_CYLINDER"),
-            };
-            info.vertex(file, "vert_curves")
-                .storage(EXPAND_POS_SLOT, "curves_pos_rad", "array<vec4<f32>>", BATCH)
-                .storage(EXPAND_INDEX_SLOT, "curves_indirection", "array<i32>", BATCH)
-                .constant("CURVES_FACES", "u32", faces.to_string())
-                .constant("CURVES_VERTEX_PER_SEGMENT", "u32", per_segment.to_string())
-                .constant("CURVES_CORNERS", "u32", corners.to_string())
-                .define("CURVES_VERTEX")
-                .define(define)
-        }
+        GeometryType::Curves(shape) => curves_vertex(info.vertex(file, "vert_curves"), shape),
     };
     info = world(view(info));
     if clip {
@@ -380,6 +363,7 @@ pub fn all(caps: &Capabilities) -> Vec<ShaderCreateInfo> {
             let points = [
                 GeometryType::PointCloud,
                 GeometryType::Curves(CurveShape::Strand),
+                GeometryType::Curves(CurveShape::StrandQuads),
                 GeometryType::Curves(CurveShape::Strip),
                 GeometryType::Curves(CurveShape::Cylinder),
             ];

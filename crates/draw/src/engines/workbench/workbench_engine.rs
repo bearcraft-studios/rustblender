@@ -40,6 +40,8 @@ pub struct WorkbenchScene<'a> {
     /// By curves block, and what the scene draws them as.
     pub curves: &'a HashMap<u32, CurvesEvalCache>,
     pub curve_shape: CurveShape,
+    /// Lines of wires up to which they are drawn as quads (see `draw_lines`).
+    pub quad_lines_max: u32,
     /// Images by material block.
     pub textures: &'a HashMap<u32, MaterialTexture>,
 }
