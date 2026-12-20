@@ -244,6 +244,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-depsgraph"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenkernel",
+ "blendercraft-blenlib",
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "blendercraft-makesdna",
+ "blendercraft-makesrna",
+ "blendercraft-rna",
+ "bytemuck",
+ "flate2",
+ "log",
+ "rayon",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
 name = "blendercraft-dna"
 version = "0.0.1"
 dependencies = [
