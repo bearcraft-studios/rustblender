@@ -20,8 +20,9 @@ Licences in this repository (texts in LICENSES/):
   (c) 2009-2010 Sony Pictures Imageworks Inc., et al. (text in BSD-3-Clause-Imageworks.txt); and
   the easing curves (crates/blenlib/src/easing.rs), Copyright (c) 2001 Robert Penner (text in
   BSD-3-Clause-Penner.txt).
-- MPL-2.0: the inverse of a 4x4 matrix (crates/blenlib/src/eigen_inverse.rs), written after Eigen's
-  (https://eigen.tuxfamily.org), the library Blender calls for it, so that results are the same.
+- MPL-2.0: the inverse of a 4x4 matrix (crates/blenlib/src/eigen_inverse.rs) and singular value
+  decompositions (crates/blenlib/src/eigen_svd.rs), written after Eigen's (https://eigen.tuxfamily.org),
+  the library Blender calls for them, so that results are the same.
 - BSD-2-Clause, CC0-1.0: parts of the 3D view's drawing (below).
 
 The program is written in Rust; none of Blender's C or C++ is compiled or linked into it. Other C

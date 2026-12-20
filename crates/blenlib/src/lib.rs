@@ -18,6 +18,7 @@ pub mod convexhull_2d;
 pub mod delaunay_2d;
 pub mod easing;
 pub mod eigen_inverse;
+pub mod eigen_svd;
 pub mod expr_pylike_eval;
 pub mod fraction;
 pub mod hash;

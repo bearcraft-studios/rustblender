@@ -352,13 +352,9 @@ fn voronoi<const N: usize>(i: &mut In<'_>) -> Vec<f32> {
 }
 
 /// How many answers of a function may have other bits than the original's, and by how much any number
-/// may be off, relative to the biggest number of the answer. Functions not listed: none.
-fn allowance(name: &str) -> (usize, f32) {
-    match name {
-        // The singular values come from our own iteration.
-        "interp_m4_m4m4" => (usize::MAX, 4e-6),
-        _ => (0, 0.0),
-    }
+/// may be off, relative to the biggest number of the answer: none, by nothing.
+fn allowance(_name: &str) -> (usize, f32) {
+    (0, 0.0)
 }
 
 #[test]

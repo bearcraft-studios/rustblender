@@ -9,7 +9,6 @@
 
 //! 3x3 and 4x4 matrices, `m[col][row]`, with the functions of the original's C side.
 
-use crate::eigen_inverse;
 use crate::math_base::compare_ff;
 use crate::math_rotation::{eulo_to_mat3, interp_qt, mat3_normalized_to_quat_fast, mat3_to_quat, quat_to_mat3};
 use crate::math_vector::{
@@ -17,6 +16,7 @@ use crate::math_vector::{
     mul_v4_fl, normalize_v3, normalize_v3_length, ortho_v3, zip2,
 };
 use crate::{Float2x2, Float3};
+use crate::{eigen_inverse, eigen_svd};
 use std::f32::consts::FRAC_PI_2;
 
 /// A 3x3 matrix, `m[col][row]` as the original's `float[3][3]`.
@@ -320,9 +320,7 @@ impl Float3x3 {
     }
 
     /// `mat3_polar_decompose`: the rotation (or mirror) `U` and the symmetric stretch `P` with
-    /// `M = U * P`. The singular values come from our own one-sided Jacobi iteration in double
-    /// precision, where the original calls a library, so the last bits can differ; for a singular
-    /// matrix the part of `U` that `M` leaves open can differ too.
+    /// `M = U * P`.
     #[must_use]
     pub fn polar_decomposed(&self) -> (Self, Self) {
         let (w, s, v) = svd_m3(self);
@@ -384,53 +382,11 @@ fn orthogonalize_stable(mut v1: Float3, mut v2: Float3, mut v3: Float3, normaliz
     if normalize { (v1, n2, n3) } else { (v1, v2, v3) }
 }
 
-/// `BLI_svd_m3`: `M = U * diag(S) * V^T`, the singular values from the largest down. Our own
-/// one-sided Jacobi iteration.
+/// `BLI_svd_m3`: `M = U * diag(S) * V^T`, the singular values from the largest down.
 #[must_use]
 pub fn svd_m3(m: &Float3x3) -> (Float3x3, Float3, Float3x3) {
-    type V = [f64; 3];
-    let dot = |a: V, b: V| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: V, b: V| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    // Each item is a column of `M * V` and the same column of `V`; rotating pairs of columns until
-    // the first parts are perpendicular makes them `U * S`.
-    let [a, b, c] = m.0.map(|c| c.map(f64::from));
-    let mut cols = [(a, [1.0, 0.0, 0.0]), (b, [0.0, 1.0, 0.0]), (c, [0.0, 0.0, 1.0])];
-    let rotate = |p: &mut (V, V), q: &mut (V, V)| -> bool {
-        let (pp, qq, pq) = (dot(p.0, p.0), dot(q.0, q.0), dot(p.0, q.0));
-        if pq == 0.0 || pq.abs() <= 1e-16 * (pp * qq).sqrt() {
-            return false;
-        }
-        let zeta = (qq - pp) / (2.0 * pq);
-        let t = zeta.signum() / (zeta.abs() + (1.0 + zeta * zeta).sqrt());
-        let cos = 1.0 / (1.0 + t * t).sqrt();
-        let sin = cos * t;
-        for (x, y) in p.0.iter_mut().chain(&mut p.1).zip(q.0.iter_mut().chain(&mut q.1)) {
-            (*x, *y) = (cos * *x - sin * *y, sin * *x + cos * *y);
-        }
-        true
-    };
-    for _ in 0..60 {
-        let [p, q, r] = &mut cols;
-        let turned = [rotate(p, q), rotate(p, r), rotate(q, r)];
-        if turned == [false; 3] {
-            break;
-        }
-    }
-    cols.sort_by(|x, y| dot(y.0, y.0).total_cmp(&dot(x.0, x.0)));
-    let s = cols.map(|(c, _)| dot(c, c).sqrt());
-    let unit = |v: V, len: f64| v.map(|x| x / len);
-    // Columns of zero singular values complete the basis.
-    let limit = s[0] * 1e-14;
-    let u0 = if s[0] > 0.0 { unit(cols[0].0, s[0]) } else { [1.0, 0.0, 0.0] };
-    let u1 = if s[1] > limit {
-        unit(cols[1].0, s[1])
-    } else {
-        let side = if u0[0].abs() < 0.9 { cross(u0, [1.0, 0.0, 0.0]) } else { cross(u0, [0.0, 1.0, 0.0]) };
-        unit(side, dot(side, side).sqrt())
-    };
-    let u2 = if s[2] > limit { unit(cols[2].0, s[2]) } else { cross(u0, u1) };
-    let narrow = |v: V| v.map(|x| x as f32);
-    (Float3x3([narrow(u0), narrow(u1), narrow(u2)]), narrow(s), Float3x3(cols.map(|(_, v)| narrow(v))))
+    let (u, s, v) = eigen_svd::svd_3x3(&m.0);
+    (Float3x3(u), s, Float3x3(v))
 }
 
 impl Float4x4 {

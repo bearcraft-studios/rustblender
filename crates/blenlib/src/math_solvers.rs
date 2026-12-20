@@ -3,10 +3,13 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Ported from source/blender/blenlib/intern/math_solvers.cc (v5.3.1): the tridiagonal solvers. The
-// eigenvalue and Newton solvers are not ported yet.
+// Ported from source/blender/blenlib/intern/math_solvers.cc (v5.3.1): the tridiagonal solvers
+// and Newton's method in three dimensions. The eigenvalue solver is not ported yet.
 
 //! Solvers of small systems of equations.
+
+use crate::math_vector::len_squared_v3;
+use crate::{Float3, Float3x3, len_v3, mul_v3_fl, sub_v3};
 
 /// `BLI_tridiagonal_solve`: `a[i] x[i-1] + b[i] x[i] + c[i] x[i+1] = d[i]` (the first `a` and the
 /// last `c` are ignored). All slices are as long as `d`. `None` when there is no finite solution.
@@ -84,9 +87,61 @@ pub fn tridiagonal_solve_cyclic(a: &[f32], b: &[f32], c: &[f32], d: &[f32]) -> O
     Some(x)
 }
 
+/// `BLI_newton3d_solve`: the place where a function of three numbers is zero, from a first guess.
+///
+/// `jacobian` gives the derivatives (by columns); `correction` may shorten a step and gives the next
+/// place, or stops the search (`None`). `None` when no place was found.
+pub fn newton3d_solve(
+    mut delta: impl FnMut(Float3) -> Float3,
+    mut jacobian: impl FnMut(Float3) -> Float3x3,
+    mut correction: impl FnMut(Float3, &mut Float3, Float3) -> Option<Float3>,
+    epsilon: f32,
+    max_iterations: usize,
+    x_init: Float3,
+) -> Option<Float3> {
+    let epsilon = epsilon * epsilon;
+    let mut x = x_init;
+    let mut fdelta = delta(x);
+    let mut fdeltav = len_squared_v3(fdelta);
+    let mut i = 0;
+    while i == 0 || (i < max_iterations && fdeltav > epsilon) {
+        // Newton's method step.
+        let mut step = jacobian(x).inverted()?.mul_v3(fdelta);
+        let next = sub_v3(x, step);
+        let mut x_next = correction(x, &mut step, next)?;
+        fdelta = delta(x_next);
+        let mut next_fdeltav = len_squared_v3(fdelta);
+        // Line search correction.
+        while next_fdeltav > fdeltav && next_fdeltav > epsilon {
+            let (g0, g1) = (fdeltav.sqrt(), next_fdeltav.sqrt());
+            let g01 = -g0 / len_v3(step);
+            let det = 2.0 * (g1 - g0 - g01);
+            let l = if det == 0.0 { 0.1 } else { -g01 / det };
+            step = mul_v3_fl(step, if l < 0.1 { 0.1 } else { l });
+            x_next = sub_v3(x, step);
+            fdelta = delta(x_next);
+            next_fdeltav = len_squared_v3(fdelta);
+        }
+        x = x_next;
+        fdeltav = next_fdeltav;
+        i += 1;
+    }
+    (fdeltav <= epsilon).then_some(x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newton_finds_a_root() {
+        // x^2 + y = 3, y z = 2, z = 2 x - 1.
+        let f = |[x, y, z]: Float3| [x * x + y - 3.0, y * z - 2.0, z - 2.0 * x + 1.0];
+        let df = |[x, y, z]: Float3| Float3x3([[2.0 * x, 0.0, -2.0], [1.0, z, 0.0], [0.0, y, 1.0]]);
+        let x = newton3d_solve(f, df, |_, _, next| Some(next), 1e-5, 20, [2.0, 1.0, 2.0]).unwrap();
+        assert!(len_v3(f(x)) <= 1e-5, "{x:?}");
+        assert!(newton3d_solve(f, df, |_, _, _| None, 1e-5, 20, [2.0, 1.0, 2.0]).is_none());
+    }
 
     // After source/blender/blenlib/tests/BLI_math_solvers_test.cc.
 
