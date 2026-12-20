@@ -16,7 +16,7 @@ use crate::anim_enums::{
 };
 use blenlib::math_base::{max_ff, min_ff};
 use blenlib::math_solvers::tridiagonal_solve_cyclic;
-use blenlib::math_vector::len_v3v3;
+use blenlib::math_vector::{len_v3v3, madd_v3_fl};
 use blenlib::{Float3, add_v3, len_v3, sub_v3};
 use dna::BezTriple;
 
@@ -53,11 +53,6 @@ pub fn bezt_sel_all(bezt: &mut BezTriple) {
     bezt.f1 |= BEZT_FLAG_SELECT;
     bezt.f2 |= BEZT_FLAG_SELECT;
     bezt.f3 |= BEZT_FLAG_SELECT;
-}
-
-/// `madd_v3_v3v3fl`: `a + b * f`.
-fn madd(a: Float3, b: Float3, f: f32) -> Float3 {
-    [a[0] + b[0] * f, a[1] + b[1] * f, a[2] + b[2] * f]
 }
 
 /// `calchandleNurb_intern`: sets the handles of `bezt` that follow from its type and the points
@@ -132,7 +127,7 @@ pub fn nurb_handle_calc_ex(
 
             if is_auto(bezt.h1) {
                 len_a /= len;
-                bezt.vec[0] = madd(p2, tvec, -len_a);
+                bezt.vec[0] = madd_v3_fl(p2, tvec, -len_a);
 
                 if bezt.h1 == HD_AUTO_ANIM
                     && let Some((ydiff1, ydiff2, prev_y, _)) = ydiff
@@ -154,7 +149,7 @@ pub fn nurb_handle_calc_ex(
             }
             if is_auto(bezt.h2) {
                 len_b /= len;
-                bezt.vec[2] = madd(p2, tvec, len_b);
+                bezt.vec[2] = madd_v3_fl(p2, tvec, len_b);
 
                 if bezt.h2 == HD_AUTO_ANIM
                     && let Some((ydiff1, ydiff2, _, next_y)) = ydiff
@@ -186,10 +181,10 @@ pub fn nurb_handle_calc_ex(
     }
 
     if bezt.h1 == HD_VECT {
-        bezt.vec[0] = madd(p2, dvec_a, -1.0 / 3.0);
+        bezt.vec[0] = madd_v3_fl(p2, dvec_a, -1.0 / 3.0);
     }
     if bezt.h2 == HD_VECT {
-        bezt.vec[2] = madd(p2, dvec_b, 1.0 / 3.0);
+        bezt.vec[2] = madd_v3_fl(p2, dvec_b, 1.0 / 3.0);
     }
 
     if skip_align
@@ -366,7 +361,7 @@ fn bezier_output_handle(bezt: Option<&mut BezTriple>, right: bool, dy: f32, endp
         // Fix up the aligned handle, if any.
         let hlen = len_v3v3(*point, *other);
         let h2len = len_v3v3(*point, *own);
-        *other = madd(*point, sub_v3(*point, *own), hlen / h2len);
+        *other = madd_v3_fl(*point, sub_v3(*point, *own), hlen / h2len);
     } else if endpoint && (is_auto(hm) || hm == HD_VECT) {
         // At end points of the curve, mirror the handle to the other side.
         *other = add_v3(*point, sub_v3(*point, *own));

@@ -13,8 +13,9 @@
 use crate::anim_enums::*;
 use crate::fcurve::{FCurve, evaluate_fcurve_unmodified, fcurve_handles_recalc};
 use crate::id_read::IdReader;
-use crate::until_blenlib::{is_eqt, perlin_fbm};
+use crate::until_blenlib::is_eqt;
 use blenlib::math_base::interpf;
+use blenlib::noise::perlin_fbm;
 use blenlib::noise_c::turbulence;
 use blenlib::string_utils::uniquename;
 use dna::{
