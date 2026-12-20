@@ -1,0 +1,26 @@
+[package]
+name = "rustblender-blenfont"
+description = "Text and icons as pictures: fonts, hinting, glyphs, widths, wrapping and SVG icons, without the GPU (port of source/blender/blenfont)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "blenfont"
+
+[dependencies]
+bytemuck.workspace = true
+log.workspace = true
+roxmltree.workspace = true
+rustc-hash.workspace = true
+skrifa.workspace = true
+wuff.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

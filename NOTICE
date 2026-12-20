@@ -27,6 +27,7 @@ Licences in this repository (texts in LICENSES/):
   nanoflann and FLANN, Copyright (c) 2008-2009 Marius Muja, David G. Lowe, Copyright (c) 2011-2026
   Jose Luis Blanco-Claraco.
 - BSD-2-Clause, CC0-1.0: parts of the 3D view's drawing (below).
+- OFL-1.1, Bitstream-Vera, Arev-Fonts: the fonts; Zlib, FTL: drawing icons and glyphs (both below).
 
 The program is written in Rust; none of Blender's C or C++ is compiled or linked into it. Other C
 code comes in only where nothing in Rust does the job as well, and is named here with the reason:
@@ -64,5 +65,37 @@ The drawing of the 3D view (crates/gpu, crates/draw) also contains:
 - The 3x3 median filter of the depth of field shader: Copyright 2006 Morgan McGuire and Williams
   College, all rights reserved. BSD-2-Clause.
 
-No other Blender assets (icons, fonts, splash screens, HDRIs, brushes) are included yet. When one is
-added, its licence is recorded here and in LICENSES/.
+Text, icons and the interface's scripts (crates/blenfont, crates/editors, assets/):
+- The fonts in assets/fonts/, the files Blender ships (release/datafiles/fonts), unchanged:
+  - Inter: Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter). OFL-1.1.
+  - Noto Sans, Noto Sans CJK, Noto Sans Math, Noto Sans Symbols and Noto Emoji: Copyright 2018 The
+    Noto Project Authors (https://github.com/googlei18n/noto-fonts). OFL-1.1.
+  - DejaVu Sans Mono: Copyright (c) 2003 Bitstream, Inc. (Bitstream Vera glyphs; Bitstream-Vera.txt)
+    and Copyright (c) 2006 Tavmjong Bah (Arev glyphs; Arev-Fonts.txt); DejaVu's changes are in the
+    public domain. "Bitstream Vera" is a trademark of Bitstream, Inc.
+- The icons in assets/icons/, from Blender's release/datafiles/icons_svg, GPL-2.0-or-later, Blender
+  Authors. blender.svg and blender_logo_large.svg there are not Blender's logo but drawings of our
+  own (GPL-3.0-or-later), because the logo is a trademark.
+- The tools' icons in assets/icons_geometry/, from Blender's release/datafiles/icons, unchanged,
+  GPL-2.0-or-later, Blender Authors.
+- The scripts in assets/scripts/startup/bl_ui/ and assets/scripts/modules/, from Blender's
+  scripts/startup/bl_ui and scripts/modules, unchanged but for line ends, GPL-2.0-or-later, Blender
+  Authors.
+- The names and descriptions of operators in crates/bpy/data/operators.txt, as Blender 5.3.1 prints
+  them (tools/dump_operators.py), GPL-2.0-or-later, Blender Authors.
+- Reading and drawing SVG files (crates/blenfont/src/svg*.rs), an altered version of NanoSVG:
+  Copyright (c) 2013-14 Mikko Mononen memon@inside.org. Zlib. It is based on the SVG example of
+  Anti-Grain Geometry 2.4 by Maxim Shemanarev and on stb_truetype by Sean Barrett.
+- Turning outlines into pixels (crates/blenfont/src/raster.rs) follows FreeType: Portions of this
+  software are copyright (c) 1996-2002, 2006 The FreeType Project (www.freetype.org). All rights
+  reserved. FTL.
+- The widths of characters (crates/blenfont/src/unicode.rs): Markus Kuhn's wcwidth, 2007-05-26.
+  "Permission to use, copy, modify, and distribute this software for any purpose and without fee is
+  hereby granted. The author disclaims all warranties with regard to this software."
+- Rust crates linked for it: skrifa, read-fonts and font-types (MIT or Apache-2.0: glyph outlines,
+  variable fonts and FreeType's automatic hinting, ported to Rust by the authors of Fontations),
+  wuff (MIT: WOFF2 files), brotli-decompressor and alloc-no-stdlib (BSD-3-Clause), roxmltree (MIT or
+  Apache-2.0: XML).
+
+Other Blender assets (splash screens, HDRIs, brushes) are not included yet. When one is added, its
+licence is recorded here and in LICENSES/.

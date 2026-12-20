@@ -7,3 +7,5 @@
 *.ico binary
 *.wav binary
 *.blend binary
+*.woff2 binary
+*.dat binary

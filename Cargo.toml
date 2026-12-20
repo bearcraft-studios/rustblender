@@ -15,6 +15,7 @@ members = [
     "crates/modifiers",
     "crates/gpu",
     "crates/draw",
+    "crates/blenfont",
     "crates/windowmanager",
     "crates/editors",
     "crates/interface",
@@ -59,6 +60,7 @@ bmesh = { package = "rustblender-bmesh", path = "crates/bmesh" }
 modifiers = { package = "rustblender-modifiers", path = "crates/modifiers" }
 gpu = { package = "rustblender-gpu", path = "crates/gpu" }
 draw = { package = "rustblender-draw", path = "crates/draw" }
+blenfont = { package = "rustblender-blenfont", path = "crates/blenfont" }
 windowmanager = { package = "rustblender-windowmanager", path = "crates/windowmanager" }
 editors = { package = "rustblender-editors", path = "crates/editors" }
 interface = { package = "rustblender-interface", path = "crates/interface" }
@@ -72,6 +74,10 @@ flate2 = "1"
 zstd = { version = "0.13", default-features = false }
 png = "0.18"
 log = "0.4"
+# Without its `autohint_shaping`: the FreeType in Blender fits glyphs without HarfBuzz.
+skrifa = { version = "0.49", default-features = false, features = ["std"] }
+wuff = "0.2.9"
+roxmltree = "0.21"
 env_logger = { version = "0.11", default-features = false }
 
 [profile.dev]
