@@ -8,12 +8,15 @@
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues};
-use blenkernel::curves_geometry::{CurvesGeometry, EvaluatedCurves};
+use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrType, AttrValues};
+use blenkernel::curve_to_mesh_convert::{curve_to_mesh_sweep, curve_to_wire_mesh};
+use blenkernel::curves_geometry::{CurvesGeometry, EvaluatedCurves, Values};
+use blenkernel::mesh_data::MeshData;
 use blenlib::length_parameterize::{interpolate, sample_uniform};
 use blenlib::math_vector_types::normalize;
 use blenloader::BlendFile;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn data(name: &str) -> String {
     format!("{}/../../tests/data/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -156,4 +159,77 @@ fn curves_are_evaluated_like_the_originals() {
     assert!(all.total > 20_000, "{}", all.total);
     assert_eq!(all.differing, 0);
     assert!(matrices.worst < 1e-4, "{}", matrices.worst);
+}
+
+/// How many numbers there are, and a hash of them.
+fn digest(numbers: &[u32]) -> [Value; 2] {
+    let mix = |h: u64, &n: &u32| (h ^ u64::from(n)).wrapping_mul(0x100_0000_01b3);
+    [json!(numbers.len()), json!(format!("{:016x}", numbers.iter().fold(0xcbf2_9ce4_8422_2325, mix)))]
+}
+
+/// What the file says of a mesh: each part, and each attribute that isn't of matrices.
+fn describe(mesh: &MeshData) -> BTreeMap<String, Value> {
+    let ints = |v: &[i32]| json!(digest(&v.iter().map(|x| x.cast_unsigned()).collect::<Vec<_>>()));
+    let starts = mesh.face_offsets.len().saturating_sub(1);
+    let mut out = BTreeMap::from([
+        ("edges".into(), ints(mesh.edges.as_flattened())),
+        ("faces".into(), ints(&mesh.face_offsets[..starts])),
+        ("corner_verts".into(), ints(&mesh.corner_verts)),
+        ("corner_edges".into(), ints(&mesh.corner_edges)),
+    ]);
+    let attribute = |domain: &str, bits: &[u32]| {
+        let [len, hash] = digest(bits);
+        json!([domain, len, hash])
+    };
+    out.insert("position".into(), attribute("POINT", &float_bits(&mesh.positions)));
+    for a in mesh.attributes.iter().filter(|a| a.kind() != AttrType::Float4x4) {
+        let (domain, size) = match a.domain {
+            AttrDomain::Edge => ("EDGE", mesh.edges.len()),
+            AttrDomain::Face => ("FACE", starts),
+            _ => ("POINT", mesh.positions.len()),
+        };
+        let values = match &a.data {
+            AttrData::Array(v) => bits(v),
+            AttrData::Single(v) => bits(v).repeat(size),
+        };
+        out.insert(a.name.clone(), attribute(domain, &values));
+    }
+    out
+}
+
+/// Every curve by itself and with four profiles: filled ends, the radius as the scale, wider corners.
+#[test]
+fn swept_meshes_are_the_originals() {
+    type Settings = (Option<String>, bool, bool, Option<f32>);
+    let file = BlendFile::open(data("v503_curves.blend")).unwrap();
+    let expect: Value = serde_json::from_str(&std::fs::read_to_string(data("v503_curves.json")).unwrap()).unwrap();
+    let curves: BTreeMap<String, CurvesGeometry<'_>> =
+        file.ids(*b"CV").map(|b| (b.id_name(), CurvesGeometry::read(b).unwrap())).collect();
+    let (mut total, mut differing) = (0, 0);
+    for (name, main) in &curves {
+        for case in expect["curves"][name]["meshes"].as_array().unwrap() {
+            let settings = Value::Array(case.as_array().unwrap()[..4].to_vec());
+            let (profile, caps, scaled, miter): Settings = serde_json::from_value(settings.clone()).unwrap();
+            let scales = if scaled { main.radius() } else { Values::Single(1.0) };
+            let mesh = match &profile {
+                Some(profile) => curve_to_mesh_sweep(main, &curves[profile], scales, caps, miter),
+                None => curve_to_wire_mesh(main),
+            };
+            let got = describe(&mesh.unwrap());
+            let mut want: BTreeMap<String, Value> = serde_json::from_value(case[4].clone()).unwrap();
+            let attributes = want.remove("attributes").unwrap();
+            want.extend(serde_json::from_value::<BTreeMap<String, Value>>(attributes).unwrap());
+            let parts: std::collections::BTreeSet<&String> = got.keys().chain(want.keys()).collect();
+            for part in parts {
+                total += 1;
+                if got.get(part) != want.get(part) {
+                    differing += 1;
+                    println!("{name} {settings} {part}: {:?}, want {:?}", got.get(part), want.get(part));
+                }
+            }
+        }
+    }
+    println!("swept meshes: {differing} of {total} parts differ");
+    assert!(total >= 400, "{total}");
+    assert_eq!(differing, 0);
 }

@@ -391,6 +391,14 @@ def hexed(items, name, width, kind="f"):
     return a.tobytes().hex()
 
 
+def fnv(numbers):
+    """A hash of whole numbers (or of the bits of floats), where the numbers themselves would fill the file."""
+    h = 0xcbf29ce484222325
+    for n in numbers:
+        h = ((h ^ (n & 0xffffffff)) * 0x100000001b3) & 0xffffffffffffffff
+    return "%016x" % h
+
+
 def measure_checks(path):
     bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     out = {}
@@ -1261,8 +1269,45 @@ def curve_checks(path):
         links.new(last, node.inputs["Curve"])
         return node.outputs[0]
 
+    def swept(profile, caps, scaled, miter):
+        def build(nodes, links, last, store):
+            node = nodes.new("GeometryNodeCurveToMesh")
+            links.new(last, node.inputs["Curve"])
+            node.inputs["Fill Caps"].default_value = caps
+            if profile:
+                info = nodes.new("GeometryNodeObjectInfo")
+                info.inputs["Object"].default_value = bpy.data.objects["profile " + profile]
+                links.new(info.outputs["Geometry"], node.inputs["Profile Curve"])
+            if scaled:
+                radius = nodes.new("GeometryNodeInputNamedAttribute")
+                radius.data_type, radius.inputs["Name"].default_value = "FLOAT", "radius"
+                links.new(radius.outputs["Attribute"], node.inputs["Scale"])
+            if miter:
+                node.inputs["Miter Scale"].default_value, node.inputs["Miter Scale Limit"].default_value = True, miter
+            return node.outputs[0]
+        return build
+
+    def digest(values):
+        if isinstance(values, str):
+            values = arrays.array("I", bytes.fromhex(values))
+        return [len(values), fnv(values)]
+
+    def mesh_digest(me):
+        def ints(items, name, width=1):
+            a = arrays.array("i", [0]) * (len(items) * width)
+            items.foreach_get(name, a)
+            return digest(a)
+        return {"edges": ints(me.edges, "vertices", 2), "faces": ints(me.polygons, "loop_start"),
+                "corner_verts": ints(me.loops, "vertex_index"), "corner_edges": ints(me.loops, "edge_index"),
+                "attributes": {a.name: [a.domain, *digest(read(me, a.name))] for a in me.attributes
+                               if a.name[0] != "." and a.data_type != "FLOAT4X4"}}
+
     out = {}
-    for ob in list(bpy.data.objects):
+    objects = list(bpy.data.objects)
+    for ob in objects:
+        # Without the modifiers the others get here.
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("profile " + ob.name, ob.data))
+    for ob in objects:
         # (The geometry goes with the set it is in, so that is kept.)
         geometry = run(ob, evaluated)
         got = {"evaluated": {name: read(geometry.pointcloud, name) for name in
@@ -1275,18 +1320,17 @@ def curve_checks(path):
                 got["handles_" + kind.lower()] = {name: read(geometry.curves, name) for name in ("handle_left", "handle_right")}
         geometry = run(ob, turned)
         got["turned"] = {a.name: read(geometry.curves, a.name) for a in geometry.curves.attributes if a.domain == "POINT"}
+        got["meshes"] = []
+        for settings in [(None, False, False, None), ("poly", False, False, None), ("bezier", True, True, None),
+                         ("catmull_rom", True, False, 2.0), ("mixed", False, True, 3.2)]:
+            geometry = run(ob, swept(*settings))
+            got["meshes"].append([*settings, mesh_digest(geometry.mesh)])
         out[ob.name] = got
     return {"curves": out}
 
 
 def topology_checks(paths):
     import array as arrays
-
-    def fnv(numbers):
-        h = 0xcbf29ce484222325
-        for n in numbers:
-            h = ((h ^ (n & 0xffffffff)) * 0x100000001b3) & 0xffffffffffffffff
-        return "%016x" % h
 
     def ask(me, domain, node, output, sort=0):
         """One answer of a topology node for each element."""
@@ -1384,7 +1428,8 @@ if argv[0] in ("ngons", "curvefile"):
 else:
     result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
               "measures": lambda: measure_checks(argv[1]), "validate": validate_checks,
-              "blend": blend_checks, "timecodes": timecode_checks, "curves": lambda: curve_checks(argv[1]), "topology": lambda: topology_checks(argv[2:]),
+              "blend": blend_checks, "timecodes": timecode_checks, "curves": lambda: curve_checks(argv[1]),
+              "topology": lambda: topology_checks(argv[2:]),
               "booleans": boolean_checks, "delaunay": delaunay_checks,
               "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)

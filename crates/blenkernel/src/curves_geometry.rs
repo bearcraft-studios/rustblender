@@ -393,10 +393,7 @@ impl<'a> CurvesGeometry<'a> {
         match self.radius() {
             Values::Single(r) => bounds::min_max(&positions).map(|(min, max)| pad(min, max, r)),
             Values::Span(radii) => {
-                let radii = evaluated.build(|i, dst| {
-                    let points = self.points_by_curve().group(i);
-                    evaluated.interpolate_curve::<attribute_math::Float>(i, radii.get(points).unwrap_or(&[]), dst);
-                });
+                let radii = evaluated.interpolate_kind::<attribute_math::Float>(radii);
                 positions.iter().zip(radii).map(|(&p, r)| pad(p, p, r)).reduce(bounds::merge)
             }
         }
@@ -476,7 +473,15 @@ impl<'c> EvaluatedCurves<'c> {
         OffsetIndices::new(&self.offsets)
     }
 
-    fn bezier_offsets(&self, curve: usize) -> &[i32] {
+    /// The curves themselves.
+    #[must_use]
+    pub fn curves(&self) -> &'c CurvesGeometry<'c> {
+        self.curves
+    }
+
+    /// `bezier_evaluated_offsets_for_curve`: the evaluated point that each control point of a Bezier curve is.
+    #[must_use]
+    pub fn bezier_offsets(&self, curve: usize) -> &[i32] {
         self.bezier_offsets.get(curve).map_or(&[], Vec::as_slice)
     }
 
@@ -540,10 +545,16 @@ impl<'c> EvaluatedCurves<'c> {
     /// `interpolate_to_evaluated`: an attribute of the points at the evaluated ones.
     #[must_use]
     pub fn interpolate(&self, src: &AttrValues<'_>) -> AttrValues<'static> {
-        map_attr_values!(src, K, v => self.build(|i, dst| {
+        map_attr_values!(src, K, v => self.interpolate_kind::<K>(v))
+    }
+
+    /// The same of values whose type is known.
+    #[must_use]
+    pub fn interpolate_kind<K: Kind>(&self, values: &[K::Value]) -> Vec<K::Value> {
+        self.build(|i, dst| {
             let points = self.curves.points_by_curve().group(i);
-            self.interpolate_curve::<K>(i, v.get(points).unwrap_or(&[]), dst);
-        }))
+            self.interpolate_curve::<K>(i, values.get(points).unwrap_or(&[]), dst);
+        })
     }
 
     /// `evaluated_tangents`: the directions along the curves, `positions` being [`Self::positions`].
