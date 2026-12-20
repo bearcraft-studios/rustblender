@@ -22,8 +22,8 @@ pub struct Saved {
     pub gather_ms: f64,
     pub write_ms: f64,
     pub stats: writefile::SaveStats,
-    /// An upgrade of an older file while not every versioning step is ported.
-    pub incomplete: bool,
+    /// The versioning steps an upgraded file needed and did not get, as they are not ported yet.
+    pub missed: Vec<String>,
     pub note: String,
 }
 
@@ -40,14 +40,16 @@ pub fn save_file(
     let open_ms = t0.elapsed().as_secs_f64() * 1e3;
     let compress = compress.unwrap_or(file.compression != Compression::None);
     let t1 = Instant::now();
+    let mut missed = Vec::new();
     let (header, blocks, note) = if do_upgrade {
         let (blocks, s) = upgrade::upgraded_blocks(&file).map_err(|e| e.to_string())?;
         // The ported versioning steps, then written as a current file.
-        let mut main = Main::new(file.header.version, file.subversion(), blocks);
+        let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
         // What reading an old file does before versioning, so the file reads as a current one.
         versioning::read_legacy_data(&mut main);
         if do_versioning {
             versioning::do_versions(&mut main);
+            missed.extend(main.missed.iter().cloned());
         }
         let note = format!(
             "upgraded from {}.{}: {} blocks as they were, {} rebuilt, {} dropped, {} raw; {}",
@@ -68,11 +70,7 @@ pub fn save_file(
     let t2 = Instant::now();
     let stats = writefile::save(&pieces, output, compress).map_err(|e| e.to_string())?;
     let write_ms = t2.elapsed().as_secs_f64() * 1e3;
-    // Every older version misses some steps still (of 5.1 to 5.3: several for node trees).
-    let current = upgrade::current_header().version;
-    let incomplete =
-        do_upgrade && (file.header.version, file.subversion()) < (current, i32::from(upgrade::FILE_SUBVERSION));
-    Ok(Saved { open_ms, gather_ms, write_ms, stats, note, incomplete })
+    Ok(Saved { open_ms, gather_ms, write_ms, stats, note, missed })
 }
 
 pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
@@ -84,10 +82,12 @@ pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
         None
     };
     let s = save_file(input, output, compress, args.flag("upgrade"), !args.flag("no-versioning"))?;
-    if s.incomplete {
-        println!(
-            "Note: not every step for older files is ported yet, so parts of the new file can differ from what Blender would make of it. Keep the original."
-        );
+    if !s.missed.is_empty() {
+        println!("Steps for older files that this one needed and that are not ported yet:");
+        for m in &s.missed {
+            println!("  {m}");
+        }
+        println!("These parts of the new file differ from what Blender would make of it. Keep the original.");
     }
     println!(
         "{} -> {}: {} ({} bytes{}, {} on disk); open {:.1} ms, blocks {:.1} ms, write {:.1} ms",

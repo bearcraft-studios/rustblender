@@ -223,6 +223,7 @@ dependencies = [
  "flate2",
  "memmap2",
  "rayon",
+ "rustc-hash 2.1.5",
  "zstd",
 ]
 

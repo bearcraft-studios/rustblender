@@ -75,6 +75,14 @@ pub struct BlockOut<'a> {
     pub data: Cow<'a, [u8]>,
 }
 
+impl BlockOut<'_> {
+    /// The same block with its own copy of the data.
+    #[must_use]
+    pub fn into_owned(self) -> BlockOut<'static> {
+        BlockOut { data: Cow::Owned(self.data.into_owned()), ..self }
+    }
+}
+
 /// `WriteData` with `mywrite`: the output as the pieces the original hands its writer (each
 /// becomes one zstd frame when compressing).
 pub struct Writer<'a> {

@@ -18,8 +18,17 @@
 
 use crate::writefile::BlockOut;
 use dna::{DnaStruct, Ptr};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+/// A `ListBase` inside a block: the block holding it and its byte offset there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ListAt {
+    pub block: usize,
+    pub offset: usize,
+}
 
 /// A file's blocks, open for versioning.
 pub struct Main<'a> {
@@ -29,12 +38,21 @@ pub struct Main<'a> {
     pub blocks: Vec<BlockOut<'a>>,
     /// The number of blocks read from the file; blocks from here on were added.
     read: usize,
-    /// The owner (ID block) of each added block, in order.
-    added_owner: Vec<usize>,
+    /// The owner of every block: itself for an ID or other top-level block, else the ID block
+    /// whose scope it is in. Added IDs own themselves.
+    owner_of: Vec<usize>,
+    /// The blocks of each scope by address, and the top-level ID blocks by address.
+    in_scope: FxHashMap<(usize, u64), usize>,
+    ids_at: FxHashMap<u64, usize>,
     /// Blocks whose data was freed: not written (their indices stay taken).
-    removed: HashSet<usize>,
+    removed: FxHashSet<usize>,
     /// Next address handed to new data (above every address in the file).
     next_address: u64,
+    /// Steps (or parts of them) this file has data for that are not ported: said to the user
+    /// after an upgrade, each once.
+    pub missed: BTreeSet<String>,
+    /// The SDNA the file was written with, for steps that ask what it had.
+    sdna: Option<&'a makesdna::Sdna>,
 }
 
 impl<'a> Main<'a> {
@@ -42,52 +60,83 @@ impl<'a> Main<'a> {
     pub fn new(versionfile: u32, subversionfile: i32, blocks: Vec<BlockOut<'a>>) -> Main<'a> {
         let top = blocks.iter().map(|b| b.old).max().unwrap_or(0);
         let read = blocks.len();
-        Main {
+        let mut main = Main {
             versionfile,
             subversionfile,
-            blocks,
+            blocks: Vec::new(),
             read,
-            added_owner: Vec::new(),
-            removed: HashSet::new(),
+            owner_of: Vec::with_capacity(read),
+            in_scope: FxHashMap::default(),
+            ids_at: FxHashMap::default(),
+            removed: FxHashSet::default(),
             next_address: (top | 0xF) + 1,
+            missed: BTreeSet::new(),
+            sdna: None,
+        };
+        let mut owner = 0;
+        for (i, b) in blocks.iter().enumerate() {
+            if &b.code != b"DATA" {
+                owner = i;
+            }
+            main.index(i, owner, b);
+        }
+        main.blocks = blocks;
+        main
+    }
+
+    /// With the SDNA the file was written with.
+    #[must_use]
+    pub fn with_sdna(mut self, sdna: &'a makesdna::Sdna) -> Main<'a> {
+        self.sdna = Some(sdna);
+        self
+    }
+
+    /// `DNA_struct_member_exists(fd->filesdna, ...)`: whether the file's struct had a member, both by
+    /// their names in files.
+    #[must_use]
+    pub fn file_has(&self, structure: &str, member: &str) -> bool {
+        self.sdna.and_then(|s| s.struct_by_name(structure)).is_some_and(|s| s.member(member).is_some())
+    }
+
+    /// `DNA_struct_exists(fd->filesdna, ...)`.
+    #[must_use]
+    pub fn file_has_struct(&self, structure: &str) -> bool {
+        self.sdna.is_some_and(|s| s.struct_by_name(structure).is_some())
+    }
+
+    /// Remembers where block `i` is: in `owner`'s scope, and among the IDs when it is one. Within
+    /// a scope the last block written at an address wins, among the IDs the first.
+    fn index(&mut self, i: usize, owner: usize, b: &BlockOut<'_>) {
+        self.owner_of.push(owner);
+        self.in_scope.insert((owner, b.old), i);
+        if b.code[2] == 0 && b.code[3] == 0 && b.code[0] != 0 {
+            self.ids_at.entry(b.old).or_insert(i);
         }
     }
 
-    /// The blocks in file order: each added block after its owner's scope, in the order added.
+    /// The blocks in file order: each added block after its owner's scope, in the order added;
+    /// added IDs (each with its data) after the last block read before the DNA.
     #[must_use]
     pub fn into_blocks(self) -> Vec<BlockOut<'a>> {
-        let Main { blocks, read, added_owner, removed, .. } = self;
-        let mut added: Vec<Vec<BlockOut<'a>>> = Vec::new();
-        added.resize_with(read, Vec::new);
-        let mut blocks = blocks.into_iter();
-        let mut out: Vec<BlockOut<'a>> = blocks.by_ref().take(read).collect();
-        for (k, (b, owner)) in blocks.zip(added_owner).enumerate() {
-            if removed.contains(&(read + k)) {
-                continue;
-            }
-            if let Some(list) = added.get_mut(owner) {
-                list.push(b);
+        let Main { blocks, read, owner_of, removed, .. } = self;
+        let mut scopes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, &owner) in owner_of.iter().enumerate() {
+            if !removed.contains(&i) && !(i != owner && removed.contains(&owner)) {
+                let scope = scopes.entry(owner).or_default();
+                // Blocks read keep their order; the ID comes first in any case.
+                if i == owner { scope.insert(0, i) } else { scope.push(i) }
             }
         }
-        // Each owner's scope ends before the next block that is not `DATA`.
-        let mut result = Vec::with_capacity(out.len() + added.iter().map(Vec::len).sum::<usize>());
-        let mut current: Option<usize> = None;
-        for (i, b) in out.drain(..).enumerate() {
-            if &b.code != b"DATA" {
-                if let Some(list) = current.and_then(|o| added.get_mut(o)) {
-                    result.append(list);
-                }
-                current = Some(i);
-            }
-            if removed.contains(&i) {
-                continue;
-            }
-            result.push(b);
-        }
-        if let Some(list) = current.and_then(|o| added.get_mut(o)) {
-            result.append(list);
-        }
-        result
+        // `DNA1` and what follows it stay last.
+        let dna = (0..read).find(|&i| blocks.get(i).is_some_and(|b| &b.code == b"DNA1")).unwrap_or(read);
+        let order = scopes
+            .range(..dna)
+            .chain(scopes.range(read..))
+            .chain(scopes.range(dna..read))
+            .flat_map(|(_, scope)| scope.iter().copied());
+        let order: Vec<usize> = order.collect();
+        let mut blocks: Vec<Option<BlockOut<'a>>> = blocks.into_iter().map(Some).collect();
+        order.into_iter().filter_map(|i| blocks.get_mut(i).and_then(Option::take)).collect()
     }
 
     /// `MAIN_VERSION_FILE_ATLEAST`.
@@ -100,38 +149,47 @@ impl<'a> Main<'a> {
     #[must_use]
     pub fn ids(&self, code: [u8; 2]) -> Vec<usize> {
         let want = [code[0], code[1], 0, 0];
-        self.blocks.iter().enumerate().filter(|(_, b)| b.code == want).map(|(i, _)| i).collect()
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| b.code == want && !self.removed.contains(i))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Indices of every ID block of the file itself (not the placeholders of linked data).
+    #[must_use]
+    pub fn all_ids(&self) -> Vec<usize> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter(|(i, b)| {
+                b.code[0].is_ascii_uppercase()
+                    && b.code[1].is_ascii_uppercase()
+                    && b.code[2] == 0
+                    && b.code[3] == 0
+                    && &b.code != b"ID\0\0"
+                    && !self.removed.contains(i)
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// The ID block owning block `i` (itself for an ID or other top-level block).
     #[must_use]
     pub fn owner(&self, i: usize) -> usize {
-        if let Some(&o) = i.checked_sub(self.read).and_then(|k| self.added_owner.get(k)) {
-            return o;
-        }
-        (0..=i.min(self.read.saturating_sub(1)))
-            .rev()
-            .find(|&k| self.blocks.get(k).is_some_and(|b| &b.code != b"DATA"))
-            .unwrap_or(0)
+        self.owner_of.get(i).copied().unwrap_or(0)
     }
 
-    /// The block range of an ID's scope as read: the ID block and the `DATA` blocks after it
-    /// (blocks added to it are at the end, see [`Main::added_to`]).
-    fn scope(&self, owner: usize) -> std::ops::Range<usize> {
-        let end = self
-            .blocks
+    /// The blocks in `owner`'s scope (without the ID block itself), those read first.
+    #[must_use]
+    pub fn scope(&self, owner: usize) -> Vec<usize> {
+        self.owner_of
             .iter()
-            .take(self.read)
             .enumerate()
-            .skip(owner + 1)
-            .find(|(_, b)| &b.code != b"DATA")
-            .map_or(self.read, |(k, _)| k);
-        owner..end
-    }
-
-    /// The indices of the blocks added to `owner`'s scope.
-    fn added_to(&self, owner: usize) -> impl Iterator<Item = usize> + '_ {
-        self.added_owner.iter().enumerate().filter(move |&(_, &o)| o == owner).map(|(k, _)| self.read + k)
+            .filter(|&(i, &o)| o == owner && i != owner && !self.removed.contains(&i))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// The block a pointer written in `owner`'s scope points at: in the scope first, then among
@@ -141,10 +199,25 @@ impl<'a> Main<'a> {
         if ptr.is_null() {
             return None;
         }
-        let here = |k: &usize| self.blocks.get(*k).is_some_and(|b| b.old == ptr.0);
-        self.scope(owner).rev().find(here).or_else(|| self.added_to(owner).find(here)).or_else(|| {
-            self.blocks.iter().position(|b| b.old == ptr.0 && b.code[2] == 0 && b.code[3] == 0 && b.code[0] != 0)
-        })
+        let owner = self.owner(owner);
+        self.in_scope
+            .get(&(owner, ptr.0))
+            .or_else(|| self.ids_at.get(&ptr.0))
+            .copied()
+            .filter(|i| !self.removed.contains(i))
+    }
+
+    /// The address block `i` is written at: what pointers to it hold.
+    #[must_use]
+    pub fn address(&self, i: usize) -> Ptr {
+        Ptr(self.blocks.get(i).map_or(0, |b| b.old))
+    }
+
+    /// Says once that this file has data for a step (or part of one) that is not ported.
+    pub fn miss(&mut self, what: &str) {
+        if !self.missed.contains(what) {
+            self.missed.insert(what.to_owned());
+        }
     }
 
     /// The `n`-th struct in block `i`, as `T` (a copy), when the block holds `T`s.
@@ -179,20 +252,94 @@ impl<'a> Main<'a> {
     #[must_use]
     pub fn list(&self, owner: usize, first: Ptr) -> Vec<usize> {
         let mut out = Vec::new();
+        let mut seen = FxHashSet::default();
         let mut next = first;
         while let Some(k) = self.resolve(owner, next) {
-            if out.contains(&k) || out.len() > self.blocks.len() {
+            if !seen.insert(k) {
                 break;
             }
             out.push(k);
-            next = self
-                .blocks
-                .get(k)
-                .and_then(|b| b.data.get(..8))
-                .and_then(|d| d.try_into().ok())
-                .map_or(Ptr::NULL, |a: [u8; 8]| Ptr(u64::from_le_bytes(a)));
+            next = self.pointer_at(k, 0);
         }
         out
+    }
+
+    /// The pointer at byte `offset` of block `i`.
+    #[must_use]
+    pub fn pointer_at(&self, i: usize, offset: usize) -> Ptr {
+        self.data(i)
+            .get(offset..offset + 8)
+            .and_then(|d| <[u8; 8]>::try_from(d).ok())
+            .map_or(Ptr::NULL, |a| Ptr(u64::from_le_bytes(a)))
+    }
+
+    /// The `ListBase` at `at`.
+    #[must_use]
+    pub fn list_base(&self, at: ListAt) -> dna::ListBase {
+        dna::ListBase { first_: self.pointer_at(at.block, at.offset), last_: self.pointer_at(at.block, at.offset + 8) }
+    }
+
+    /// The blocks in the list at `at`.
+    #[must_use]
+    pub fn list_at(&self, at: ListAt) -> Vec<usize> {
+        self.list(at.block, self.pointer_at(at.block, at.offset))
+    }
+
+    /// Sets the pointer at byte `offset` of block `i`.
+    pub fn set_pointer(&mut self, i: usize, offset: usize, ptr: Ptr) {
+        self.set_bytes(i, offset, &ptr.0.to_le_bytes());
+    }
+
+    /// `BLI_addtail`: `item` (a block starting with `next` and `prev`) at the end of the list.
+    pub fn addtail(&mut self, at: ListAt, item: usize) {
+        let last = self.pointer_at(at.block, at.offset + 8);
+        self.insert_after(at, self.resolve(at.block, last), item);
+    }
+
+    /// `BLI_insertlinkafter`: `item` after `after`, at the head for `None`.
+    pub fn insert_after(&mut self, at: ListAt, after: Option<usize>, item: usize) {
+        let ptr = self.address(item);
+        let (prev, next) = match after {
+            Some(a) => (self.address(a), self.pointer_at(a, 0)),
+            None => (Ptr::NULL, self.pointer_at(at.block, at.offset)),
+        };
+        self.set_pointer(item, 0, next);
+        self.set_pointer(item, 8, prev);
+        match after {
+            Some(a) => self.set_pointer(a, 0, ptr),
+            None => self.set_pointer(at.block, at.offset, ptr),
+        }
+        match self.resolve(at.block, next) {
+            Some(n) => self.set_pointer(n, 8, ptr),
+            None => self.set_pointer(at.block, at.offset + 8, ptr),
+        }
+    }
+
+    /// `BLI_remlink`: takes `item` out of the list (its data stays).
+    pub fn remlink(&mut self, at: ListAt, item: usize) {
+        let (next, prev) = (self.pointer_at(item, 0), self.pointer_at(item, 8));
+        match self.resolve(at.block, prev) {
+            Some(p) => self.set_pointer(p, 0, next),
+            None => self.set_pointer(at.block, at.offset, next),
+        }
+        match self.resolve(at.block, next) {
+            Some(n) => self.set_pointer(n, 8, prev),
+            None => self.set_pointer(at.block, at.offset + 8, prev),
+        }
+        self.set_pointer(item, 0, Ptr::NULL);
+        self.set_pointer(item, 8, Ptr::NULL);
+    }
+
+    /// Writes the list at `at` anew with `items` in this order.
+    pub fn set_list(&mut self, at: ListAt, items: &[usize]) {
+        let ptrs: Vec<Ptr> = items.iter().map(|&i| self.address(i)).collect();
+        self.set_pointer(at.block, at.offset, ptrs.first().copied().unwrap_or(Ptr::NULL));
+        self.set_pointer(at.block, at.offset + 8, ptrs.last().copied().unwrap_or(Ptr::NULL));
+        for (k, &i) in items.iter().enumerate() {
+            self.set_pointer(i, 0, ptrs.get(k + 1).copied().unwrap_or(Ptr::NULL));
+            let prev = k.checked_sub(1).and_then(|p| ptrs.get(p)).copied().unwrap_or(Ptr::NULL);
+            self.set_pointer(i, 8, prev);
+        }
     }
 
     /// Adds `items` as one new `DATA` block at the end of `owner`'s scope; returns its address.
@@ -209,11 +356,171 @@ impl<'a> Main<'a> {
     fn add_block(&mut self, owner: usize, sdna_index: u32, nr: usize, data: Vec<u8>) -> Ptr {
         // Data added to added data belongs to the same ID.
         let owner = self.owner(owner);
+        let i = self.push(*b"DATA", Some(owner), sdna_index, nr, data);
+        self.address(i)
+    }
+
+    /// Adds a block at a new address: in `owner`'s scope, or an ID of its own for `None`.
+    fn push(&mut self, code: [u8; 4], owner: Option<usize>, sdna_index: u32, nr: usize, data: Vec<u8>) -> usize {
         let old = self.next_address;
         self.next_address += 16 * (data.len() as u64 / 16 + 1);
-        self.blocks.push(BlockOut { code: *b"DATA", sdna_index, old, nr, data: Cow::Owned(data) });
-        self.added_owner.push(owner);
-        Ptr(old)
+        let i = self.blocks.len();
+        let block = BlockOut { code, sdna_index, old, nr, data: Cow::Owned(data) };
+        self.index(i, owner.unwrap_or(i), &block);
+        self.blocks.push(block);
+        i
+    }
+
+    /// [`Main::add_data`] for one struct, returning the new block.
+    pub fn add_struct<T: DnaStruct>(&mut self, owner: usize, item: &T) -> usize {
+        let owner = self.owner(owner);
+        self.push(*b"DATA", Some(owner), T::SDNA_INDEX as u32, 1, bytemuck::bytes_of(item).to_vec())
+    }
+
+    /// Adds a block of DNA struct `sdna_index` with these bytes to `owner`'s scope; returns the
+    /// new block.
+    pub fn add_bytes(&mut self, owner: usize, sdna_index: u32, nr: usize, data: Vec<u8>) -> usize {
+        let owner = self.owner(owner);
+        self.push(*b"DATA", Some(owner), sdna_index, nr, data)
+    }
+
+    /// Adds a string with its NUL (`BLI_strdup`) to `owner`'s scope; returns its address.
+    pub fn add_str(&mut self, owner: usize, s: &str) -> Ptr {
+        let mut bytes = s.as_bytes().to_vec();
+        bytes.push(0);
+        self.add_raw(owner, bytes)
+    }
+
+    /// The string a pointer in `owner`'s scope points at.
+    #[must_use]
+    pub fn string(&self, owner: usize, ptr: Ptr) -> Option<String> {
+        self.resolve(owner, ptr).map(|b| dna::str_of(self.data(b)).into_owned())
+    }
+
+    /// Adds a new ID (`BKE_libblock_alloc`), its struct starting with an `ID` whose name is set by
+    /// the caller; returns the new block.
+    pub fn add_id<T: DnaStruct>(&mut self, code: [u8; 2], item: &T) -> usize {
+        let code = [code[0], code[1], 0, 0];
+        self.push(code, None, T::SDNA_INDEX as u32, 1, bytemuck::bytes_of(item).to_vec())
+    }
+
+    /// Makes block `i`, data of some ID, an ID of its own with code `code`: everything it points at
+    /// in its owner's scope (directly or through other data) goes with it.
+    pub fn split_off_id(&mut self, i: usize, code: [u8; 2]) {
+        let owner = self.owner(i);
+        let reached = self.reachable(i);
+        for &k in &reached {
+            let old = self.address(k).0;
+            self.in_scope.remove(&(owner, old));
+            self.in_scope.insert((i, old), k);
+            if let Some(o) = self.owner_of.get_mut(k) {
+                *o = i;
+            }
+        }
+        if let Some(b) = self.blocks.get_mut(i) {
+            b.code = [code[0], code[1], 0, 0];
+            self.ids_at.entry(b.old).or_insert(i);
+        }
+    }
+
+    /// Block `i` and the data of its owner it points at, directly or through other data.
+    #[must_use]
+    pub fn reachable(&self, i: usize) -> Vec<usize> {
+        let owner = self.owner(i);
+        let mut out = vec![i];
+        let mut seen: FxHashSet<usize> = out.iter().copied().collect();
+        let mut at = 0;
+        while let Some(&k) = out.get(at) {
+            at += 1;
+            for ptr in self.pointers_in(k) {
+                if let Some(t) = self.resolve(owner, ptr)
+                    && t != owner
+                    && self.owner(t) == owner
+                    && seen.insert(t)
+                {
+                    out.push(t);
+                }
+            }
+        }
+        out
+    }
+
+    /// Every pointer in the structs of block `i` (raw data blocks: every aligned word, which may
+    /// be an array of pointers).
+    fn pointers_in(&self, i: usize) -> Vec<Ptr> {
+        let Some(b) = self.blocks.get(i) else { return Vec::new() };
+        if b.sdna_index == 0 {
+            return (0..b.data.len() / 8).map(|k| self.pointer_at(i, k * 8)).filter(|p| !p.is_null()).collect();
+        }
+        let offsets = pointer_offsets(b.sdna_index as usize);
+        let size = b.data.len().checked_div(b.nr).unwrap_or(0);
+        (0..b.nr).flat_map(|n| offsets.iter().map(move |o| n * size + o)).map(|o| self.pointer_at(i, o)).collect()
+    }
+
+    /// The blocks with pointers to data that steps made and that is gone or in another ID's scope:
+    /// with [`Main::new_addresses`], what a step must not leave.
+    #[cfg(test)]
+    pub fn dangling(&self, first_new: u64) -> Vec<(usize, u32, Ptr)> {
+        let mut out = Vec::new();
+        for i in (0..self.blocks.len()).filter(|i| !self.removed.contains(i)) {
+            let index = self.blocks.get(i).map_or(0, |b| b.sdna_index);
+            if index == 0 {
+                // Raw data: an array of numbers may look like pointers.
+                continue;
+            }
+            let lost =
+                |p: &Ptr| p.0 >= first_new && p.0 < self.next_address && self.resolve(self.owner(i), *p).is_none();
+            out.extend(self.pointers_in(i).into_iter().filter(lost).map(|p| (i, index, p)));
+        }
+        out
+    }
+
+    /// The first address that new data gets from here on.
+    #[cfg(test)]
+    pub fn new_addresses(&self) -> u64 {
+        self.next_address
+    }
+
+    /// Whether some pointer of block `i` holds this address.
+    #[must_use]
+    pub fn points_at(&self, i: usize, address: Ptr) -> bool {
+        self.pointers_in(i).contains(&address)
+    }
+
+    /// Every pointer of block `i` to an address in `moved` made to hold the new one.
+    pub fn relocate_pointers(&mut self, i: usize, moved: &FxHashMap<u64, Ptr>) {
+        let Some(b) = self.blocks.get(i) else { return };
+        let offsets: Vec<usize> = if b.sdna_index == 0 {
+            (0..b.data.len() / 8).map(|k| k * 8).collect()
+        } else {
+            let size = b.data.len().checked_div(b.nr).unwrap_or(0);
+            let in_struct = pointer_offsets(b.sdna_index as usize);
+            (0..b.nr).flat_map(|n| in_struct.iter().map(move |o| n * size + o)).collect()
+        };
+        for o in offsets {
+            if let Some(&new) = moved.get(&self.pointer_at(i, o).0) {
+                self.set_pointer(i, o, new);
+            }
+        }
+    }
+
+    /// A copy of block `i` and of all data of its owner it points at, added to `owner`'s scope,
+    /// with the pointers among the copies kept; returns the copy of `i`.
+    pub fn copy_deep(&mut self, i: usize, owner: usize) -> usize {
+        let from = self.reachable(i);
+        let mut moved: FxHashMap<u64, Ptr> = FxHashMap::default();
+        let mut copies = Vec::new();
+        for &k in &from {
+            let Some(b) = self.blocks.get(k) else { continue };
+            let (old, sdna, nr, data) = (b.old, b.sdna_index, b.nr, b.data.to_vec());
+            let c = self.add_bytes(owner, sdna, nr, data);
+            moved.insert(old, self.address(c));
+            copies.push(c);
+        }
+        for &c in &copies {
+            self.relocate_pointers(c, &moved);
+        }
+        copies.first().copied().unwrap_or(i)
     }
 
     /// Replaces block `i`'s contents with `items` (same address).
@@ -228,6 +535,21 @@ impl<'a> Main<'a> {
     /// Frees block `i`: it is not written. Pointers to it must be gone too.
     pub fn remove(&mut self, i: usize) {
         self.removed.insert(i);
+    }
+
+    /// Frees block `i` and the data it alone points at (`MEM_delete` of a struct with what it
+    /// owns, for data nothing else in the scope uses: `keep` names pointers to leave alone).
+    pub fn remove_deep(&mut self, i: usize, keep: &[Ptr]) {
+        let kept: Vec<usize> = keep.iter().filter_map(|&p| self.resolve(i, p)).collect();
+        let mut stop: FxHashSet<usize> = FxHashSet::default();
+        for k in kept {
+            stop.extend(self.reachable(k));
+        }
+        for k in self.reachable(i) {
+            if !stop.contains(&k) {
+                self.removed.insert(k);
+            }
+        }
     }
 
     /// Puts the elements of block `i` (as many as `order` has, of equal size) in a new order:
@@ -279,6 +601,38 @@ impl<'a> Main<'a> {
     pub fn data(&self, i: usize) -> &[u8] {
         self.blocks.get(i).map_or(&[] as &[u8], |b| &*b.data)
     }
+}
+
+/// The byte offsets of every pointer in a DNA struct, members of members and arrays included.
+fn pointer_offsets(sdna_index: usize) -> &'static [usize] {
+    static OFFSETS: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
+    fn walk(by_type: &FxHashMap<usize, &makesdna::Struct>, st: &makesdna::Struct, base: usize, out: &mut Vec<usize>) {
+        for m in &st.members {
+            for k in 0..m.array_len.max(1) {
+                let at = base + m.offset + k * m.elem_size;
+                if m.is_pointer {
+                    out.push(at);
+                } else if let Some(inner) = by_type.get(&m.type_index) {
+                    walk(by_type, inner, at, out);
+                }
+            }
+        }
+    }
+    OFFSETS
+        .get_or_init(|| {
+            let Some(sdna) = dna::current() else { return Vec::new() };
+            let by_type = sdna.structs.iter().map(|st| (st.type_index, st)).collect();
+            sdna.structs
+                .iter()
+                .map(|st| {
+                    let mut out = Vec::new();
+                    walk(&by_type, st, 0, &mut out);
+                    out
+                })
+                .collect()
+        })
+        .get(sdna_index)
+        .map_or(&[], Vec::as_slice)
 }
 
 #[cfg(test)]

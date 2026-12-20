@@ -13,8 +13,8 @@
 //! of its own, found by name. Without these steps the original reads such a mesh, saved as a
 //! current one, with no geometry.
 
+use super::attributes::{attr_type_of, unique_name, update_typemap};
 use crate::bmain::Main;
-use crate::versioning::{attr_type_of, unique_name, update_typemap};
 use dna::{CustomDataLayer, Ptr};
 
 /// `eCustomDataType` values of the layers these steps replace and make.
@@ -131,10 +131,10 @@ impl MeshEdit {
         usize::try_from(n).unwrap_or(0)
     }
 
-    /// `AttributeAccessor::contains`: in the storage, or a generic layer of any domain.
+    /// `AttributeAccessor::contains`: in the storage. Layers of `CustomData` are no attributes to it,
+    /// so a step can make one of a name that such a layer has.
     fn contains(&self, name: &str) -> bool {
         self.names.iter().any(|n| n == name)
-            || self.layers.iter().flatten().any(|l| attr_type_of(l.r#type).is_some() && dna::str_of(&l.name) == name)
     }
 
     fn has_layer(&self, domain: usize, kind: i32) -> bool {
@@ -233,7 +233,7 @@ impl MeshEdit {
 }
 
 /// `version_mesh_legacy_to_struct_of_array_format` (4.0.1).
-pub fn legacy_to_struct_of_arrays(main: &mut Main<'_>, me: usize) {
+pub(super) fn legacy_to_struct_of_arrays(main: &mut Main<'_>, me: usize) {
     let Some(mut e) = MeshEdit::open(main, me) else { return };
     let verts = e.structs_at::<dna::MVert>(main, e.mesh.mvert, POINT);
     let edges = e.structs_at::<dna::MEdge>(main, e.mesh.medge, EDGE);
@@ -463,20 +463,225 @@ fn replace_unless_there(main: &mut Main<'_>, me: usize, items: &[(usize, i32, i3
 }
 
 /// `BKE_mesh_legacy_bevel_weight_to_generic` (4.0.2).
-pub fn bevel_weight_to_generic(main: &mut Main<'_>, me: usize) {
+pub(super) fn bevel_weight_to_generic(main: &mut Main<'_>, me: usize) {
     let (v, e) = ("bevel_weight_vert", "bevel_weight_edge");
     replace_unless_there(main, me, &[(POINT, CD_BWEIGHT, CD_PROP_FLOAT, v), (EDGE, CD_BWEIGHT, CD_PROP_FLOAT, e)]);
 }
 
 /// `BKE_mesh_legacy_crease_to_generic` (4.0.7).
-pub fn crease_to_generic(main: &mut Main<'_>, me: usize) {
+pub(super) fn crease_to_generic(main: &mut Main<'_>, me: usize) {
     let (v, e) = ("crease_vert", "crease_edge");
     replace_unless_there(main, me, &[(POINT, CD_CREASE, CD_PROP_FLOAT, v), (EDGE, CD_CREASE, CD_PROP_FLOAT, e)]);
 }
 
 /// `mesh_sculpt_mask_to_generic` and `mesh_custom_normals_to_generic` (5.0.1).
-pub fn mask_and_normals_to_generic(main: &mut Main<'_>, me: usize) {
+pub(super) fn mask_and_normals_to_generic(main: &mut Main<'_>, me: usize) {
     let mask = (POINT, CD_PAINT_MASK, CD_PROP_FLOAT, ".sculpt_mask");
     let normals = (CORNER, CD_CUSTOMLOOPNORMAL, CD_PROP_INT16_2D, "custom_normal");
     replace_unless_there(main, me, &[mask, normals]);
+}
+
+/// `rename_mesh_uv_seam_attribute` (5.0.1): the hidden seam attribute becomes a visible one.
+pub(super) fn rename_uv_seam(main: &mut Main<'_>, me: usize) {
+    let Some(mut e) = MeshEdit::open(main, me) else { return };
+    let at = e.layers(EDGE).iter().position(|l| dna::str_of(&l.name) == ".uv_seam");
+    let Some(at) = at else { return };
+    let mut names: Vec<String> = e
+        .layers
+        .iter()
+        .flatten()
+        .filter(|l| attr_type_of(l.r#type).is_some())
+        .map(|l| dna::str_of(&l.name).into_owned())
+        .collect();
+    for g in main.list(me, e.mesh.vertex_group_names.first_) {
+        names.extend(main.get::<dna::bDeformGroup>(g, 0).map(|g| dna::str_of(&g.name).into_owned()));
+    }
+    let new = unique_name(&names, "uv_seam");
+    if let Some(l) = e.layers.get_mut(EDGE).and_then(|l| l.get_mut(at)) {
+        dna::set_str(&mut l.name, &new);
+    }
+    e.store(main);
+}
+
+/// `mesh_uv_select_to_single_attribute` (5.0.105): the selection of UV corners and edges, kept per
+/// UV map (`.vs.NAME`, `.es.NAME`), becomes one of the mesh, the active map's, with one of faces.
+pub(super) fn uv_select_to_single_attribute(main: &mut Main<'_>, me: usize) {
+    let Some(mut e) = MeshEdit::open(main, me) else { return };
+    let corners = e.layers(CORNER);
+    let Some(first) = corners.iter().position(|l| l.r#type == CD_PROP_FLOAT2) else { return };
+    let active = corners.get(first).and_then(|l| usize::try_from(l.active).ok()).unwrap_or(0);
+    let Some(name) = corners.get(first + active).map(|l| dna::str_of(&l.name).into_owned()) else { return };
+    let find = |e: &MeshEdit, name: &str| {
+        e.layers(CORNER).iter().position(|l| l.r#type == CD_PROP_BOOL && dna::str_of(&l.name) == name)
+    };
+    let (vert, edge) = (find(&e, &format!(".vs.{name}")), find(&e, &format!(".es.{name}")));
+    if let (Some(v), Some(d)) = (vert, edge) {
+        let mut edge_data = None;
+        if let Some(layers) = e.layers.get_mut(CORNER) {
+            if let Some(l) = layers.get_mut(v) {
+                dna::set_str(&mut l.name, ".uv_select_vert");
+            }
+            if let Some(l) = layers.get_mut(d) {
+                dna::set_str(&mut l.name, ".uv_select_edge");
+                edge_data = main.resolve(me, l.data);
+            }
+        }
+        // A face is selected when all its edges are.
+        let selected = edge_data.map(|b| main.data(b).to_vec()).unwrap_or_default();
+        let offsets = main.resolve(me, e.mesh.face_offset_indices).map(|b| main.data(b).to_vec()).unwrap_or_default();
+        let (offsets, _) = offsets.as_chunks::<4>();
+        let at = |k: usize| offsets.get(k).map_or(0, |o| u32::from_le_bytes(*o) as usize);
+        let faces: Vec<u8> = (0..e.size(FACE))
+            .map(|f| u8::from(selected.get(at(f)..at(f + 1)).is_some_and(|s| !s.contains(&0))))
+            .collect();
+        let data = main.add_raw(me, faces);
+        e.add_layer(FACE, CD_PROP_BOOL, ".uv_select_face", data);
+    }
+    if let Some(layers) = e.layers.get_mut(CORNER) {
+        layers.retain(|l| {
+            let name = dna::str_of(&l.name);
+            l.r#type != CD_PROP_BOOL || !(name.starts_with(".vs.") || name.starts_with(".es."))
+        });
+    }
+    e.store(main);
+}
+
+/// `mesh_freestyle_marks_to_generic` (5.2.9).
+pub(super) fn freestyle_marks_to_generic(main: &mut Main<'_>, me: usize) {
+    const CD_FREESTYLE_EDGE: i32 = 37;
+    const CD_FREESTYLE_FACE: i32 = 38;
+    let Some(mut e) = MeshEdit::open(main, me) else { return };
+    let mut changed = false;
+    for (domain, kind, name) in
+        [(EDGE, CD_FREESTYLE_EDGE, "freestyle_edge"), (FACE, CD_FREESTYLE_FACE, "freestyle_face")]
+    {
+        let Some(layers) = e.layers.get_mut(domain) else { continue };
+        let Some(at) = layers.iter().position(|l| l.r#type == kind) else { continue };
+        let layer = layers.remove(at);
+        changed = true;
+        if let Some(b) = main.resolve(me, layer.data) {
+            // The same bytes: a mark is 1.
+            let data = main.data(b).to_vec();
+            main.remove(b);
+            e.add_attribute(main, domain, CD_PROP_BOOL, name, data);
+        }
+    }
+    if changed {
+        e.store(main);
+    }
+}
+
+/// `mesh_skin_to_generic`, for files of every version: the Skin modifier's radii and flags.
+pub(super) fn skin_to_generic(main: &mut Main<'_>, me: usize) {
+    const CD_MVERT_SKIN: i32 = 36;
+    const MVERT_SKIN_ROOT: i32 = 1;
+    const MVERT_SKIN_LOOSE: i32 = 2;
+    let Some(mut e) = MeshEdit::open(main, me) else { return };
+    if !e.has_layer(POINT, CD_MVERT_SKIN) || e.contains("skin_modifier_radius") {
+        return;
+    }
+    let Some(skin) = e.structs::<dna::MVertSkin>(main, POINT, CD_MVERT_SKIN) else { return };
+    let radius = skin.iter().flat_map(|s| [s.radius[0], s.radius[1]]).flat_map(f32::to_le_bytes).collect();
+    let flag = |f: i32| skin.iter().map(|s| u8::from(s.flag & f != 0)).collect();
+    e.free_layers(main, POINT, CD_MVERT_SKIN);
+    e.add_attribute(main, POINT, CD_PROP_FLOAT2, "skin_modifier_radius", radius);
+    e.add_attribute(main, POINT, CD_PROP_BOOL, "skin_modifier_root", flag(MVERT_SKIN_ROOT));
+    e.add_attribute(main, POINT, CD_PROP_BOOL, "skin_modifier_loose", flag(MVERT_SKIN_LOOSE));
+    e.store(main);
+}
+
+/// `BKE_mesh_legacy_face_map_to_generic` (4.0.34): face maps become boolean attributes of faces,
+/// with the names the objects had for them.
+pub(super) fn face_maps_to_generic(main: &mut Main<'_>) {
+    const CD_FACEMAP: i32 = 9;
+    for me in main.ids(*b"ME") {
+        let Some(mut e) = MeshEdit::open(main, me) else { continue };
+        let Some(layer) = e.layers(FACE).iter().find(|l| l.r#type == CD_FACEMAP).copied() else { continue };
+        let data = main.resolve(me, layer.data).map(|b| main.data(b).to_vec()).unwrap_or_default();
+        let maps: Vec<i32> = data.as_chunks::<4>().0.iter().map(|v| i32::from_le_bytes(*v)).collect();
+        e.free_layers(main, FACE, CD_FACEMAP);
+        let most = maps.iter().copied().max().unwrap_or(-1);
+        for k in 0..=most {
+            let values = maps.iter().map(|&m| u8::from(m == k)).collect();
+            e.add_attribute(main, FACE, CD_PROP_BOOL, &format!(".temp_face_map_{k}"), values);
+        }
+        e.store(main);
+    }
+    for ob in main.ids(*b"OB") {
+        let Some(o) = main.get::<dna::Object>(ob, 0) else { continue };
+        let maps = main.list(ob, o.fmaps.first_);
+        let Some(mut e) = main.resolve(ob, o.data).and_then(|me| MeshEdit::open(main, me)) else { continue };
+        for (k, m) in maps.into_iter().enumerate() {
+            let name = main.get::<dna::bFaceMap>(m, 0).map(|m| dna::str_of(&m.name).into_owned()).unwrap_or_default();
+            let old = e.names.iter().position(|n| *n == format!(".temp_face_map_{k}"));
+            if !name.is_empty()
+                && !e.contains(&name)
+                && let Some(at) = old
+            {
+                let ptr = main.add_str(e.me, &name);
+                if let (Some(a), Some(n)) = (e.attrs.get_mut(at), e.names.get_mut(at)) {
+                    a.name = ptr;
+                    *n = name;
+                }
+            }
+            main.remove(m);
+        }
+        e.store(main);
+        main.modify::<dna::Object>(ob, 0, |o| o.fmaps = dna::ListBase { first_: Ptr::NULL, last_: Ptr::NULL });
+    }
+}
+
+/// 3.2.6: the active colour attribute and the one to render with are named by the mesh, not by the
+/// layers of one type.
+pub(super) fn active_color_names(main: &mut Main<'_>) {
+    const CD_PROP_BYTE_COLOR: i32 = 17;
+    const CD_PROP_COLOR: i32 = 47;
+    for me in main.ids(*b"ME") {
+        let Some(e) = MeshEdit::open(main, me) else { continue };
+        // `CustomData_get_active_layer_index`, `CustomData_get_render_layer_index`.
+        let layer = |domain: usize, kind: i32, render: bool| {
+            let first = e.layers(domain).iter().position(|l| l.r#type == kind)?;
+            let l = e.layers(domain).get(first)?;
+            let k = usize::try_from(if render { l.active_rnd } else { l.active }).ok()?;
+            e.layers(domain).get(first + k).map(|l| dna::str_of(&l.name).into_owned())
+        };
+        let name =
+            |render: bool| layer(POINT, CD_PROP_COLOR, render).or_else(|| layer(CORNER, CD_PROP_BYTE_COLOR, render));
+        if let Some(n) = name(false) {
+            let ptr = main.add_str(me, &n);
+            main.modify::<dna::Mesh>(me, 0, |m| m.active_color_attribute = ptr);
+        }
+        if let Some(n) = name(true) {
+            let ptr = main.add_str(me, &n);
+            main.modify::<dna::Mesh>(me, 0, |m| m.default_color_attribute = ptr);
+        }
+    }
+}
+
+/// 3.4.1: hidden face sets had negative numbers.
+pub(super) fn positive_face_sets(main: &mut Main<'_>) {
+    const CD_SCULPT_FACE_SETS: i32 = 42;
+    for me in main.ids(*b"ME") {
+        let Some(e) = MeshEdit::open(main, me) else { continue };
+        let layer =
+            e.layers(FACE).iter().find(|l| l.r#type == CD_SCULPT_FACE_SETS).and_then(|l| main.resolve(me, l.data));
+        if let Some(b) = layer {
+            let values = main.data(b).as_chunks::<4>().0.iter().map(|v| i32::from_le_bytes(*v).wrapping_abs());
+            let bytes = values.flat_map(i32::to_le_bytes).collect();
+            main.set_raw(b, 0, bytes);
+        }
+    }
+}
+
+/// 2.83.8: the face set that new faces get is the first face's.
+pub(super) fn default_face_set(main: &mut Main<'_>) {
+    const CD_SCULPT_FACE_SETS: i32 = 42;
+    for me in main.ids(*b"ME") {
+        let Some(e) = MeshEdit::open(main, me).filter(|e| e.mesh.faces_num > 0) else { continue };
+        let layer =
+            e.layers(FACE).iter().find(|l| l.r#type == CD_SCULPT_FACE_SETS).and_then(|l| main.resolve(me, l.data));
+        if let Some(first) = layer.and_then(|b| main.data(b).first_chunk::<4>()).copied() {
+            main.modify::<dna::Mesh>(me, 0, |m| m.face_sets_color_default = i32::from_le_bytes(first).wrapping_abs());
+        }
+    }
 }

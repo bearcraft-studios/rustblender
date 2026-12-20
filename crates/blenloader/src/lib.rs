@@ -29,7 +29,6 @@ mod typed;
 pub mod upgrade;
 pub mod versioning;
 mod versioning_dna;
-mod versioning_mesh;
 pub mod writefile;
 
 pub use compress::Compression;
