@@ -27,6 +27,7 @@ pub mod heap_simple;
 pub mod index_mask;
 pub mod kdopbvh;
 pub mod kdtree;
+pub mod kdtree_new;
 pub mod length_parameterize;
 pub mod math_base;
 pub mod math_color;

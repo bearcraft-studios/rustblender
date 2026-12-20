@@ -23,6 +23,9 @@ Licences in this repository (texts in LICENSES/):
 - MPL-2.0: the inverse of a 4x4 matrix (crates/blenlib/src/eigen_inverse.rs) and singular value
   decompositions (crates/blenlib/src/eigen_svd.rs), written after Eigen's (https://eigen.tuxfamily.org),
   the library Blender calls for them, so that results are the same.
+- BSD-2-Clause: the newer kd-tree (crates/blenlib/src/kdtree_new.rs), which Blender has after
+  nanoflann and FLANN, Copyright (c) 2008-2009 Marius Muja, David G. Lowe, Copyright (c) 2011-2026
+  Jose Luis Blanco-Claraco.
 - BSD-2-Clause, CC0-1.0: parts of the 3D view's drawing (below).
 
 The program is written in Rust; none of Blender's C or C++ is compiled or linked into it. Other C
