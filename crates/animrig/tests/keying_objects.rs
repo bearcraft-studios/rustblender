@@ -57,13 +57,17 @@ fn keys_go_in_through_objects_as_in_the_original() {
     let file = BlendFile::open(data_dir().join("v503_keying.blend")).unwrap();
     let json: Value =
         serde_json::from_str(&std::fs::read_to_string(data_dir().join("v503_keying.json")).unwrap()).unwrap();
-    let mut scene = AnimScene::read(&file);
+    let bag = |scene: &AnimScene<'_>, adt: &blenkernel::anim_data::AnimData| {
+        describe(scene.actions.get(adt.action).and_then(|a| a.channelbag_for_slot(adt.slot_handle)))
+    };
+    let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
     let preferences = KeyingPreferences::default();
     let (mut steps, mut differ, mut compared, mut bits, mut answers) = (0, 0, 0, 0, 0);
 
     for (name, log) in json.as_object().unwrap() {
-        let mut before = scene.ids.iter().find(|(_, i)| i.id.name == format!("OB{name}.base")).map(|(p, _)| *p);
-        let mut object = scene.ids.remove(&before.take().unwrap()).unwrap();
+        let at = scene.find(&format!("OB{name}.base")).unwrap();
+        let want = bag(&scene, &scene.ids.values().find(|i| i.id.name == format!("OB{name}")).unwrap().adt);
+        let mut object = scene.id_parts(at).unwrap();
         object.id.name = format!("OB{name}");
         let mut problems: Vec<String> = Vec::new();
         for s in log.as_array().unwrap() {
@@ -72,7 +76,7 @@ fn keys_go_in_through_objects_as_in_the_original() {
             if s[0] == "delete" {
                 let path = RnaPath { path: s[1].as_str().unwrap(), index: index(&s[2]) };
                 let frame = s[3].as_f64().unwrap() as f32;
-                let n = delete_keyframe(&mut object.data, &mut scene.actions, &object.adt, &path, frame);
+                let n = delete_keyframe(&mut object.data, object.actions, object.adt, &path, frame);
                 if (n > 0) != s[4].as_bool().unwrap() {
                     answers += 1;
                     problems.push(format!("{s} gave {n}"));
@@ -97,9 +101,9 @@ fn keys_go_in_through_objects_as_in_the_original() {
             let key_type = if s[7] == "BREAKDOWN" { BEZT_KEYTYPE_BREAKDOWN } else { BEZT_KEYTYPE_KEYFRAME };
             let result = insert_keyframes(
                 &mut object.data,
-                &mut scene.actions,
-                &mut object.adt,
-                &object.id,
+                object.actions,
+                object.adt,
+                object.id,
                 None,
                 &[RnaPath { path, index: index(&s[1]) }],
                 s[2].as_f64().unwrap() as f32,
@@ -113,11 +117,7 @@ fn keys_go_in_through_objects_as_in_the_original() {
             }
         }
 
-        let want = scene.ids.values().find(|i| i.id.name == format!("OB{name}")).unwrap();
-        let bag = |adt: &blenkernel::anim_data::AnimData| {
-            describe(scene.actions.get(adt.action).and_then(|a| a.channelbag_for_slot(adt.slot_handle)))
-        };
-        let (got, want) = (bag(&object.adt), bag(&want.adt));
+        let got = bag(&scene, &scene.ids[&at].adt);
         for i in 0..got.0.len().max(want.0.len()) {
             compared += 1;
             if got.0.get(i) != want.0.get(i) {

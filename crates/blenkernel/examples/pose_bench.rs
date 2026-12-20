@@ -29,7 +29,7 @@ fn check(file: &BlendFile, path: &Path) -> [usize; 3] {
     flate2::read::GzDecoder::new(std::fs::read(path).unwrap().as_slice()).read_to_string(&mut text).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     let frames = json["frames"].as_array().unwrap();
-    let mut scene = AnimScene::read(file);
+    let mut scene = AnimScene::read(file, makesrna::blender_rna()).unwrap();
     let mut count = [0; 3];
     for (f, frame) in frames.iter().enumerate() {
         scene.evaluate(frame.as_f64().unwrap() as f32);
@@ -82,7 +82,7 @@ fn main() {
     for threads in [1, 0] {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         pool.install(|| {
-            let mut scene = AnimScene::read(&file);
+            let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
             scene.evaluate(1.0);
             let bones: usize = scene.objects.map.values().filter_map(|o| Some(o.posed()?.0.bones.len())).sum();
             let [animation, animation_best] = time(300, |f| scene.evaluate_animation(f));

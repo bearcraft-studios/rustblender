@@ -20,18 +20,18 @@ use std::time::Instant;
 /// Compares the bones' values with those of the original: differing, compared, not the same bits.
 fn check(file: &blenloader::BlendFile, path: &std::path::Path) -> [usize; 3] {
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let mut scene = AnimScene::read(file);
+    let mut scene = AnimScene::read(file, makesrna::blender_rna()).unwrap();
     let mut count = [0; 3];
     for (frame, row) in json["frames"].as_array().unwrap().iter().zip(json["values"].as_array().unwrap()) {
         scene.evaluate(frame.as_f64().unwrap() as f32);
-        let rig = scene.id_mut("OBRig").unwrap();
+        let rig = scene.find("OBRig").unwrap();
         for (channel, hex) in ["location", "rotation_quaternion", "scale"].iter().zip(row.as_array().unwrap()) {
             let hex = hex.as_str().unwrap();
             let length = if *channel == "rotation_quaternion" { 4 } else { 3 };
             let word = |i: usize| u32::from_str_radix(&hex[i * 8..i * 8 + 8], 16).unwrap().swap_bytes();
             for i in 0..hex.len() / 8 {
                 let path = format!("pose.bones[\"Bone.{:04}\"].{channel}", i / length);
-                let (got, want) = (rig.data.value(&path).unwrap()[i % length], f32::from_bits(word(i)));
+                let (got, want) = (scene.value(rig, &path).unwrap()[i % length], f32::from_bits(word(i)));
                 count[0] += usize::from((got - want).abs() > 1e-5 * want.abs().max(1e-3));
                 count[1] += 1;
                 count[2] += usize::from(got.to_bits() != want.to_bits());
@@ -55,7 +55,7 @@ fn main() {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         pool.install(|| {
             let t = Instant::now();
-            let mut scene = AnimScene::read(&file);
+            let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
             let read = t.elapsed();
             // The NLA isn't looked at when it is switched off in the file.
             let nla = scene.ids.values().any(|i| !i.adt.nla.tracks.is_empty() && i.adt.flag & ADT_NLA_EVAL_OFF == 0);

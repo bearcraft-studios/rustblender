@@ -66,6 +66,15 @@ fn mat4(s: &StructRef<'_>, name: &str) -> Option<Float4x4> {
 }
 
 impl Object {
+    /// Takes the transform over from the struct, after animation changed it there.
+    pub fn take_transform(&mut self, d: &dna::Object) {
+        (self.loc, self.dloc, self.scale, self.dscale) = (d.loc, d.dloc, d.scale, d.dscale);
+        (self.rot, self.drot, self.quat, self.dquat) = (d.rot, d.drot, d.quat, d.dquat);
+        (self.rot_axis, self.drot_axis) = (d.rotAxis, d.drotAxis);
+        (self.rot_angle, self.drot_angle) = (d.rotAngle, d.drotAngle);
+        self.rotmode = i64::from(d.rotmode);
+    }
+
     /// Reads the object in an ID block with code `OB`.
     #[must_use]
     pub fn read(block: BlockRef<'_>) -> Option<Self> {

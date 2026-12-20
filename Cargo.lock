@@ -183,6 +183,7 @@ dependencies = [
  "blendercraft-blenlib",
  "blendercraft-blenloader",
  "blendercraft-dna",
+ "blendercraft-makesrna",
  "bytemuck",
  "serde_json",
 ]
@@ -195,6 +196,8 @@ dependencies = [
  "blendercraft-blenloader",
  "blendercraft-dna",
  "blendercraft-iksolver",
+ "blendercraft-makesrna",
+ "blendercraft-rna",
  "bytemuck",
  "flate2",
  "rayon",

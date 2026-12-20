@@ -14,8 +14,8 @@
 //! ([`AnimCache`]) until the caller says that the Action or the data changed. The values are the
 //! same either way.
 //!
-//! **Seam:** properties are reached through [`AnimatedData`]. RNA will implement it for every
-//! property there is; until then `anim_dna` does for the common ones.
+//! Properties are reached through [`AnimatedData`], which `anim_rna` implements for all that RNA
+//! has.
 
 use crate::action::{
     Action, ActionLayer, Actions, Channelbag, MIX_MODE_ADD, MIX_MODE_MULTIPLY, MIX_MODE_OFFSET, MIX_MODE_REPLACE,

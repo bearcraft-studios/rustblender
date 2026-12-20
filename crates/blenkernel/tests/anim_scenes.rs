@@ -47,7 +47,7 @@ fn scenes_evaluate_as_the_original() {
         .collect();
     let simple = json["simple"].as_object().unwrap();
 
-    let mut scene = AnimScene::read(&file);
+    let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
     // The same drivers can do without Python; those that can't are a seam.
     let mut python = 0;
     for (object, simple) in simple {
@@ -69,10 +69,10 @@ fn scenes_evaluate_as_the_original() {
             let length = want.len() / frames.len();
             let want = &want[f * length..(f + 1) * length];
             let got = if path.starts_with("key_blocks") {
-                let key = scene.ids.values_mut().find(|i| i.id.name.starts_with("KE")).unwrap();
-                key.data.value(path).map(<[f32]>::to_vec)
+                let key = scene.ids.iter().find(|(_, i)| i.id.name.starts_with("KE")).map(|(p, _)| *p);
+                scene.value(key.unwrap(), path)
             } else {
-                scene.id_mut(&format!("OB{object}")).unwrap().data.value(path).map(<[f32]>::to_vec)
+                scene.value(scene.find(&format!("OB{object}")).unwrap(), path)
             };
             let got = got.unwrap_or_else(|| panic!("{object}: no {path}"));
             assert_eq!(got.len(), length, "{object} {path}");
@@ -97,6 +97,7 @@ fn scenes_evaluate_as_the_original() {
     for (feature, n) in &count {
         println!("{feature}: {} of {} values differ ({} not bit for bit)", n[0], n[1], n[2]);
     }
+    println!("callbacks RNA doesn't have yet: {:?}", scene.missing_callbacks());
     println!("{python} of {} expressions need Python (not compared)", simple.len());
     assert!(count.values().map(|n| n[1]).sum::<usize>() > 30_000);
     assert_eq!(count.values().map(|n| n[0]).sum::<usize>(), 0);
@@ -111,7 +112,7 @@ fn old_actions_get_slots_as_in_the_original() {
         let json: Value =
             serde_json::from_str(&std::fs::read_to_string(data_dir().join(format!("{tag}_oldanim.json"))).unwrap())
                 .unwrap();
-        let mut scene = AnimScene::read(&file);
+        let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
         let actions = json["actions"].as_object().unwrap();
         assert_eq!(scene.actions.0.len(), actions.len());
         for (name, want) in actions {
@@ -139,7 +140,7 @@ fn old_actions_get_slots_as_in_the_original() {
                 let (object, path) = key.split_once('|').unwrap();
                 let want = floats(want);
                 let length = want.len() / frames.len();
-                let got = scene.id_mut(&format!("OB{object}")).unwrap().data.value(path).unwrap().to_vec();
+                let got = scene.value(scene.find(&format!("OB{object}")).unwrap(), path).unwrap();
                 for (a, b) in got.iter().zip(&want[f * length..(f + 1) * length]) {
                     compared += 1;
                     bits += usize::from(a.to_bits() != b.to_bits());

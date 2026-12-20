@@ -166,7 +166,7 @@ fn shaped(file: &BlendFile, scene: &AnimScene<'_>, ob: &EvalObject<'_>) -> Vec<f
 fn compare(mode: &str, feature: impl Fn(&str, &str) -> String) -> Counts {
     let file = BlendFile::open(data(&format!("v503_{mode}.blend"))).unwrap();
     let Reference { frames, values, unsettled } = reference(mode);
-    let mut scene = AnimScene::read(&file);
+    let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
     let mut counts = Counts::default();
     for (f, &frame) in frames.iter().enumerate() {
         scene.evaluate(frame);
@@ -205,6 +205,7 @@ fn compare(mode: &str, feature: impl Fn(&str, &str) -> String) -> Counts {
             counts.add("segments", &what, &got, want, true);
         }
     }
+    println!("callbacks RNA doesn't have yet: {:?}", scene.missing_callbacks());
     counts
 }
 
@@ -277,7 +278,7 @@ fn new_constraints_as_in_the_original() {
     }
 
     let file = BlendFile::open(data("v503_bones.blend")).unwrap();
-    let scene = AnimScene::read(&file);
+    let scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
     let ob = scene.object_named("NEW").unwrap();
     let pose = &ob.pose.as_ref().unwrap().channels[0].constraints;
     let mut compared = 0;
@@ -318,4 +319,108 @@ fn bones_and_deformed_meshes_as_in_the_original() {
         _ => name.to_owned(),
     });
     assert_eq!(counts.print("bones"), 0);
+}
+
+/// What is animated on rigs is found through RNA, and what sets it is there. A callback that isn't
+/// ported would leave a property still without a word.
+#[test]
+fn what_rigs_animate_can_be_set() {
+    const OBJECT: [&str; 12] = [
+        "location",
+        "rotation_euler",
+        "rotation_quaternion",
+        "rotation_axis_angle",
+        "scale",
+        "delta_location",
+        "delta_rotation_euler",
+        "delta_rotation_quaternion",
+        "delta_scale",
+        "color",
+        "hide_viewport",
+        "hide_render",
+    ];
+    const BONE: [&str; 16] = [
+        "location",
+        "rotation_euler",
+        "rotation_quaternion",
+        "rotation_axis_angle",
+        "scale",
+        "bbone_rollin",
+        "bbone_rollout",
+        "bbone_easein",
+        "bbone_easeout",
+        "bbone_curveinx",
+        "bbone_curveinz",
+        "bbone_curveoutx",
+        "bbone_curveoutz",
+        "bbone_scalein",
+        "bbone_scaleout",
+        "ik_stretch",
+    ];
+    // Every constraint has the first three, the others are those of some types.
+    const CONSTRAINT: [&str; 11] = [
+        "influence",
+        "mute",
+        "enabled",
+        "head_tail",
+        "offset",
+        "offset_factor",
+        "eval_time",
+        "pole_angle",
+        "distance",
+        "rest_length",
+        "bulge",
+    ];
+    let (mut found, mut still) = (BTreeMap::<String, usize>::new(), Vec::new());
+    for mode in ["constraints", "chains", "bones"] {
+        let file = BlendFile::open(data(&format!("v503_{mode}.blend"))).unwrap();
+        let mut scene = AnimScene::read(&file, makesrna::blender_rna()).unwrap();
+        // The ID, the path up to the property, its name, and whether it has to be there.
+        let mut all: Vec<(dna::Ptr, String, &str, bool)> = Vec::new();
+        for (id, ob) in &scene.objects.map {
+            all.extend(OBJECT.map(|n| (*id, String::new(), n, true)));
+            let mut add = |of: &str, constraints: &[blenkernel::constraint::Constraint]| {
+                for c in constraints {
+                    let of = format!("{of}constraints[\"{}\"].", c.name);
+                    all.extend(CONSTRAINT.iter().enumerate().map(|(i, n)| (*id, of.clone(), *n, i < 3)));
+                }
+            };
+            add("", &ob.constraints);
+            let Some((arm, pose)) = ob.posed() else { continue };
+            for (bone, c) in arm.bones.iter().zip(&pose.channels) {
+                add(&format!("pose.bones[\"{}\"].", bone.name), &c.constraints);
+            }
+            for bone in &arm.bones {
+                all.extend(BONE.map(|n| (*id, format!("pose.bones[\"{}\"].", bone.name), n, true)));
+            }
+        }
+        for (id, i) in &scene.ids {
+            match i.id.name.get(..2) {
+                Some("KE") => all.extend(["value", "mute"].map(|n| (*id, "key_blocks[1].".to_owned(), n, true))),
+                Some("CU") => all.extend(["eval_time", "path_duration"].map(|n| (*id, String::new(), n, true))),
+                _ => {}
+            }
+        }
+        for (id, of, name, has_to_be) in all {
+            let path = format!("{of}{name}");
+            let there = scene.value(id, &path).is_some();
+            let props = &scene.ids[&id].props;
+            if props.find(&path).is_some_and(|p| props.is_writable(p)) {
+                *found.entry(name.to_owned()).or_default() += 1;
+            } else if there || has_to_be {
+                still.push(format!("{mode}: {path}"));
+            }
+        }
+        // A bone that isn't there leads nowhere, the same on every object.
+        let objects: Vec<dna::Ptr> = scene.objects.map.keys().copied().collect();
+        for id in objects {
+            assert!(scene.value(id, "pose.bones[\"not there\"].location").is_none(), "{mode}");
+        }
+        assert_eq!(scene.missing_callbacks(), Vec::<String>::new(), "{mode}");
+    }
+    println!("can be set: {found:?}");
+    assert!(still.is_empty(), "{} can't be set, first {:?}", still.len(), &still[..still.len().min(8)]);
+    for name in OBJECT.iter().chain(&BONE).chain(&CONSTRAINT) {
+        assert!(found.contains_key(*name), "no {name} in the files");
+    }
 }

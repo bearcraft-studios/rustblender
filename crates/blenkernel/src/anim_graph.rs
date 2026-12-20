@@ -19,7 +19,7 @@ use crate::constraint::{Constraint, ConstraintData, ConstraintOb};
 use crate::fcurve::FCurve;
 use crate::object_eval::{EvalObject, EvalObjects};
 use crate::rig_enums::*;
-use crate::rig_props::{Field, Place};
+use crate::rig_place::Owner;
 use dna::{Ptr, str_of};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -58,6 +58,8 @@ pub(crate) enum Op {
 pub(crate) struct Driven<'d> {
     pub id: Ptr,
     pub drivers: &'d [FCurve],
+    /// Who has a copy of what each of them sets.
+    pub owners: Vec<Option<Owner>>,
 }
 
 #[derive(Default)]
@@ -328,44 +330,47 @@ impl Scene<'_, '_> {
     fn driver(&mut self, d: &Driven<'_>, i: usize, all: &[Driven<'_>]) {
         let driver = Op::Driver(d.id, i);
         self.b.node(driver);
-        let Some(fcu) = d.drivers.get(i) else { return };
-        let own = self.objects.get(d.id);
         // What reads the property.
-        let place = match (own, self.objects.keys.get(&d.id)) {
-            (Some(ob), _) => Place::in_object(&fcu.rna_path, ob),
-            (_, Some(key)) => key.place(&fcu.rna_path),
-            _ => Place::in_curve(&fcu.rna_path),
-        };
         let mut own_bone = None;
-        match place {
-            Some(Place::Object(Field::Constraint(..))) => self.b.relate(driver, Op::Constraints(d.id)),
-            Some(Place::Object(_)) => self.b.relate(driver, Op::Transform(d.id)),
-            Some(Place::Bone(bone, field)) => {
+        match d.owners.get(i).copied().flatten() {
+            Some(Owner::Object(p)) => self.b.relate(driver, Op::Transform(p)),
+            Some(Owner::Bone(p, bone)) => {
                 own_bone = Some(bone);
-                self.b.relate(driver, Op::BoneLocal(d.id, bone));
-                // Chains are set up by the influence of their constraints.
-                let con = match field {
-                    Field::Constraint(at, _) => own.and_then(|o| o.pose.as_ref()?.at(bone).constraints.get(at)),
-                    _ => None,
-                };
-                if con.is_some_and(|c| matches!(c.data, ConstraintData::Kinematic(_) | ConstraintData::SplineIk(_))) {
-                    self.b.relate(driver, Op::PoseInitIk(d.id));
+                self.b.relate(driver, Op::BoneLocal(p, bone));
+            }
+            Some(Owner::Constraint(at) | Owner::ConstraintData(at) | Owner::ConstraintTarget(at, _)) => {
+                own_bone = at.bone;
+                match at.bone {
+                    Some(bone) => {
+                        self.b.relate(driver, Op::BoneLocal(at.object, bone));
+                        // Chains are set up by the influence of their constraints.
+                        let pose = self.objects.get(at.object).and_then(|o| o.pose.as_ref());
+                        let con = pose.and_then(|p| p.at(bone).constraints.get(at.index));
+                        let is_chain = |c: &Constraint| {
+                            matches!(c.data, ConstraintData::Kinematic(_) | ConstraintData::SplineIk(_))
+                        };
+                        if con.is_some_and(is_chain) {
+                            self.b.relate(driver, Op::PoseInitIk(at.object));
+                        }
+                    }
+                    None => self.b.relate(driver, Op::Constraints(at.object)),
                 }
             }
-            Some(Place::CurveTime | Place::PathDuration) => {
-                for (p, _) in self.objects.map.iter().filter(|(_, o)| o.data == d.id) {
+            Some(Owner::Curve(id)) => {
+                for (p, _) in self.objects.map.iter().filter(|(_, o)| o.data == id) {
                     self.b.relate(driver, Op::Path(*p));
                 }
             }
             // Other shapes than those of paths are mixed after everything here.
-            Some(Place::KeyTime | Place::KeyValue(_) | Place::KeyMute(_)) => {
-                let keyed = |o: &EvalObject<'_>| o.curve.as_ref().is_some_and(|c| c.key == d.id);
+            Some(Owner::Key(id) | Owner::KeyBlock(id, _)) => {
+                let keyed = |o: &EvalObject<'_>| o.curve.as_ref().is_some_and(|c| c.key == id);
                 for (p, _) in self.objects.map.iter().filter(|(_, o)| keyed(o)) {
                     self.b.relate(driver, Op::Path(*p));
                 }
             }
             None => {}
         }
+        let Some(fcu) = d.drivers.get(i) else { return };
         for t in fcu.driver.iter().flat_map(|d| &d.variables).flat_map(|v| &v.targets) {
             let ob = self.objects.get(t.id);
             if t.flag & DTAR_FLAG_STRUCT_REF != 0 {
