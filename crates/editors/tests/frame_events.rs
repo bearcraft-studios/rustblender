@@ -25,7 +25,7 @@ fn startup() -> (Context, WindowId) {
     (ctx, win)
 }
 
-fn find(ctx: &Context, win: WindowId, spacetype: i8, regiontype: i16) -> (AreaRef, RegionId) {
+fn find(ctx: &Context, win: WindowId, spacetype: u8, regiontype: i16) -> (AreaRef, RegionId) {
     ctx.area_refs(win)
         .into_iter()
         .find_map(|a| {
@@ -99,7 +99,7 @@ fn only_what_changed_is_drawn_again() {
     assert!(needs_draw(&ctx, win));
     window_drawn(&mut ctx, win);
     assert!(!needs_draw(&ctx, win));
-    let tagged = |ctx: &Context| -> Vec<(i8, i16)> {
+    let tagged = |ctx: &Context| -> Vec<(u8, i16)> {
         let p = window_paint(ctx, win);
         p.regions.iter().filter(|r| r.do_draw != 0).map(|r| (r.spacetype, r.regiontype)).collect()
     };

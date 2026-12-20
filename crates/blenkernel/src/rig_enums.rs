@@ -95,28 +95,28 @@ pub const BONE_TRANSFORM_MIRROR: i32 = 1 << 25;
 pub const BONE_DRAW_LOCKED_WEIGHT: i32 = 1 << 26;
 
 // `eBone_InheritScaleMode`.
-pub const BONE_INHERIT_SCALE_FULL: i8 = 0;
-pub const BONE_INHERIT_SCALE_FIX_SHEAR: i8 = 1;
-pub const BONE_INHERIT_SCALE_AVERAGE: i8 = 2;
-pub const BONE_INHERIT_SCALE_NONE: i8 = 3;
-pub const BONE_INHERIT_SCALE_NONE_LEGACY: i8 = 4;
-pub const BONE_INHERIT_SCALE_ALIGNED: i8 = 5;
+pub const BONE_INHERIT_SCALE_FULL: u8 = 0;
+pub const BONE_INHERIT_SCALE_FIX_SHEAR: u8 = 1;
+pub const BONE_INHERIT_SCALE_AVERAGE: u8 = 2;
+pub const BONE_INHERIT_SCALE_NONE: u8 = 3;
+pub const BONE_INHERIT_SCALE_NONE_LEGACY: u8 = 4;
+pub const BONE_INHERIT_SCALE_ALIGNED: u8 = 5;
 
 // `eBone_BBoneHandleType`.
 /// Default mode based on parents & children.
-pub const BBONE_HANDLE_AUTO: i8 = 0;
+pub const BBONE_HANDLE_AUTO: u8 = 0;
 /// Custom handle in absolute position mode.
-pub const BBONE_HANDLE_ABSOLUTE: i8 = 1;
+pub const BBONE_HANDLE_ABSOLUTE: u8 = 1;
 /// Custom handle in relative position mode.
-pub const BBONE_HANDLE_RELATIVE: i8 = 2;
+pub const BBONE_HANDLE_RELATIVE: u8 = 2;
 /// Custom handle in tangent mode (use direction, not location).
-pub const BBONE_HANDLE_TANGENT: i8 = 3;
+pub const BBONE_HANDLE_TANGENT: u8 = 3;
 
 // `eBone_BBoneMappingMode`.
 /// Default mode that ignores the rest pose curvature.
-pub const BBONE_MAPPING_STRAIGHT: i8 = 0;
+pub const BBONE_MAPPING_STRAIGHT: u8 = 0;
 /// Mode that takes the rest pose curvature into account.
-pub const BBONE_MAPPING_CURVED: i8 = 1;
+pub const BBONE_MAPPING_CURVED: u8 = 1;
 
 // `eBone_BBoneFlag`.
 /// Add the parent Out roll to the In roll.
@@ -158,15 +158,15 @@ pub const POSE_IKSPLINE: i16 = -32768;
 
 // `ePchan_ConstFlag`.
 /// Has IK constraint.
-pub const PCHAN_HAS_IK: i8 = 1 << 0;
+pub const PCHAN_HAS_IK: u8 = 1 << 0;
 /// Has any constraint.
-pub const PCHAN_HAS_CONST: i8 = 1 << 1;
+pub const PCHAN_HAS_CONST: u8 = 1 << 1;
 /// Has (spline) IK constraint but no target is set.
-pub const PCHAN_HAS_NO_TARGET: i8 = 1 << 3;
+pub const PCHAN_HAS_NO_TARGET: u8 = 1 << 3;
 /// Has Spline IK constraint.
-pub const PCHAN_HAS_SPLINEIK: i8 = 1 << 5;
+pub const PCHAN_HAS_SPLINEIK: u8 = 1 << 5;
 /// Is part of a (non-spline) IK chain.
-pub const PCHAN_INFLUENCED_BY_IK: i8 = 1 << 6;
+pub const PCHAN_INFLUENCED_BY_IK: u8 = 1 << 6;
 
 // `ePchan_IkFlag`.
 pub const BONE_IK_NO_XDOF: i16 = 1 << 0;
@@ -298,30 +298,30 @@ pub const CONSTRAINT_BBONE_SHAPE_FULL: i16 = 1 << 12;
 
 // `eBConstraint_SpaceTypes`.
 /// Default for all - world-space.
-pub const CONSTRAINT_SPACE_WORLD: i8 = 0;
+pub const CONSTRAINT_SPACE_WORLD: u8 = 0;
 /// For all - custom space.
-pub const CONSTRAINT_SPACE_CUSTOM: i8 = 5;
+pub const CONSTRAINT_SPACE_CUSTOM: u8 = 5;
 /// For objects (relative to parent/without parent influence), for bones (along normals of bone, without parent/rest-positions).
-pub const CONSTRAINT_SPACE_LOCAL: i8 = 1;
+pub const CONSTRAINT_SPACE_LOCAL: u8 = 1;
 /// For posechannels - pose space.
-pub const CONSTRAINT_SPACE_POSE: i8 = 2;
+pub const CONSTRAINT_SPACE_POSE: u8 = 2;
 /// For posechannels - local with parent.
-pub const CONSTRAINT_SPACE_PARLOCAL: i8 = 3;
+pub const CONSTRAINT_SPACE_PARLOCAL: u8 = 3;
 /// For posechannels - local converted to the owner bone orientation.
-pub const CONSTRAINT_SPACE_OWNLOCAL: i8 = 6;
+pub const CONSTRAINT_SPACE_OWNLOCAL: u8 = 6;
 /// For files from between 2.43-2.46 (should have been parlocal).
-pub const CONSTRAINT_SPACE_INVALID: i8 = 4;
+pub const CONSTRAINT_SPACE_INVALID: u8 = 4;
 
 // `eConstraint_EulerOrder`.
 /// Automatic euler mode.
-pub const CONSTRAINT_EULER_AUTO: i8 = 0;
+pub const CONSTRAINT_EULER_AUTO: u8 = 0;
 /// Explicit euler rotation modes - must sync with BLI_math_rotation_c.hh defines.
-pub const CONSTRAINT_EULER_XYZ: i8 = 1;
-pub const CONSTRAINT_EULER_XZY: i8 = 2;
-pub const CONSTRAINT_EULER_YXZ: i8 = 3;
-pub const CONSTRAINT_EULER_YZX: i8 = 4;
-pub const CONSTRAINT_EULER_ZXY: i8 = 5;
-pub const CONSTRAINT_EULER_ZYX: i8 = 6;
+pub const CONSTRAINT_EULER_XYZ: u8 = 1;
+pub const CONSTRAINT_EULER_XZY: u8 = 2;
+pub const CONSTRAINT_EULER_YXZ: u8 = 3;
+pub const CONSTRAINT_EULER_YZX: u8 = 4;
+pub const CONSTRAINT_EULER_ZXY: u8 = 5;
+pub const CONSTRAINT_EULER_ZYX: u8 = 6;
 
 // `eCopyRotation_Flags`.
 pub const ROTLIKE_X: i32 = 1 << 0;
@@ -333,11 +333,11 @@ pub const ROTLIKE_Z_INVERT: i32 = 1 << 6;
 pub const ROTLIKE_OFFSET: i32 = 1 << 7;
 
 // `eCopyRotation_MixMode`.
-pub const ROTLIKE_MIX_REPLACE: i8 = 0;
-pub const ROTLIKE_MIX_OFFSET: i8 = 1;
-pub const ROTLIKE_MIX_ADD: i8 = 2;
-pub const ROTLIKE_MIX_BEFORE: i8 = 3;
-pub const ROTLIKE_MIX_AFTER: i8 = 4;
+pub const ROTLIKE_MIX_REPLACE: u8 = 0;
+pub const ROTLIKE_MIX_OFFSET: u8 = 1;
+pub const ROTLIKE_MIX_ADD: u8 = 2;
+pub const ROTLIKE_MIX_BEFORE: u8 = 3;
+pub const ROTLIKE_MIX_AFTER: u8 = 4;
 
 // `eCopyLocation_Flags`.
 pub const LOCLIKE_X: i32 = 1 << 0;
@@ -362,13 +362,13 @@ pub const SIZELIKE_UNIFORM: i32 = 1 << 5;
 pub const TRANSLIKE_REMOVE_TARGET_SHEAR: i32 = 1 << 0;
 
 // `eCopyTransforms_MixMode`.
-pub const TRANSLIKE_MIX_REPLACE: i8 = 0;
-pub const TRANSLIKE_MIX_BEFORE: i8 = 1;
-pub const TRANSLIKE_MIX_AFTER: i8 = 2;
-pub const TRANSLIKE_MIX_BEFORE_SPLIT: i8 = 3;
-pub const TRANSLIKE_MIX_AFTER_SPLIT: i8 = 4;
-pub const TRANSLIKE_MIX_BEFORE_FULL: i8 = 5;
-pub const TRANSLIKE_MIX_AFTER_FULL: i8 = 6;
+pub const TRANSLIKE_MIX_REPLACE: u8 = 0;
+pub const TRANSLIKE_MIX_BEFORE: u8 = 1;
+pub const TRANSLIKE_MIX_AFTER: u8 = 2;
+pub const TRANSLIKE_MIX_BEFORE_SPLIT: u8 = 3;
+pub const TRANSLIKE_MIX_AFTER_SPLIT: u8 = 4;
+pub const TRANSLIKE_MIX_BEFORE_FULL: u8 = 5;
+pub const TRANSLIKE_MIX_AFTER_FULL: u8 = 6;
 
 // `eTransform_ToFrom`.
 pub const TRANS_LOCATION: i16 = 0;
@@ -376,41 +376,41 @@ pub const TRANS_ROTATION: i16 = 1;
 pub const TRANS_SCALE: i16 = 2;
 
 // `eTransform_MixModeLoc`.
-pub const TRANS_MIXLOC_ADD: i8 = 0;
-pub const TRANS_MIXLOC_REPLACE: i8 = 1;
+pub const TRANS_MIXLOC_ADD: u8 = 0;
+pub const TRANS_MIXLOC_REPLACE: u8 = 1;
 
 // `eTransform_MixModeRot`.
-pub const TRANS_MIXROT_ADD: i8 = 0;
-pub const TRANS_MIXROT_REPLACE: i8 = 1;
-pub const TRANS_MIXROT_BEFORE: i8 = 2;
-pub const TRANS_MIXROT_AFTER: i8 = 3;
+pub const TRANS_MIXROT_ADD: u8 = 0;
+pub const TRANS_MIXROT_REPLACE: u8 = 1;
+pub const TRANS_MIXROT_BEFORE: u8 = 2;
+pub const TRANS_MIXROT_AFTER: u8 = 3;
 
 // `eTransform_MixModeScale`.
-pub const TRANS_MIXSCALE_REPLACE: i8 = 0;
-pub const TRANS_MIXSCALE_MULTIPLY: i8 = 1;
+pub const TRANS_MIXSCALE_REPLACE: u8 = 0;
+pub const TRANS_MIXSCALE_MULTIPLY: u8 = 1;
 
 // `eSameVolume_Axis`.
-pub const SAMEVOL_X: i8 = 0;
-pub const SAMEVOL_Y: i8 = 1;
-pub const SAMEVOL_Z: i8 = 2;
+pub const SAMEVOL_X: u8 = 0;
+pub const SAMEVOL_Y: u8 = 1;
+pub const SAMEVOL_Z: u8 = 2;
 
 // `eSameVolume_Mode`.
-pub const SAMEVOL_STRICT: i8 = 0;
-pub const SAMEVOL_UNIFORM: i8 = 1;
-pub const SAMEVOL_SINGLE_AXIS: i8 = 2;
+pub const SAMEVOL_STRICT: u8 = 0;
+pub const SAMEVOL_UNIFORM: u8 = 1;
+pub const SAMEVOL_SINGLE_AXIS: u8 = 2;
 
 // `eActionConstraint_Flags`.
 pub const ACTCON_BONE_USE_OBJECT_ACTION: i32 = 1 << 0;
 pub const ACTCON_USE_EVAL_TIME: i32 = 1 << 1;
 
 // `eActionConstraint_MixMode`.
-pub const ACTCON_MIX_REPLACE: i8 = 6;
-pub const ACTCON_MIX_AFTER_FULL: i8 = 0;
-pub const ACTCON_MIX_BEFORE_FULL: i8 = 3;
-pub const ACTCON_MIX_AFTER: i8 = 1;
-pub const ACTCON_MIX_BEFORE: i8 = 2;
-pub const ACTCON_MIX_AFTER_SPLIT: i8 = 4;
-pub const ACTCON_MIX_BEFORE_SPLIT: i8 = 5;
+pub const ACTCON_MIX_REPLACE: u8 = 6;
+pub const ACTCON_MIX_AFTER_FULL: u8 = 0;
+pub const ACTCON_MIX_BEFORE_FULL: u8 = 3;
+pub const ACTCON_MIX_AFTER: u8 = 1;
+pub const ACTCON_MIX_BEFORE: u8 = 2;
+pub const ACTCON_MIX_AFTER_SPLIT: u8 = 4;
+pub const ACTCON_MIX_BEFORE_SPLIT: u8 = 5;
 
 // `eLockAxis_Modes`.
 pub const LOCK_X: i32 = 0;
@@ -431,11 +431,11 @@ pub const TRACK_N_Y: i32 = 4;
 pub const TRACK_N_Z: i32 = 5;
 
 // `eShrinkwrap_Flags`.
-pub const CON_SHRINKWRAP_PROJECT_OPPOSITE: i8 = 1 << 0;
-pub const CON_SHRINKWRAP_PROJECT_INVERT_CULL: i8 = 1 << 1;
-pub const CON_SHRINKWRAP_TRACK_NORMAL: i8 = 1 << 2;
-pub const CON_SHRINKWRAP_PROJECT_CULL_FRONTFACE: i8 = 1 << 3;
-pub const CON_SHRINKWRAP_PROJECT_CULL_BACKFACE: i8 = 1 << 4;
+pub const CON_SHRINKWRAP_PROJECT_OPPOSITE: u8 = 1 << 0;
+pub const CON_SHRINKWRAP_PROJECT_INVERT_CULL: u8 = 1 << 1;
+pub const CON_SHRINKWRAP_TRACK_NORMAL: u8 = 1 << 2;
+pub const CON_SHRINKWRAP_PROJECT_CULL_FRONTFACE: u8 = 1 << 3;
+pub const CON_SHRINKWRAP_PROJECT_CULL_BACKFACE: u8 = 1 << 4;
 
 // `eFollowPath_Flags`.
 pub const FOLLOWPATH_FOLLOW: i32 = 1 << 0;
@@ -631,25 +631,25 @@ pub const CU_FILL_CAPS: i32 = 1 << 14;
 pub const CU_MAP_TAPER: i32 = 1 << 15;
 
 // `eCurveBevfacMapping`.
-pub const CU_BEVFAC_MAP_RESOLU: i8 = 0;
-pub const CU_BEVFAC_MAP_SEGMENT: i8 = 1;
-pub const CU_BEVFAC_MAP_SPLINE: i8 = 2;
+pub const CU_BEVFAC_MAP_RESOLU: u8 = 0;
+pub const CU_BEVFAC_MAP_SEGMENT: u8 = 1;
+pub const CU_BEVFAC_MAP_SPLINE: u8 = 2;
 
 // `eCurveBevelMode`.
-pub const CU_BEV_MODE_ROUND: i8 = 0;
-pub const CU_BEV_MODE_OBJECT: i8 = 1;
-pub const CU_BEV_MODE_CURVE_PROFILE: i8 = 2;
+pub const CU_BEV_MODE_ROUND: u8 = 0;
+pub const CU_BEV_MODE_OBJECT: u8 = 1;
+pub const CU_BEV_MODE_CURVE_PROFILE: u8 = 2;
 
 // `eCurveTaperRadiusMode`.
-pub const CU_TAPER_RADIUS_OVERRIDE: i8 = 0;
-pub const CU_TAPER_RADIUS_MULTIPLY: i8 = 1;
-pub const CU_TAPER_RADIUS_ADD: i8 = 2;
+pub const CU_TAPER_RADIUS_OVERRIDE: u8 = 0;
+pub const CU_TAPER_RADIUS_MULTIPLY: u8 = 1;
+pub const CU_TAPER_RADIUS_ADD: u8 = 2;
 
 // `CurveFillSolverType`, `CurveFillRuleType`.
-pub const CU_FILL_SOLVER_SWEEP_LINE: i8 = 0;
-pub const CU_FILL_SOLVER_CDT: i8 = 1;
-pub const CU_FILL_RULE_EVEN_ODD: i8 = 0;
-pub const CU_FILL_RULE_NONZERO: i8 = 1;
+pub const CU_FILL_SOLVER_SWEEP_LINE: u8 = 0;
+pub const CU_FILL_SOLVER_CDT: u8 = 1;
+pub const CU_FILL_RULE_EVEN_ODD: u8 = 0;
+pub const CU_FILL_RULE_NONZERO: u8 = 1;
 
 /// `Nurb.flag`: shaded smoothly.
 pub const CU_SMOOTH: i16 = 1 << 0;
@@ -683,8 +683,8 @@ pub const CU_NURB_CUSTOM: i16 = 1 << 3;
 // From DNA_key_types.h.
 
 // `ShapekeyContainerType`.
-pub const KEY_NORMAL: i8 = 0;
-pub const KEY_RELATIVE: i8 = 1;
+pub const KEY_NORMAL: u8 = 0;
+pub const KEY_RELATIVE: u8 = 1;
 
 // `ShapekeyContainerFlag`.
 pub const KEY_DS_EXPAND: i16 = 1;
@@ -767,19 +767,19 @@ pub const MOD_SHRINKWRAP_TARGET_PROJECT: i16 = 3;
 
 // `eShrinkwrap_Mode`.
 /// Move vertex to the surface of the target object (keepDist towards original position)
-pub const MOD_SHRINKWRAP_ON_SURFACE: i8 = 0;
+pub const MOD_SHRINKWRAP_ON_SURFACE: u8 = 0;
 /// Move the vertex inside the target object; don't change if already inside
-pub const MOD_SHRINKWRAP_INSIDE: i8 = 1;
+pub const MOD_SHRINKWRAP_INSIDE: u8 = 1;
 /// Move the vertex outside the target object; don't change if already outside
-pub const MOD_SHRINKWRAP_OUTSIDE: i8 = 2;
+pub const MOD_SHRINKWRAP_OUTSIDE: u8 = 2;
 /// Move vertex to the surface of the target object, with keepDist towards the outside
-pub const MOD_SHRINKWRAP_OUTSIDE_SURFACE: i8 = 3;
+pub const MOD_SHRINKWRAP_OUTSIDE_SURFACE: u8 = 3;
 /// Move vertex to the surface of the target object, with keepDist along the normal
-pub const MOD_SHRINKWRAP_ABOVE_SURFACE: i8 = 4;
+pub const MOD_SHRINKWRAP_ABOVE_SURFACE: u8 = 4;
 
 // `eShrinkwrap_ProjAxis`.
 /// projection over normal is used if no axis is selected
-pub const MOD_SHRINKWRAP_PROJECT_OVER_NORMAL: i8 = 0;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_X_AXIS: i8 = 1 << 0;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_Y_AXIS: i8 = 1 << 1;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_Z_AXIS: i8 = 1 << 2;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_NORMAL: u8 = 0;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_X_AXIS: u8 = 1 << 0;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_Y_AXIS: u8 = 1 << 1;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_Z_AXIS: u8 = 1 << 2;

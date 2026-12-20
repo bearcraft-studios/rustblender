@@ -129,21 +129,21 @@ pub const MAX_DTAR_TRANSCHAN_TYPES: i16 = 11;
 
 // `eDriverTarget_RotationMode`.
 /// Automatic euler mode.
-pub const DTAR_ROTMODE_AUTO: i8 = 0;
+pub const DTAR_ROTMODE_AUTO: u8 = 0;
 /// Explicit euler rotation modes - must sync with BLI_math_rotation_c.hh defines.
-pub const DTAR_ROTMODE_EULER_XYZ: i8 = 1;
-pub const DTAR_ROTMODE_EULER_XZY: i8 = 2;
-pub const DTAR_ROTMODE_EULER_YXZ: i8 = 3;
-pub const DTAR_ROTMODE_EULER_YZX: i8 = 4;
-pub const DTAR_ROTMODE_EULER_ZXY: i8 = 5;
-pub const DTAR_ROTMODE_EULER_ZYX: i8 = 6;
-pub const DTAR_ROTMODE_QUATERNION: i8 = 7;
+pub const DTAR_ROTMODE_EULER_XYZ: u8 = 1;
+pub const DTAR_ROTMODE_EULER_XZY: u8 = 2;
+pub const DTAR_ROTMODE_EULER_YXZ: u8 = 3;
+pub const DTAR_ROTMODE_EULER_YZX: u8 = 4;
+pub const DTAR_ROTMODE_EULER_ZXY: u8 = 5;
+pub const DTAR_ROTMODE_EULER_ZYX: u8 = 6;
+pub const DTAR_ROTMODE_QUATERNION: u8 = 7;
 /// Implements the very common Damped Track + child trick to decompose rotation into bending followed by twist around the remaining axis.
-pub const DTAR_ROTMODE_SWING_TWIST_X: i8 = 8;
-pub const DTAR_ROTMODE_SWING_TWIST_Y: i8 = 9;
-pub const DTAR_ROTMODE_SWING_TWIST_Z: i8 = 10;
-pub const DTAR_ROTMODE_EULER_MIN: i8 = 1;
-pub const DTAR_ROTMODE_EULER_MAX: i8 = 6;
+pub const DTAR_ROTMODE_SWING_TWIST_X: u8 = 8;
+pub const DTAR_ROTMODE_SWING_TWIST_Y: u8 = 9;
+pub const DTAR_ROTMODE_SWING_TWIST_Z: u8 = 10;
+pub const DTAR_ROTMODE_EULER_MIN: u8 = 1;
+pub const DTAR_ROTMODE_EULER_MAX: u8 = 6;
 
 // `eDriverTarget_ContextProperty`.
 pub const DTAR_CONTEXT_PROPERTY_ACTIVE_SCENE: i32 = 0;
@@ -151,17 +151,17 @@ pub const DTAR_CONTEXT_PROPERTY_ACTIVE_VIEW_LAYER: i32 = 1;
 
 // `eDriverVar_Types`.
 /// single RNA property
-pub const DVAR_TYPE_SINGLE_PROP: i8 = 0;
+pub const DVAR_TYPE_SINGLE_PROP: u8 = 0;
 /// rotation difference (between 2 bones)
-pub const DVAR_TYPE_ROT_DIFF: i8 = 1;
+pub const DVAR_TYPE_ROT_DIFF: u8 = 1;
 /// distance between objects/bones
-pub const DVAR_TYPE_LOC_DIFF: i8 = 2;
+pub const DVAR_TYPE_LOC_DIFF: u8 = 2;
 /// 'final' transform for object/bones
-pub const DVAR_TYPE_TRANSFORM_CHAN: i8 = 3;
+pub const DVAR_TYPE_TRANSFORM_CHAN: u8 = 3;
 /// Property within a current evaluation context
-pub const DVAR_TYPE_CONTEXT_PROP: i8 = 4;
+pub const DVAR_TYPE_CONTEXT_PROP: u8 = 4;
 /// Maximum number of variable types. * \note This must always be the last item in this list, so add new types above this line.
-pub const MAX_DVAR_TYPES: i8 = 5;
+pub const MAX_DVAR_TYPES: u8 = 5;
 
 // `eDriverVar_Flags`.
 pub const DVAR_FLAG_ERROR: i16 = 1 << 0;
@@ -239,9 +239,9 @@ pub const FCURVE_COLOR_CUSTOM: i32 = 2;
 
 // `eFCurve_Smoothing`.
 /// legacy mode: auto handles only consider adjacent points
-pub const FCURVE_SMOOTH_NONE: i8 = 0;
+pub const FCURVE_SMOOTH_NONE: u8 = 0;
 /// maintain continuity of the acceleration
-pub const FCURVE_SMOOTH_CONT_ACCEL: i8 = 1;
+pub const FCURVE_SMOOTH_CONT_ACCEL: u8 = 1;
 
 // `eNlaStrip_Blend_Mode`.
 pub const NLASTRIP_MODE_REPLACE: i16 = 0;
@@ -382,46 +382,46 @@ pub const HD_AUTO_ANIM: u8 = 4;
 pub const HD_ALIGN_DOUBLESIDE: u8 = 5;
 
 // `eBezTriple_Auto_Type`.
-pub const HD_AUTOTYPE_NORMAL: i8 = 0;
-pub const HD_AUTOTYPE_LOCKED_FINAL: i8 = 1;
+pub const HD_AUTOTYPE_NORMAL: u8 = 0;
+pub const HD_AUTOTYPE_LOCKED_FINAL: u8 = 1;
 
 // `eBezTriple_Interpolation`.
 /// constant interpolation
-pub const BEZT_IPO_CONST: i8 = 0;
+pub const BEZT_IPO_CONST: u8 = 0;
 /// linear interpolation
-pub const BEZT_IPO_LIN: i8 = 1;
+pub const BEZT_IPO_LIN: u8 = 1;
 /// bezier interpolation
-pub const BEZT_IPO_BEZ: i8 = 2;
-pub const BEZT_IPO_BACK: i8 = 3;
-pub const BEZT_IPO_BOUNCE: i8 = 4;
-pub const BEZT_IPO_CIRC: i8 = 5;
-pub const BEZT_IPO_CUBIC: i8 = 6;
-pub const BEZT_IPO_ELASTIC: i8 = 7;
-pub const BEZT_IPO_EXPO: i8 = 8;
-pub const BEZT_IPO_QUAD: i8 = 9;
-pub const BEZT_IPO_QUART: i8 = 10;
-pub const BEZT_IPO_QUINT: i8 = 11;
-pub const BEZT_IPO_SINE: i8 = 12;
+pub const BEZT_IPO_BEZ: u8 = 2;
+pub const BEZT_IPO_BACK: u8 = 3;
+pub const BEZT_IPO_BOUNCE: u8 = 4;
+pub const BEZT_IPO_CIRC: u8 = 5;
+pub const BEZT_IPO_CUBIC: u8 = 6;
+pub const BEZT_IPO_ELASTIC: u8 = 7;
+pub const BEZT_IPO_EXPO: u8 = 8;
+pub const BEZT_IPO_QUAD: u8 = 9;
+pub const BEZT_IPO_QUART: u8 = 10;
+pub const BEZT_IPO_QUINT: u8 = 11;
+pub const BEZT_IPO_SINE: u8 = 12;
 
 // `eBezTriple_Easing`.
-pub const BEZT_IPO_EASE_AUTO: i8 = 0;
-pub const BEZT_IPO_EASE_IN: i8 = 1;
-pub const BEZT_IPO_EASE_OUT: i8 = 2;
-pub const BEZT_IPO_EASE_IN_OUT: i8 = 3;
+pub const BEZT_IPO_EASE_AUTO: u8 = 0;
+pub const BEZT_IPO_EASE_IN: u8 = 1;
+pub const BEZT_IPO_EASE_OUT: u8 = 2;
+pub const BEZT_IPO_EASE_IN_OUT: u8 = 3;
 
 // `eBezTriple_KeyframeType`.
 /// default - 'proper' Keyframe
-pub const BEZT_KEYTYPE_KEYFRAME: i8 = 0;
+pub const BEZT_KEYTYPE_KEYFRAME: u8 = 0;
 /// 'extreme' keyframe
-pub const BEZT_KEYTYPE_EXTREME: i8 = 1;
+pub const BEZT_KEYTYPE_EXTREME: u8 = 1;
 /// 'breakdown' keyframe
-pub const BEZT_KEYTYPE_BREAKDOWN: i8 = 2;
+pub const BEZT_KEYTYPE_BREAKDOWN: u8 = 2;
 /// 'jitter' keyframe (for adding 'filler' secondary motion)
-pub const BEZT_KEYTYPE_JITTER: i8 = 3;
+pub const BEZT_KEYTYPE_JITTER: u8 = 3;
 /// one end of a 'moving hold'
-pub const BEZT_KEYTYPE_MOVEHOLD: i8 = 4;
+pub const BEZT_KEYTYPE_MOVEHOLD: u8 = 4;
 /// Key set by some automatic helper tool, marking that this key can be erased and the tool re-run.
-pub const BEZT_KEYTYPE_GENERATED: i8 = 5;
+pub const BEZT_KEYTYPE_GENERATED: u8 = 5;
 
 // From DNA_action_types.h.
 

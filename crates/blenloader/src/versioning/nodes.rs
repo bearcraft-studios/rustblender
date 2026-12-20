@@ -334,7 +334,7 @@ impl Tree {
     }
 
     pub fn set_bool(self, main: &mut Main<'_>, sock: usize, value: bool) {
-        self.with_value::<dna::bNodeSocketValueBoolean>(main, sock, |v| v.value = i8::from(value));
+        self.with_value::<dna::bNodeSocketValueBoolean>(main, sock, |v| v.value = u8::from(value));
     }
 
     pub fn set_int(self, main: &mut Main<'_>, sock: usize, value: i32) {

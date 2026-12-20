@@ -741,7 +741,7 @@ pub fn fmodifiers_read(r: &IdReader<'_>, list: ListBase) -> Vec<FModifier> {
         let data = match m.r#type {
             FMODIFIER_TYPE_GENERATOR => r.one::<dna::FMod_Generator>(m.data).map(|g| {
                 FModifierData::Generator(FModGenerator {
-                    coefficients: r.array::<f32>(g.coefficients, g.arraysize),
+                    coefficients: r.array::<f32>(g.coefficients, g.arraysize.cast_signed()),
                     poly_order: g.poly_order,
                     mode: g.mode,
                     flag: g.flag,

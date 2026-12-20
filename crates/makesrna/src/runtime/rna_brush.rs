@@ -51,7 +51,7 @@ fn directions(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
     let b: &Brush = r.dna(p)?;
     let both = tables::prop_direction_items;
     Ok(Cow::Borrowed(match paint_mode(r)? {
-        PaintMode::Sculpt => match i32::from(b.sculpt_brush_type as u8) {
+        PaintMode::Sculpt => match i32::from(b.sculpt_brush_type) {
             SCULPT_BRUSH_TYPE_DRAW
             | SCULPT_BRUSH_TYPE_DRAW_SHARP
             | SCULPT_BRUSH_TYPE_CREASE
@@ -68,23 +68,23 @@ fn directions(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
             _ => NO_CHOICE,
         },
         PaintMode::Texture2D | PaintMode::Texture3D
-            if i32::from(b.image_brush_type as u8) == IMAGE_PAINT_BRUSH_TYPE_SOFTEN =>
+            if i32::from(b.image_brush_type) == IMAGE_PAINT_BRUSH_TYPE_SOFTEN =>
         {
             SOFTEN
         }
-        PaintMode::SculptCurves => match i32::from(b.curves_sculpt_brush_type as u8) {
+        PaintMode::SculptCurves => match i32::from(b.curves_sculpt_brush_type) {
             CURVES_SCULPT_BRUSH_TYPE_GROW_SHRINK
             | CURVES_SCULPT_BRUSH_TYPE_SELECTION_PAINT
             | CURVES_SCULPT_BRUSH_TYPE_PINCH => both,
             _ => NO_CHOICE,
         },
-        PaintMode::SculptGPencil => match i32::from(b.gpencil_sculpt_brush_type as u8) {
+        PaintMode::SculptGPencil => match i32::from(b.gpencil_sculpt_brush_type) {
             GPSCULPT_BRUSH_TYPE_THICKNESS | GPSCULPT_BRUSH_TYPE_STRENGTH => both,
             GPSCULPT_BRUSH_TYPE_TWIST => TWIST,
             GPSCULPT_BRUSH_TYPE_PINCH => PINCH,
             _ => NO_CHOICE,
         },
-        PaintMode::WeightGPencil if i32::from(b.gpencil_weight_brush_type as u8) == GPWEIGHT_BRUSH_TYPE_DRAW => both,
+        PaintMode::WeightGPencil if i32::from(b.gpencil_weight_brush_type) == GPWEIGHT_BRUSH_TYPE_DRAW => both,
         _ => NO_CHOICE,
     }))
 }

@@ -17,35 +17,35 @@ use dna::UserDef;
 
 /// `eSpace_Type`.
 pub mod space_type {
-    pub const EMPTY: i8 = 0;
-    pub const VIEW3D: i8 = 1;
-    pub const GRAPH: i8 = 2;
-    pub const OUTLINER: i8 = 3;
-    pub const PROPERTIES: i8 = 4;
-    pub const FILE: i8 = 5;
-    pub const IMAGE: i8 = 6;
-    pub const INFO: i8 = 7;
-    pub const SEQ: i8 = 8;
-    pub const TEXT: i8 = 9;
-    pub const ACTION: i8 = 12;
-    pub const NLA: i8 = 13;
-    pub const SCRIPT: i8 = 14;
-    pub const NODE: i8 = 16;
-    pub const CONSOLE: i8 = 18;
-    pub const USERPREF: i8 = 19;
-    pub const CLIP: i8 = 20;
-    pub const TOPBAR: i8 = 21;
-    pub const STATUSBAR: i8 = 22;
-    pub const SPREADSHEET: i8 = 23;
-    pub const PROJECT: i8 = 24;
+    pub const EMPTY: u8 = 0;
+    pub const VIEW3D: u8 = 1;
+    pub const GRAPH: u8 = 2;
+    pub const OUTLINER: u8 = 3;
+    pub const PROPERTIES: u8 = 4;
+    pub const FILE: u8 = 5;
+    pub const IMAGE: u8 = 6;
+    pub const INFO: u8 = 7;
+    pub const SEQ: u8 = 8;
+    pub const TEXT: u8 = 9;
+    pub const ACTION: u8 = 12;
+    pub const NLA: u8 = 13;
+    pub const SCRIPT: u8 = 14;
+    pub const NODE: u8 = 16;
+    pub const CONSOLE: u8 = 18;
+    pub const USERPREF: u8 = 19;
+    pub const CLIP: u8 = 20;
+    pub const TOPBAR: u8 = 21;
+    pub const STATUSBAR: u8 = 22;
+    pub const SPREADSHEET: u8 = 23;
+    pub const PROJECT: u8 = 24;
 }
 
 /// `eSpaceLink_Flag`.
 pub mod link_flag {
     /// Opened over another editor for a moment (a file browser).
-    pub const TYPE_TEMPORARY: i8 = 1 << 0;
+    pub const TYPE_TEMPORARY: u8 = 1 << 0;
     /// The editor to go back to after a temporary one.
-    pub const TYPE_WAS_ACTIVE: i8 = 1 << 1;
+    pub const TYPE_WAS_ACTIVE: u8 = 1 << 1;
 }
 
 /// An editor's own settings: its DNA struct.
@@ -81,9 +81,9 @@ pub enum SpaceData {
 pub struct SpaceLink {
     /// Where its DNA struct is among the program's data, null until it has one.
     pub address: dna::Ptr,
-    pub spacetype: i8,
+    pub spacetype: u8,
     /// [`link_flag`].
-    pub link_flag: i8,
+    pub link_flag: u8,
     /// Its regions while it is not the area's current editor (empty while it is).
     pub regionbase: RegionList,
     pub data: SpaceData,
@@ -91,7 +91,7 @@ pub struct SpaceLink {
 
 impl SpaceLink {
     #[must_use]
-    pub fn new(spacetype: i8, data: SpaceData) -> SpaceLink {
+    pub fn new(spacetype: u8, data: SpaceData) -> SpaceLink {
         SpaceLink { address: dna::Ptr::NULL, spacetype, link_flag: 0, regionbase: RegionList::new(), data }
     }
 
@@ -213,7 +213,7 @@ impl Default for FrameRange {
 /// `SpaceType`.
 #[derive(Clone)]
 pub struct SpaceType {
-    pub spaceid: i8,
+    pub spaceid: u8,
     /// The name of the kind of editor in the interface.
     pub name: &'static str,
     pub create: SpaceCreate,
@@ -235,17 +235,17 @@ impl SpaceTypes {
 
     /// `BKE_spacetype_from_id`.
     #[must_use]
-    pub fn space(&self, spaceid: i8) -> Option<&SpaceType> {
+    pub fn space(&self, spaceid: u8) -> Option<&SpaceType> {
         self.types.iter().find(|t| t.spaceid == spaceid)
     }
 
     /// `BKE_regiontype_from_id`.
     #[must_use]
-    pub fn region(&self, spaceid: i8, regionid: i16) -> Option<&RegionType> {
+    pub fn region(&self, spaceid: u8, regionid: i16) -> Option<&RegionType> {
         self.space(spaceid)?.regiontypes.iter().find(|t| t.regionid == regionid)
     }
 
-    pub fn region_mut(&mut self, spaceid: i8, regionid: i16) -> Option<&mut RegionType> {
+    pub fn region_mut(&mut self, spaceid: u8, regionid: i16) -> Option<&mut RegionType> {
         self.types.iter_mut().find(|t| t.spaceid == spaceid)?.regiontypes.iter_mut().find(|t| t.regionid == regionid)
     }
 

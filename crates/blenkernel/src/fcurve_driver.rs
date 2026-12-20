@@ -40,7 +40,7 @@ pub struct DriverTarget {
     /// `eDriverTarget_TransformChannels`.
     pub trans_chan: i16,
     /// `eDriverTarget_RotationMode`.
-    pub rotation_mode: i8,
+    pub rotation_mode: u8,
     pub flag: i16,
     pub options: i16,
     pub idtype: i32,
@@ -55,7 +55,7 @@ pub struct DriverVar {
     /// The targets its type uses. (The original keeps room for eight.)
     pub targets: Vec<DriverTarget>,
     /// `eDriverVar_Types`.
-    pub kind: i8,
+    pub kind: u8,
     pub flag: i16,
 }
 
@@ -174,7 +174,7 @@ impl DriverContext<'static> {
 }
 
 /// `get_dvar_typeinfo`: how many targets a type of variable has and the flags they start with.
-fn dvar_typeinfo(kind: i8) -> Option<(usize, i16)> {
+fn dvar_typeinfo(kind: u8) -> Option<(usize, i16)> {
     let object = DTAR_FLAG_STRUCT_REF | DTAR_FLAG_ID_OB_ONLY;
     match kind {
         DVAR_TYPE_SINGLE_PROP | DVAR_TYPE_CONTEXT_PROP => Some((1, 0)),
@@ -186,7 +186,7 @@ fn dvar_typeinfo(kind: i8) -> Option<(usize, i16)> {
 
 impl DriverVar {
     /// `driver_change_variable_type`.
-    pub fn change_type(&mut self, kind: i8) {
+    pub fn change_type(&mut self, kind: u8) {
         let Some((num_targets, flag)) = dvar_typeinfo(kind) else { return };
         self.kind = kind;
         self.targets.resize_with(num_targets, DriverTarget::default);
@@ -314,7 +314,7 @@ impl ChannelDriver {
             .iter()
             .map(|(_, v)| DriverVar {
                 name: str_of(&v.name).into_owned(),
-                targets: v.targets.iter().take(usize::try_from(v.num_targets).unwrap_or(0)).map(target).collect(),
+                targets: v.targets.iter().take(usize::from(v.num_targets)).map(target).collect(),
                 kind: v.r#type,
                 flag: v.flag,
             })
@@ -465,7 +465,7 @@ fn quaternion_to_angles(mut quat: Quat, channel: Option<usize>) -> Quat {
 pub fn target_matrix_to_rot_channels(
     mat: &Float4x4,
     auto_order: i32,
-    rotation_mode: i8,
+    rotation_mode: u8,
     channel: Option<usize>,
     angles: bool,
 ) -> Quat {

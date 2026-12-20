@@ -76,7 +76,7 @@ pub struct DrawObject {
     pub local_collections_bits: u16,
     pub color: [f32; 4],
     /// `Object.dt`: how it is drawn at most.
-    pub dt: i8,
+    pub dt: u8,
     /// `OB_VISIBLE_*`: what of the object itself is shown.
     pub visibility: u8,
     /// Who makes the instance, and which it is.
@@ -90,7 +90,7 @@ struct Instancer {
     base_local_view_bits: u16,
     local_collections_bits: u16,
     color: [f32; 4],
-    dt: i8,
+    dt: u8,
 }
 
 /// `DEG_OBJECT_ITER_BEGIN`.

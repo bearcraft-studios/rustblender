@@ -67,19 +67,19 @@ pub struct CurveShape {
     pub bevel_radius: f32,
     /// `bevresol`, and the mode: `CU_BEV_MODE_*`.
     pub bevel_resolution: usize,
-    pub bevel_mode: i8,
+    pub bevel_mode: u8,
     /// There is a bevel object (of any kind).
     pub has_bevel_object: bool,
     /// The places of the bevel's own profile (`bevel_profile->segments`), for `CU_BEV_MODE_CURVE_PROFILE`.
     pub profile: Vec<[f32; 2]>,
     /// `CU_TAPER_RADIUS_*`.
-    pub taper_radius_mode: i8,
+    pub taper_radius_mode: u8,
     /// Where the bevel starts and ends, and what that counts: `CU_BEVFAC_MAP_*`.
     pub factors: [f32; 2],
-    pub factor_mappings: [i8; 2],
+    pub factor_mappings: [u8; 2],
     /// `CU_FILL_SOLVER_*`, `CU_FILL_RULE_*`.
-    pub fill_solver: i8,
-    pub fill_rule: i8,
+    pub fill_solver: u8,
+    pub fill_rule: u8,
     /// The resolutions for rendering; nothing for the splines' own.
     pub render_resolution: [usize; 2],
 }

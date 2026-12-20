@@ -183,7 +183,7 @@ impl ShrinkwrapTree<'_> {
     #[must_use]
     pub fn project_normal(
         &self,
-        options: i8,
+        options: u8,
         vert: Float3,
         dir: Float3,
         transform: &SpaceTransform,
@@ -348,7 +348,7 @@ impl ShrinkwrapTree<'_> {
     pub fn snap_point(
         &self,
         transform: Option<&SpaceTransform>,
-        mode: i8,
+        mode: u8,
         hit: &SurfaceHit,
         goal_dist: f32,
         point: Float3,
@@ -550,7 +550,7 @@ pub(crate) fn constraint_matrix(
             let (no, len) = normalize_v3(space.transform_direction(no));
             let mut hit = None;
             if len >= f32::EPSILON {
-                const CULL_MASK: i8 = CON_SHRINKWRAP_PROJECT_CULL_FRONTFACE | CON_SHRINKWRAP_PROJECT_CULL_BACKFACE;
+                const CULL_MASK: u8 = CON_SHRINKWRAP_PROJECT_CULL_FRONTFACE | CON_SHRINKWRAP_PROJECT_CULL_BACKFACE;
                 let mut cull_mode = d.flag & CULL_MASK;
                 let limit = if d.projLimit == 0.0 { BVH_RAYCAST_DIST_MAX } else { d.projLimit };
                 hit = tree.project_normal(cull_mode, co, no, &transform, limit);

@@ -478,7 +478,7 @@ impl Program {
     fn with_place<T>(
         &self,
         place: &Place,
-        spacetype: i8,
+        spacetype: u8,
         regiontype: i16,
         size: [i32; 2],
         f: impl FnOnce(&regions::Place<'_, '_>) -> T,
@@ -498,7 +498,7 @@ impl Program {
         })
     }
 
-    fn ui(&self, spacetype: i8, regiontype: i16) -> Ui<'_> {
+    fn ui(&self, spacetype: u8, regiontype: i16) -> Ui<'_> {
         Ui {
             user: &self.ctx.user,
             theme: &self.ctx.theme,

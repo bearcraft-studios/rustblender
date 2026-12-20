@@ -21,25 +21,25 @@ pub mod uiflag {
 
 /// `eUserpref_UI_Flag2`.
 pub mod uiflag2 {
-    pub const ALWAYS_SHOW_NUMBER_ARROWS: i8 = 1 << 0;
-    pub const REGION_OVERLAP: i8 = 1 << 1;
-    pub const PANEL_TABS_COMPACT: i8 = 1 << 5;
+    pub const ALWAYS_SHOW_NUMBER_ARROWS: u8 = 1 << 0;
+    pub const REGION_OVERLAP: u8 = 1 << 1;
+    pub const PANEL_TABS_COMPACT: u8 = 1 << 5;
 }
 
 /// `eText_Draw_Options`.
 pub mod text_render {
-    pub const DISABLE_AA: i8 = 1 << 0;
-    pub const HINTING_NONE: i8 = 1 << 1;
-    pub const HINTING_SLIGHT: i8 = 1 << 2;
-    pub const HINTING_FULL: i8 = 1 << 3;
-    pub const RENDER_SUBPIXELAA: i8 = 1 << 4;
+    pub const DISABLE_AA: u8 = 1 << 0;
+    pub const HINTING_NONE: u8 = 1 << 1;
+    pub const HINTING_SLIGHT: u8 = 1 << 2;
+    pub const HINTING_FULL: u8 = 1 << 3;
+    pub const RENDER_SUBPIXELAA: u8 = 1 << 4;
 }
 
 /// `eUserpref_APP_Flag`.
 pub mod app_flag {
-    pub const LOCK_CORNER_SPLIT: i8 = 1 << 0;
-    pub const HIDE_REGION_TOGGLE: i8 = 1 << 1;
-    pub const LOCK_EDGE_RESIZE: i8 = 1 << 2;
+    pub const LOCK_CORNER_SPLIT: u8 = 1 << 0;
+    pub const HIDE_REGION_TOGGLE: u8 = 1 << 1;
+    pub const LOCK_EDGE_RESIZE: u8 = 1 << 2;
 }
 
 /// The factory preferences, as far as the interface's layout reads them (the values Blender

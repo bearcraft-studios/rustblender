@@ -105,8 +105,8 @@ pub(super) fn voronoi_features(main: &mut Main<'_>) {
 /// `do_versions_material_convert_legacy_blend_mode` (2.81.2): the blend modes Additive and Multiply
 /// of EEVEE are made by nodes.
 pub(super) fn blend_modes(main: &mut Main<'_>) {
-    const ADD: i8 = 1;
-    const MULTIPLY: i8 = 2;
+    const ADD: u8 = 1;
+    const MULTIPLY: u8 = 2;
     for ma in main.ids(*b"MA") {
         let Some(m) = main.get::<dna::Material>(ma, 0).filter(|m| matches!(m.blend_method, ADD | MULTIPLY)) else {
             continue;
@@ -130,7 +130,7 @@ pub(super) fn blend_modes(main: &mut Main<'_>) {
             }
             tree.update_is_used(main);
         }
-        main.modify::<dna::Material>(ma, 0, |m| m.blend_method = e::MA_BM_BLEND as i8);
+        main.modify::<dna::Material>(ma, 0, |m| m.blend_method = e::MA_BM_BLEND as u8);
     }
 }
 

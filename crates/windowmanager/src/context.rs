@@ -81,7 +81,7 @@ pub struct Window {
     pub sizey: i32,
     pub native_pixel_size: f32,
     /// `GHOST_TWindowState`.
-    pub windowstate: i8,
+    pub windowstate: u8,
     pub view_layer_name: String,
     /// `workspace_hook`.
     pub workspace: Option<WorkspaceId>,

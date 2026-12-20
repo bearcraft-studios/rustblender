@@ -17,7 +17,7 @@ ANGLES = {"PI": math.pi, "TAU": math.tau, "FRAC_PI_2": math.pi / 2, "FRAC_PI_4":
 
 TYPES = {
     "short": "i16", "int": "i32", "int32_t": "i32", "uint32_t": "u32", "int8_t": "i8", "uint8_t": "u8",
-    "char": "i8", "int16_t": "i16", "uint16_t": "u16", "unsigned int": "u32", "uchar": "u8", "ushort": "u16", "uint": "u32", "unsigned char": "u8", "unsigned short": "u16", "int64_t": "i64",
+    "char": "u8", "int16_t": "i16", "uint16_t": "u16", "unsigned int": "u32", "uchar": "u8", "ushort": "u16", "uint": "u32", "unsigned char": "u8", "unsigned short": "u16", "int64_t": "i64",
 }
 
 HEAD = '''// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.

@@ -43,7 +43,7 @@ pub struct FCurve {
     pub active_keyframe_index: i32,
     pub flag: i16,
     pub extend: i16,
-    pub auto_smoothing: i8,
+    pub auto_smoothing: u8,
     /// The index in the property, for array properties.
     pub array_index: i32,
     /// The property it animates, from the ID on.
@@ -901,7 +901,7 @@ fn eval_keyframes_interpolate(fcu: &FCurve, bezts: &[BezTriple], evaltime: f32) 
     let (amplitude, period, back) = (prevbezt.amplitude, prevbezt.period, prevbezt.back);
     /// The three curves of an easing. Which one "automatic" means depends on the type.
     type Curves = (fn(f32, f32, f32, f32) -> f32, fn(f32, f32, f32, f32) -> f32, fn(f32, f32, f32, f32) -> f32);
-    let ease = |(ease_in, ease_out, ease_in_out): Curves, auto: i8| {
+    let ease = |(ease_in, ease_out, ease_in_out): Curves, auto: u8| {
         let easing = match prevbezt.easing {
             e @ (BEZT_IPO_EASE_IN | BEZT_IPO_EASE_OUT | BEZT_IPO_EASE_IN_OUT) => e,
             _ => auto,
@@ -1078,8 +1078,8 @@ pub fn fcurve_read(r: &IdReader<'_>, f: &dna::FCurve, group: impl FnOnce(Ptr) ->
         grp: if f.grp.is_null() { None } else { group(f.grp) },
         driver: ChannelDriver::read(r, f.driver).map(Box::new),
         modifiers: fmodifiers_read(r, f.modifiers),
-        bezt: if f.bezt.is_null() { Vec::new() } else { r.structs(f.bezt, f.totvert) },
-        fpt: if f.fpt.is_null() { Vec::new() } else { r.structs(f.fpt, f.totvert) },
+        bezt: if f.bezt.is_null() { Vec::new() } else { r.structs(f.bezt, f.totvert.cast_signed()) },
+        fpt: if f.fpt.is_null() { Vec::new() } else { r.structs(f.fpt, f.totvert.cast_signed()) },
         active_keyframe_index: f.active_keyframe_index,
         // Curves that could not be evaluated are given another chance (#32155).
         flag: f.flag & !FCURVE_DISABLED,

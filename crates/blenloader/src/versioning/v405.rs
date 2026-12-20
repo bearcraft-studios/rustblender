@@ -276,7 +276,7 @@ pub(super) fn do_versions_405(main: &mut Main<'_>) {
         sequencer_window_views(main, |v| v.flag |= e::V2D_ZOOM_IGNORE_KEEPOFS as i16);
     }
     if !main.version_file_atleast(405, 66) {
-        each_space::<dna::SpaceSeq>(main, |s| s.draw_flag &= !(e::SEQ_DRAW_UNUSED_0 as i8));
+        each_space::<dna::SpaceSeq>(main, |s| s.draw_flag &= !(e::SEQ_DRAW_UNUSED_0 as u8));
     }
     if !main.version_file_atleast(405, 67) {
         each_scene(main, |s| nodes::escape_braces(&mut s.r.pic));
@@ -428,10 +428,10 @@ pub(super) fn do_versions_405(main: &mut Main<'_>) {
 /// `version_convert_sculpt_planar_brushes`: flatten, fill and scrape brushes become the plane
 /// brush with settings of the same effect.
 pub(super) fn sculpt_planar_brush(b: &mut dna::Brush) {
-    const FLATTEN: i8 = 7;
-    const FILL: i8 = 9;
-    const SCRAPE: i8 = 10;
-    const PLANE: i8 = 33;
+    const FLATTEN: u8 = 7;
+    const FILL: u8 = 9;
+    const SCRAPE: u8 = 10;
+    const PLANE: u8 = 33;
     const BRUSH_INVERT_TO_SCRAPE_FILL: u32 = 1 << 1;
     const BRUSH_ORIGINAL_PLANE: u32 = 1 << 6;
     const BRUSH_ORIGINAL_NORMAL: u32 = 1 << 15;

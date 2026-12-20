@@ -114,13 +114,13 @@ pub fn scroll_mapped(mut s: i16) -> i16 {
 /// `view2d_scroller_size_get` for every scroll bar, shown or not.
 fn scroller_size(u: &UserDef, v2d: &View2D) -> (f32, f32) {
     let min = scroll_min_width(u);
-    let size = |on: bool, handles: bool, alpha: i8| {
+    let size = |on: bool, handles: bool, alpha: u8| {
         if !on {
             return 0.0;
         }
         let full = if handles { scroll_handle_width(u) } else { scroll_width(u) };
         // `char` is unsigned in the original's builds.
-        (full - min) * (f32::from(alpha as u8) / 255.0) + min
+        (full - min) * (f32::from(alpha) / 255.0) + min
     };
     (
         size(v2d.scroll & scroll::VERTICAL != 0, v2d.scroll & scroll::VERTICAL_HANDLES != 0, v2d.alpha_vert),
@@ -251,8 +251,8 @@ pub fn region_reinit(u: &UserDef, v2d: &mut View2D, kind: CommonView, winx: i32,
     v2d.winy = winy as i16;
     masks(u, v2d);
     if do_init {
-        v2d.alpha_hor = -1;
-        v2d.alpha_vert = -1;
+        v2d.alpha_hor = u8::MAX;
+        v2d.alpha_vert = u8::MAX;
     }
     if tot_changed {
         tot_rect_set_resize(u, v2d, winx, winy, !do_init);
@@ -615,6 +615,21 @@ mod tests {
         assert_eq!(aspect_y(&v), 1.0);
         region_reinit(&u, &mut v, CommonView::Header, 200, 26);
         assert_eq!((v.cur.xmin, v.cur.xmax), (0.0, 200.0));
+    }
+
+    #[test]
+    fn scroll_bars_grow_with_their_alpha_up_to_255() {
+        let u = factory();
+        let mut v = View2D::zeroed();
+        v.scroll = scroll::VERTICAL;
+        let mut width = |alpha| {
+            v.alpha_vert = alpha;
+            scroller_size(&u, &v).0
+        };
+        let (min, full) = (scroll_min_width(&u), scroll_width(&u));
+        assert!(min < full);
+        assert_eq!((width(0), width(255)), (min, full));
+        assert_eq!(width(200), (full - min) * (200.0 / 255.0) + min);
     }
 
     #[test]

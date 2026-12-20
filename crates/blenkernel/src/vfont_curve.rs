@@ -20,25 +20,25 @@ use std::rc::Rc;
 type Float2 = [f32; 2];
 
 // `eCharInfoFlag`.
-pub const CHINFO_BOLD: i8 = 1 << 0;
-pub const CHINFO_ITALIC: i8 = 1 << 1;
-pub const CHINFO_UNDERLINE: i8 = 1 << 2;
-pub const CHINFO_SMALLCAPS: i8 = 1 << 4;
+pub const CHINFO_BOLD: u8 = 1 << 0;
+pub const CHINFO_ITALIC: u8 = 1 << 1;
+pub const CHINFO_UNDERLINE: u8 = 1 << 2;
+pub const CHINFO_SMALLCAPS: u8 = 1 << 4;
 
 // `eCurveSpaceMode`.
-const ALIGN_X_MIDDLE: i8 = 1;
-const ALIGN_X_RIGHT: i8 = 2;
-const ALIGN_X_JUSTIFY: i8 = 3;
-const ALIGN_X_FLUSH: i8 = 4;
+const ALIGN_X_MIDDLE: u8 = 1;
+const ALIGN_X_RIGHT: u8 = 2;
+const ALIGN_X_JUSTIFY: u8 = 3;
+const ALIGN_X_FLUSH: u8 = 4;
 // `eCurveAlignY`.
-const ALIGN_Y_TOP_BASELINE: i8 = 0;
-const ALIGN_Y_TOP: i8 = 1;
-const ALIGN_Y_CENTER: i8 = 2;
-const ALIGN_Y_BOTTOM_BASELINE: i8 = 3;
-const ALIGN_Y_BOTTOM: i8 = 4;
+const ALIGN_Y_TOP_BASELINE: u8 = 0;
+const ALIGN_Y_TOP: u8 = 1;
+const ALIGN_Y_CENTER: u8 = 2;
+const ALIGN_Y_BOTTOM_BASELINE: u8 = 3;
+const ALIGN_Y_BOTTOM: u8 = 4;
 // `eCurveOverflow`.
-const OVERFLOW_SCALE: i8 = 1;
-const OVERFLOW_TRUNCATE: i8 = 2;
+const OVERFLOW_SCALE: u8 = 1;
+const OVERFLOW_TRUNCATE: u8 = 2;
 
 const NEWLINE: u32 = '\n' as u32;
 const TAB: u32 = '\t' as u32;
@@ -561,7 +561,7 @@ fn align_x(text: &Text<'_>, places: &mut [CharPlace], lines: &mut [Line], margin
 }
 
 /// The vertical alignment: how far all lines go up, in a box as high as `box_height` or in none.
-fn rise(align: i8, metrics: &Metrics, lines: i32, linedist: f32, box_height: Option<f32>) -> f32 {
+fn rise(align: u8, metrics: &Metrics, lines: i32, linedist: f32, box_height: Option<f32>) -> f32 {
     // Lines start one below a box's top.
     const ORIGIN: f32 = 1.0;
     let below = (lines - 1) as f32 * linedist;

@@ -528,7 +528,7 @@ fn old_meshes_keep_their_geometry() {
             let mut offsets: Vec<i32> = polys.iter().map(|p| p.loopstart).collect();
             offsets.push(m.corners_num);
             let flat: Vec<bool> = polys.iter().map(|p| p.flag_legacy & 1 == 0).collect();
-            let corners: (Vec<i32>, Vec<i32>) = loops.iter().map(|l| (l.v, l.e)).unzip();
+            let corners: (Vec<u32>, Vec<u32>) = loops.iter().map(|l| (l.v, l.e)).unzip();
             before.push((co, ev, offsets, corners, flat));
         }
         assert_eq!(before.len(), 5, "{tag}");

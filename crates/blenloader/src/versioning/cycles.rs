@@ -141,7 +141,7 @@ pub(super) fn do_versions_cycles(main: &mut Main<'_>) {
                 // Set as a custom property: a switch.
                 if let Some(p) = find(main, g, "use_square_samples") {
                     main.modify::<IDProperty>(p, 0, |p| {
-                        p.r#type = e::IDP_BOOLEAN as i8;
+                        p.r#type = e::IDP_BOOLEAN as u8;
                         p.flag &= !(e::IDP_FLAG_STATIC_TYPE as i16);
                         p.data.val = 0;
                         p.ui_data = Ptr::NULL;

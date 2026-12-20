@@ -53,9 +53,9 @@ pub(super) fn do_versions_401(main: &mut Main<'_>) {
             main.modify::<dna::Material>(ma, 0, |m| {
                 let on = if eevee { i32::from(m.blend_shadow) != e::MA_BS_SOLID } else { shadows };
                 if on {
-                    m.blend_flag |= e::MA_BL_TRANSPARENT_SHADOW as i8;
+                    m.blend_flag |= e::MA_BL_TRANSPARENT_SHADOW as u8;
                 } else {
-                    m.blend_flag &= !(e::MA_BL_TRANSPARENT_SHADOW as i8);
+                    m.blend_flag &= !(e::MA_BL_TRANSPARENT_SHADOW as u8);
                 }
             });
         }
@@ -72,11 +72,11 @@ pub(super) fn do_versions_401(main: &mut Main<'_>) {
             }
         });
         for ma in main.ids(*b"MA") {
-            const MA_BM_BLEND: i8 = 5;
+            const MA_BM_BLEND: u8 = 5;
             main.modify::<dna::Material>(ma, 0, |m| {
                 if m.surface_render_method == 0 {
                     // `MA_SURFACE_METHOD_FORWARD` or `MA_SURFACE_METHOD_DEFERRED`.
-                    m.surface_render_method = i8::from(m.blend_method == MA_BM_BLEND);
+                    m.surface_render_method = u8::from(m.blend_method == MA_BM_BLEND);
                 }
             });
         }

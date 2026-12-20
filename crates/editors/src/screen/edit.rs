@@ -391,7 +391,7 @@ fn add_space(area: &mut ScrArea, mut link: SpaceLink) {
 fn global_area_refresh(
     ctx: &mut Context,
     win: WindowId,
-    spacetype: i8,
+    spacetype: u8,
     align: GlobalAlign,
     rect: rcti,
     height: i16,
@@ -700,7 +700,7 @@ fn sync_header_sides(area: &mut ScrArea, src: HeaderSides) {
 
 /// `ED_area_newspace`: shows another kind of editor in an area, the one it showed before when
 /// there is one.
-pub fn area_newspace(ctx: &mut Context, win: WindowId, area: AreaRef, spacetype: i8) {
+pub fn area_newspace(ctx: &mut Context, win: WindowId, area: AreaRef, spacetype: u8) {
     let Some(create) = ctx.types.space(spacetype).map(|t| t.create) else { return };
     let user = ctx.user;
     let frames = ctx.windows.get(win).map(|w| w.scene.frames).unwrap_or_default();
@@ -757,7 +757,7 @@ pub fn area_prevspace(ctx: &mut Context, win: WindowId, area: AreaRef) -> bool {
     let Some(a) = ctx.area(win, area) else { return false };
     // `area_get_prevspace`: one open for a moment, else the one marked as last active, else the next.
     let rest = || a.spacedata.iter_ids().skip(1);
-    let marked = |flag: i8| rest().find(|(_, s)| s.link_flag & flag != 0);
+    let marked = |flag: u8| rest().find(|(_, s)| s.link_flag & flag != 0);
     let prev =
         marked(link_flag::TYPE_TEMPORARY).or_else(|| marked(link_flag::TYPE_WAS_ACTIVE)).or_else(|| rest().next());
     let (Some(current), Some(spacetype)) = (a.spacedata.first_id(), prev.map(|(_, s)| s.spacetype)) else {
@@ -806,7 +806,7 @@ mod restore {
 }
 
 /// `V3D_GIZMO_HIDE_NAVIGATE` and its like in the other editors.
-const GIZMO_HIDE_NAVIGATE: i8 = 1 << 1;
+const GIZMO_HIDE_NAVIGATE: u8 = 1 << 1;
 /// `V3D_OVERLAY_HIDE_TEXT`.
 const OVERLAY_HIDE_TEXT: i32 = 1 << 5;
 /// `V3D_OVERLAY_STATS`.
@@ -829,7 +829,7 @@ fn hidden_in_full(regiontype: i16) -> bool {
 
 /// Hides what an editor draws over its contents; says what to show again later.
 fn hide_overlays(area: &mut ScrArea) -> i16 {
-    let gizmo = |flag: &mut i8| {
+    let gizmo = |flag: &mut u8| {
         if *flag & GIZMO_HIDE_NAVIGATE == 0 {
             *flag |= GIZMO_HIDE_NAVIGATE;
             restore::GIZMO_NAVIGATE
@@ -860,7 +860,7 @@ fn hide_overlays(area: &mut ScrArea) -> i16 {
 /// Puts back what [`hide_overlays`] hid.
 fn show_overlays(area: &mut ScrArea, flag: i16) {
     let set = |on: bool, bits: i32, value: &mut i32| if on { *value |= bits } else { *value &= !bits };
-    let gizmo = |value: &mut i8| {
+    let gizmo = |value: &mut u8| {
         if flag & restore::GIZMO_NAVIGATE != 0 {
             *value &= !GIZMO_HIDE_NAVIGATE;
         } else {
@@ -1065,12 +1065,12 @@ pub fn region_quadview(ctx: &mut Context, win: WindowId, area: AreaRef, region: 
 }
 
 /// `RV3D_VIEWLOCK_INIT`.
-const VIEWLOCK_INIT: i8 = 1 << 7;
+const VIEWLOCK_INIT: u8 = 1 << 7;
 /// `RV3D_LOCK_ROTATION`.
-const LOCK_ROTATION: i8 = 1 << 0;
+const LOCK_ROTATION: u8 = 1 << 0;
 /// `RV3D_VIEW_FRONT`, `RV3D_VIEW_TOP` and `RV3D_VIEW_RIGHT`, as `ED_view3d_lock_view_from_index`
 /// hands them out, with their rotations.
-const QUAD_VIEWS: [(i8, [f32; 4]); 3] = [
+const QUAD_VIEWS: [(u8, [f32; 4]); 3] = [
     (1, [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0]),
     (5, [1.0, 0.0, 0.0, 0.0]),
     (4, [0.5, -0.5, -0.5, -0.5]),

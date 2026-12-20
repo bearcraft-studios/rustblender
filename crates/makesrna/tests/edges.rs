@@ -322,3 +322,28 @@ fn a_texture_without_nodes_tells_that_they_are_missing() {
     assert!(matches!(rna.property_update(&texture, property), Err(RnaError::NotPorted(_))));
     assert_eq!(rna.dna::<dna::Tex>(&texture).unwrap().r#type, 0);
 }
+
+/// A `char` with its highest bit set is a positive number, also where a setter changes other bits of it.
+#[test]
+fn chars_above_127_are_read_and_written_as_positive_numbers() {
+    let mut data = load("v503_everything");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let first = |rna: &Rna, code: [u8; 2]| {
+        let at = rna.main().unwrap().ids(code)[0];
+        rna.id_pointer_create(at).unwrap()
+    };
+    let scene = first(&rna, *b"SC");
+    rna.id_mut::<dna::Scene>(&scene).unwrap().r.im_format.quality = 200;
+    let render = rna.pointer_get(&scene, prop(&rna, &scene, "render")).unwrap();
+    let settings = rna.pointer_get(&render, prop(&rna, &render, "image_settings")).unwrap();
+    assert_eq!(rna.int_get(&settings, prop(&rna, &settings, "quality")).unwrap(), 200);
+
+    let material = first(&rna, *b"MA");
+    let shadow = prop(&rna, &material, "use_transparent_shadow");
+    let flag = makesrna::consts::MA_BL_TRANSPARENT_SHADOW as u8;
+    rna.id_mut::<dna::Material>(&material).unwrap().blend_flag = 0x80;
+    for (on, wanted) in [(true, 0x80 | flag), (false, 0x80)] {
+        rna.boolean_set(&material, shadow, on).unwrap();
+        assert_eq!(rna.id::<dna::Material>(&material).unwrap().blend_flag, wanted);
+    }
+}

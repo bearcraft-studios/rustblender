@@ -62,7 +62,7 @@ impl Number {
         })
     }
 
-    fn of_idprop(kind: i8) -> Option<Number> {
+    fn of_idprop(kind: u8) -> Option<Number> {
         Some(match kind {
             IDP_FLOAT => Number::F32,
             IDP_DOUBLE => Number::F64,

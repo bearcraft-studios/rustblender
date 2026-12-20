@@ -41,9 +41,9 @@ const CD_PROP_BOOL: i32 = 50;
 const CD_FLAG_COLOR_ACTIVE: i32 = 1 << 5;
 const CD_FLAG_COLOR_RENDER: i32 = 1 << 6;
 /// `ME_CDFLAG_VERT_BWEIGHT`, `ME_CDFLAG_EDGE_BWEIGHT`, `ME_CDFLAG_EDGE_CREASE` (`Mesh::cd_flag`).
-const ME_CDFLAG_VERT_BWEIGHT: i8 = 1 << 0;
-const ME_CDFLAG_EDGE_BWEIGHT: i8 = 1 << 1;
-const ME_CDFLAG_EDGE_CREASE: i8 = 1 << 2;
+const ME_CDFLAG_VERT_BWEIGHT: u8 = 1 << 0;
+const ME_CDFLAG_EDGE_BWEIGHT: u8 = 1 << 1;
+const ME_CDFLAG_EDGE_CREASE: u8 = 1 << 2;
 /// Flags of `MVert`, `MEdge` and `MPoly`.
 const SELECT: i32 = 1 << 0;
 const ME_SEAM: i32 = 1 << 2;
@@ -262,7 +262,7 @@ pub(super) fn legacy_to_struct_of_arrays(main: &mut Main<'_>, me: usize) {
         e.add_flag(main, FACE, "sharp_face", faces().map(|p| i32::from(p.flag_legacy) & ME_SMOOTH == 0));
     }
     // `BKE_mesh_legacy_bevel_weight_to_layers`, with `char` unsigned as the original is built.
-    let weight = |b: i8| (f32::from(b.cast_unsigned()) / 255.0).to_le_bytes();
+    let weight = |b: u8| (f32::from(b) / 255.0).to_le_bytes();
     if let Some(v) = verts.as_ref().filter(|_| !e.has_layer(POINT, CD_BWEIGHT))
         && e.mesh.cd_flag & ME_CDFLAG_VERT_BWEIGHT != 0
     {
@@ -321,7 +321,7 @@ pub(super) fn legacy_to_struct_of_arrays(main: &mut Main<'_>, me: usize) {
     if let Some(v) = e.structs::<dna::MEdge>(main, EDGE, CD_MEDGE)
         && !e.has_named(EDGE, CD_PROP_INT32_2D, ".edge_verts")
     {
-        let data = main.add_raw(me, v.iter().flat_map(|v| [v.v1, v.v2]).flat_map(i32::to_le_bytes).collect());
+        let data = main.add_raw(me, v.iter().flat_map(|v| [v.v1, v.v2]).flat_map(u32::to_le_bytes).collect());
         e.add_layer(EDGE, CD_PROP_INT32_2D, ".edge_verts", data);
         e.free_layers(main, EDGE, CD_MEDGE);
         e.mesh.medge = Ptr::NULL;

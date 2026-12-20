@@ -9,7 +9,7 @@ use super::v405::sculpt_planar_brush;
 use super::v501::brush_flags_to_stroke_method;
 use crate::bmain::Main;
 
-fn brush(flag: u32, sculpt_brush_type: i8) -> dna::Brush {
+fn brush(flag: u32, sculpt_brush_type: u8) -> dna::Brush {
     let mut b: dna::Brush = bytemuck::Zeroable::zeroed();
     b.flag = flag;
     b.sculpt_brush_type = sculpt_brush_type;
@@ -202,7 +202,7 @@ fn chars_above_127_stay_positive() {
         let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
         for tree in nodes::all_trees(&main) {
             for node in tree.nodes_of(&main, e::CMP_NODE_GLARE) {
-                if tree.with_storage::<dna::NodeGlare>(&mut main, node, |g| g.streaks = 200u8.cast_signed()) {
+                if tree.with_storage::<dna::NodeGlare>(&mut main, node, |g| g.streaks = 200) {
                     changed.push(tree.node(&main, node).unwrap().name);
                 }
             }

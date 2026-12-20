@@ -224,7 +224,7 @@ pub fn insert_keyframes(
     channel_group: Option<&str>,
     rna_paths: &[RnaPath<'_>],
     frame: f32,
-    key_type: i8,
+    key_type: u8,
     flag: i16,
     preferences: &KeyingPreferences,
 ) -> CombinedKeyingResult {

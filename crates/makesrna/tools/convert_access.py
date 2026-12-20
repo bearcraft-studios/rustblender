@@ -23,11 +23,25 @@ DECL = re.compile(r"^(?:const )?(\w+) \*\s*(\w+) = (?:" + CAST + r"|ptr->data_as
 # The data a pointer member of the last declared one points at.
 DECL2 = re.compile(r"^(?:const )?(\w+) \*\s*(\w+) = (?:(?:static_cast|reinterpret_cast|id_cast)<(?:const )?(\w+) \*>\(\s*)?(\w+)->([\w.]+)\)?$")
 RUST_WORDS = {"type", "use", "ref", "mod", "loop", "move", "in", "match", "final", "box"}
-INTS = {"char", "uchar", "int8_t", "short", "ushort", "int", "int64_t", "uint64_t"}
+INTS = {"char", "uchar", "int8_t", "short", "ushort", "int", "uint", "int64_t", "uint64_t"}
 
 
 class Cant(Exception):
     pass
+
+
+def unsigned_members():
+    """The members declared `unsigned`, which the SDNA drops, as (struct, member)."""
+    out, struct = {}, None
+    for line in open(os.path.join(HERE, "../../dna/src/generated.rs"), encoding="utf-8"):
+        if m := re.match(r"pub (?:struct|union) (\w+)", line):
+            struct = m[1]
+        elif m := re.match(r" +pub (?:r#)?(\w+): \[*(u16|u32)\b", line):
+            out[struct, m[1]] = {"u16": "ushort", "u32": "uint"}[m[2]]
+    return out
+
+
+UNSIGNED = unsigned_members()
 
 
 def functions(path):
@@ -77,6 +91,8 @@ class Body:
                 if mname == name:
                     ids = [int(x) for x in re.findall(r"\[(\d+)\]", full)]
                     field = "r#" + e[3] if e[3] in RUST_WORDS else e[3]
+                    if mty in ("short", "int") and not mptr:
+                        mty = UNSIGNED.get((ty, e[3]), mty)
                     return f"{p}.{field}", mty, mptr, ids
             raise Cant(f"{ty}.{e[3]} is not in DNA")
         raise Cant(f"place {e[0]}")
@@ -100,9 +116,9 @@ class Body:
             return p if ty == "float" else f"f32::from({p})" if ty == "short" else f"{p} as f32"
         if ty in ("float", "double"):
             raise Cant("a float as a whole number")
-        # `char` is unsigned in the original.
-        return p if ty == "int" else f"i32::from({p} as u8)" if ty == "char" else \
-            f"i32::from({p})" if ty in ("short", "ushort", "uchar", "int8_t") else f"{p} as i32"
+        # `char` is unsigned in the original, and `u8` in the Rust structs.
+        return p if ty == "int" else f"{p}.cast_signed()" if ty == "uint" else \
+            f"i32::from({p})" if ty in ("short", "ushort", "char", "uchar", "int8_t") else f"{p} as i32"
 
     def through(self, m):
         """Declares the data behind a pointer (DECL2)."""
@@ -280,8 +296,8 @@ class Body:
         if ty not in INTS:
             raise Cant(f"stores {ty}")
         t = text_of("i32")
-        rust = {"char": "i8", "uchar": "u8", "int8_t": "i8", "short": "i16", "ushort": "u16", "int": None,
-                "int64_t": "i64", "uint64_t": "u64"}[ty]
+        rust = {"char": "u8", "uchar": "u8", "int8_t": "i8", "short": "i16", "ushort": "u16", "int": None,
+                "uint": "u32", "int64_t": "i64", "uint64_t": "u64"}[ty]
         return f"{p} = {t};" if rust is None else f"{p} = {self.wrap(t)} as {rust};"
 
     def statement(self, s):

@@ -680,7 +680,7 @@ impl NodeBuilder<'_> {
         }
         let Some(driver) = data.one::<dna::ChannelDriver>(fcu.driver) else { return };
         for (_, var) in data.list::<dna::DriverVar>(driver.variables) {
-            for target in var.targets.iter().take(usize::try_from(var.num_targets).unwrap_or(0)) {
+            for target in var.targets.iter().take(usize::from(var.num_targets)) {
                 let Some(prop) = driver_target(self.main, self.graph, var, target) else { continue };
                 self.build_id(prop.owner, false);
                 let path = data.string(target.rna_path);

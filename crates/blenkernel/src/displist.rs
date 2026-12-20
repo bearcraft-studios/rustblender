@@ -315,8 +315,8 @@ fn fill_cdt_group(group: &[&DispList], flip_normal: bool, output: CdtOutput) -> 
 /// How outlines are filled.
 #[derive(Clone, Copy)]
 struct Filling {
-    solver: i8,
-    rule: i8,
+    solver: u8,
+    rule: u8,
 }
 
 impl Filling {
@@ -515,7 +515,7 @@ fn bevel_range(cu: &Curve, list: &BevList, nu: &Nurb) -> BevelRange {
         return BevelRange { start: 0, steps: nr, first_blend: 1.0, last_blend: 1.0 };
     }
     let length = list.segments.iter().fold(0.0f32, |sum, s| sum + s.0);
-    let place = |fac: f32, mapping: i8| match mapping {
+    let place = |fac: f32, mapping: u8| match mapping {
         CU_BEVFAC_MAP_SEGMENT => segment_mapping(list, fac, length),
         CU_BEVFAC_MAP_SPLINE => spline_mapping(list, fac, length),
         _ => {

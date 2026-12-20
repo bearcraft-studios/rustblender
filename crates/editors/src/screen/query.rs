@@ -27,7 +27,7 @@ use windowmanager::userdef::{UserDef, unit};
 
 /// `ED_region_panel_category_gutter_calc_rect`: the strip with the category tabs.
 #[must_use]
-pub fn panel_category_gutter(u: &UserDef, types: &SpaceTypes, spacetype: i8, region: &ARegion) -> Option<rcti> {
+pub fn panel_category_gutter(u: &UserDef, types: &SpaceTypes, spacetype: u8, region: &ARegion) -> Option<rcti> {
     let art = types.region(spacetype, region.regiontype)?;
     if !panel_category_tabs_is_visible(art, region) {
         return None;
@@ -67,7 +67,7 @@ fn contents_at_y(region: &ARegion, y: i32, margin: i32) -> bool {
 /// `ED_region_contains_xy`: the pointer is on the region. One that overlaps others only counts
 /// where it has contents; its empty parts let the region below have the event.
 #[must_use]
-pub fn region_contains_xy(u: &UserDef, types: &SpaceTypes, spacetype: i8, region: &ARegion, xy: [i32; 2]) -> bool {
+pub fn region_contains_xy(u: &UserDef, types: &SpaceTypes, spacetype: u8, region: &ARegion, xy: [i32; 2]) -> bool {
     if !rct::isect_pt(&region.winrct, xy) {
         return false;
     }
@@ -281,7 +281,7 @@ pub fn azones_update(u: &UserDef, area: &mut ScrArea, xy: [i32; 2]) -> bool {
                 };
                 az.alpha = f32::from(alpha) / 255.0;
                 let target = if horizontal { &mut r.v2d.alpha_hor } else { &mut r.v2d.alpha_vert };
-                *target = alpha as i8;
+                *target = alpha;
                 r.tag_redraw_no_rebuild();
             }
             _ => {}

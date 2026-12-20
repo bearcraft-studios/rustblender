@@ -89,7 +89,7 @@ fn step(ctx: &mut Context, win: WindowId, s: &[Value]) -> bool {
         }
         "type" => {
             let a = area_at(ctx, win, arg(s, 1));
-            edit::area_newspace(ctx, win, AreaRef::Screen(a), arg(s, 2) as i8);
+            edit::area_newspace(ctx, win, AreaRef::Screen(a), arg(s, 2) as u8);
         }
         "toggle" | "flip" | "region_size" => {
             let a = AreaRef::Screen(area_at(ctx, win, arg(s, 1)));

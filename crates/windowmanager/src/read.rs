@@ -148,7 +148,7 @@ fn asset_shelf(file: &BlendFile, scope: u32, ptr: Ptr) -> AssetShelfRegion {
 
 /// `direct_link_region` for a region list, without the regions this version has no type for
 /// (`regions_remove_invalid`).
-fn regions(file: &BlendFile, scope: u32, first: Ptr, spacetype: i8, types: &SpaceTypes) -> RegionList {
+fn regions(file: &BlendFile, scope: u32, first: Ptr, spacetype: u8, types: &SpaceTypes) -> RegionList {
     let mut out = RegionList::new();
     for (b, r) in list::<dna::ARegion>(file, scope, first) {
         if types.region(spacetype, r.regiontype).is_none() {
@@ -161,8 +161,8 @@ fn regions(file: &BlendFile, scope: u32, first: Ptr, spacetype: i8, types: &Spac
         region.v2d.sms = Ptr::NULL;
         region.v2d.smooth_timer = Ptr::NULL;
         // Scroll bars are visible at first (255 in a `char`).
-        region.v2d.alpha_hor = -1;
-        region.v2d.alpha_vert = -1;
+        region.v2d.alpha_hor = u8::MAX;
+        region.v2d.alpha_vert = u8::MAX;
         region.winrct = r.winrct;
         region.winx = r.winx;
         region.winy = r.winy;

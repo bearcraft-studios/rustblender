@@ -111,7 +111,7 @@ fn for_each_strip<'d>(data: &'d IdData, strips: ListBase, f: &mut impl FnMut(&'d
 pub(crate) fn driver_depends_on_time(data: &IdData, driver: &ChannelDriver) -> bool {
     expression_depends_on_time(data, driver)
         || data.list::<DriverVar>(driver.variables).any(|(_, v)| {
-            let targets = v.targets.iter().take(usize::try_from(v.num_targets).unwrap_or(0));
+            let targets = v.targets.iter().take(usize::from(v.num_targets));
             targets.into_iter().any(|t| {
                 let is_scene = if i32::from(v.r#type) == DVAR_TYPE_CONTEXT_PROP
                     && t.context_property == DTAR_CONTEXT_PROPERTY_ACTIVE_SCENE

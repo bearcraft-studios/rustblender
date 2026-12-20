@@ -35,7 +35,7 @@ use std::sync::{Arc, OnceLock};
 /// `CD_MDEFORMVERT`.
 const CD_MDEFORMVERT: i64 = 2;
 /// `OB_SHAPE_LOCK`.
-const OB_SHAPE_LOCK: i8 = 1 << 0;
+const OB_SHAPE_LOCK: u8 = 1 << 0;
 
 /// The weights of a mesh's vertices in its vertex groups (`MDeformVert`), in one list.
 #[derive(Clone, Default)]
@@ -79,7 +79,7 @@ impl DeformVerts {
 /// `BKE_defvert_find_index`: the weight of a vertex in a group.
 #[must_use]
 pub fn defvert_find(weights: &[MDeformWeight], group: i32) -> Option<f32> {
-    weights.iter().find(|w| w.def_nr == group).map(|w| w.weight)
+    weights.iter().find(|w| w.def_nr == group.cast_unsigned()).map(|w| w.weight)
 }
 
 /// A mesh that other objects read from. **Until modifiers:** it is as it is in the file.

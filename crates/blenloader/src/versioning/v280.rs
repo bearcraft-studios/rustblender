@@ -133,7 +133,7 @@ fn do_versions_281(main: &mut Main<'_>) {
     if !main.version_file_atleast(281, 3) {
         v300::regions_in::<dna::SpaceText>(main, e::RGN_TYPE_UI, |r| r.alignment = e::RGN_ALIGN_RIGHT as i16);
         each_space::<dna::SpaceOutliner>(main, |s| {
-            s.sync_select_dirty |= e::WM_OUTLINER_SYNC_SELECT_FROM_ALL as i8;
+            s.sync_select_dirty |= e::WM_OUTLINER_SYNC_SELECT_FROM_ALL as u8;
             s.flag |= e::SO_SYNC_SELECT as i16;
         });
         for me in main.ids(*b"ME") {
@@ -215,7 +215,7 @@ fn do_versions_281(main: &mut Main<'_>) {
         if !main.file_has("LayerCollection", "local_collections_bits") {
             for sc in main.ids(*b"SC") {
                 for b in main.scope(sc) {
-                    main.modify::<dna::LayerCollection>(b, 0, |l| l.local_collections_bits = -1);
+                    main.modify::<dna::LayerCollection>(b, 0, |l| l.local_collections_bits = u16::MAX);
                 }
             }
         }
@@ -372,7 +372,7 @@ fn do_versions_282_283(main: &mut Main<'_>) {
                     let s = &mut w.xr.session_settings;
                     let view = dna::View3D::dna_default();
                     s.shading = view.shading;
-                    s.draw_flags = (e::V3D_OFSDRAW_SHOW_GRIDFLOOR | e::V3D_OFSDRAW_SHOW_ANNOTATION) as i8;
+                    s.draw_flags = (e::V3D_OFSDRAW_SHOW_GRIDFLOOR | e::V3D_OFSDRAW_SHOW_ANNOTATION) as u8;
                     (s.clip_start, s.clip_end) = (view.clip_start, view.clip_end);
                     s.flag = e::XR_SESSION_USE_POSITION_TRACKING;
                 });
@@ -454,7 +454,7 @@ fn cache_constraints(main: &mut Main<'_>, space: i32) {
         for c in main.list(ob, o.constraints.first_) {
             main.modify::<dna::bConstraint>(c, 0, |c| {
                 if i32::from(c.r#type) == e::CONSTRAINT_TYPE_TRANSFORM_CACHE {
-                    c.ownspace = space as i8;
+                    c.ownspace = space as u8;
                 }
             });
         }
@@ -482,7 +482,7 @@ fn file_browser_regions(main: &mut Main<'_>) {
         }
         if let Some(b) = main.resolve(sr, file.params) {
             main.modify::<dna::FileSelectParams>(b, 0, |p| {
-                p.details_flags |= (e::FILE_DETAILS_SIZE | e::FILE_DETAILS_DATETIME) as i8;
+                p.details_flags |= (e::FILE_DETAILS_SIZE | e::FILE_DETAILS_DATETIME) as u8;
             });
         }
     });
@@ -560,7 +560,7 @@ fn line_profile(main: &mut Main<'_>, owner: usize) -> Ptr {
     let point = |x: f32, y: f32| {
         let mut p = dna::CurveProfilePoint::zeroed();
         (p.x, p.y) = (x, y);
-        (p.h1, p.h2) = (e::HD_AUTO as i8, e::HD_AUTO as i8);
+        (p.h1, p.h2) = (e::HD_AUTO as u8, e::HD_AUTO as u8);
         p.profile = profile;
         p
     };

@@ -59,7 +59,7 @@ pub struct AreaEnv<'a> {
 
 /// `ED_region_is_overlap`: the region is drawn over the main one.
 #[must_use]
-pub fn region_is_overlap(u: &UserDef, theme: &bTheme, spacetype: i8, regiontype: i16) -> bool {
+pub fn region_is_overlap(u: &UserDef, theme: &bTheme, spacetype: u8, regiontype: i16) -> bool {
     if regiontype == rgn::HUD {
         return true;
     }
@@ -529,7 +529,7 @@ fn area_azone_init(u: &UserDef, screen: &ScreenInfo, area: &mut ScrArea) {
 }
 
 /// `region_azone_edge`: the zone along a region's edge, to resize it.
-fn region_azone_edge(u: &UserDef, theme: &bTheme, spacetype: i8, region: &ARegion, edge: AzEdge) -> [f32; 4] {
+fn region_azone_edge(u: &UserDef, theme: &bTheme, spacetype: u8, region: &ARegion, edge: AzEdge) -> [f32; 4] {
     let narrow = rgn::is_header_any(region.regiontype);
     let transparent =
         !narrow && region.overlap && theme::color(u, theme, spacetype, region.regiontype, ThemeColor::Back)[3] < 50;

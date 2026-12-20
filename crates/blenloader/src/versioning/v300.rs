@@ -199,7 +199,7 @@ fn do_versions_300_0(main: &mut Main<'_>) {
             each_asset_params(main, true, |p| default_library(&mut p.asset_library_ref));
         }
         each_tool_settings(main, |t| {
-            t.gpencil_v2d_align = (e::GP_PROJECT_VIEWSPACE | e::GP_PROJECT_CURSOR) as i8;
+            t.gpencil_v2d_align = (e::GP_PROJECT_VIEWSPACE | e::GP_PROJECT_CURSOR) as u8;
         });
     }
     if !main.version_file_atleast(300, 14) {
@@ -363,7 +363,7 @@ fn do_versions_300_0(main: &mut Main<'_>) {
                 s.base_scale = 1.0;
                 s.draw_flags |= (e::V3D_OFSDRAW_SHOW_SELECTION
                     | e::V3D_OFSDRAW_XR_SHOW_CONTROLLERS
-                    | e::V3D_OFSDRAW_XR_SHOW_CUSTOM_OVERLAYS) as i8;
+                    | e::V3D_OFSDRAW_XR_SHOW_CUSTOM_OVERLAYS) as u8;
             });
         }
     }
@@ -518,8 +518,8 @@ fn do_versions_301_303(main: &mut Main<'_>) {
         each_space::<dna::SpaceClip>(main, |s| s.mask_info.blend_factor = 1.0);
     }
     if !main.version_file_atleast(303, 3) {
-        each_space::<dna::SpaceClip>(main, |s| s.mask_info.draw_flag |= e::MASK_DRAWFLAG_SPLINE as i8);
-        each_space::<dna::SpaceImage>(main, |s| s.mask_info.draw_flag |= e::MASK_DRAWFLAG_SPLINE as i8);
+        each_space::<dna::SpaceClip>(main, |s| s.mask_info.draw_flag |= e::MASK_DRAWFLAG_SPLINE as u8);
+        each_space::<dna::SpaceImage>(main, |s| s.mask_info.draw_flag |= e::MASK_DRAWFLAG_SPLINE as u8);
         each_tool_settings(main, |t| {
             if t.snap_face_nearest_steps == 0 {
                 t.snap_face_nearest_steps = 1;
@@ -885,7 +885,7 @@ fn driver_targets_of(main: &Main<'_>, owner: usize, curve: &dna::FCurve) -> Vec<
     let mut out = Vec::new();
     for v in driver.map(|d| main.list(owner, d.variables.first_)).unwrap_or_default() {
         let Some(var) = main.get::<dna::DriverVar>(v, 0) else { continue };
-        for (k, t) in var.targets.iter().enumerate().take(usize::try_from(var.num_targets).unwrap_or(0)) {
+        for (k, t) in var.targets.iter().enumerate().take(usize::from(var.num_targets)) {
             if let Some(p) = main.resolve(owner, t.rna_path) {
                 out.push((v, p, k));
             }
@@ -924,7 +924,7 @@ fn surface_deform_vertices(main: &mut Main<'_>) {
             let Some(verts) = main.resolve(ob, m.verts).filter(|_| m.bind_verts_num != 0) else { continue };
             main.modify::<dna::SurfaceDeformModifierData>(md, 0, |m| m.mesh_verts_num = m.bind_verts_num);
             for i in 0..usize::try_from(m.bind_verts_num).unwrap_or(0) {
-                main.modify::<dna::SDefVert>(verts, i, |v| v.vertex_idx = i as i32);
+                main.modify::<dna::SDefVert>(verts, i, |v| v.vertex_idx = i as u32);
             }
         }
     }

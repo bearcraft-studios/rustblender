@@ -1149,12 +1149,7 @@ pub(super) fn options_to_inputs(main: &mut Main<'_>, subversion: i32) {
                         node,
                         &[
                             ("NodeSocketBool", "Motion Blur", "Motion Blur", Bool(s.flag != 0)),
-                            (
-                                "NodeSocketInt",
-                                "Motion Blur Samples",
-                                "Samples",
-                                Int(s.motion_blur_samples.cast_unsigned().into()),
-                            ),
+                            ("NodeSocketInt", "Motion Blur Samples", "Samples", Int(s.motion_blur_samples.into())),
                             ("NodeSocketFloatFactor", "Motion Blur Shutter", "Shutter", Float(s.motion_blur_shutter)),
                         ],
                     );

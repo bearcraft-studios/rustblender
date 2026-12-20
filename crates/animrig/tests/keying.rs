@@ -102,7 +102,7 @@ fn keys_go_in_as_the_original_puts_them() {
         for (g, w) in got.bezt.iter().zip(&want.bezt) {
             let key = |b: &dna::BezTriple| {
                 let mut v: Vec<f32> = b.vec.iter().flat_map(|p| [p[0], p[1]]).collect();
-                v.extend([b.ipo, b.h1 as i8, b.h2 as i8, b.f2 as i8, b.hide, b.auto_handle_type].map(f32::from));
+                v.extend([b.ipo, b.h1, b.h2, b.f2, b.hide, b.auto_handle_type].map(f32::from));
                 v
             };
             for (a, b) in key(g).into_iter().zip(key(w)) {

@@ -156,7 +156,7 @@ pub enum ScreenState {
 
 impl ScreenState {
     #[must_use]
-    pub fn from_dna(v: i8) -> ScreenState {
+    pub fn from_dna(v: u8) -> ScreenState {
         match v {
             1 => ScreenState::Maximized,
             2 => ScreenState::Full,
@@ -413,7 +413,7 @@ pub struct ScrArea {
     pub full: Option<ScreenId>,
     pub totrct: rcti,
     /// [`crate::space::space_type`].
-    pub spacetype: i8,
+    pub spacetype: u8,
     pub winx: i16,
     pub winy: i16,
     pub do_refresh: bool,
@@ -431,7 +431,7 @@ pub struct ScrArea {
 
 impl ScrArea {
     #[must_use]
-    pub fn new(v1: VertId, v2: VertId, v3: VertId, v4: VertId, spacetype: i8) -> ScrArea {
+    pub fn new(v1: VertId, v2: VertId, v3: VertId, v4: VertId, spacetype: u8) -> ScrArea {
         ScrArea {
             address: dna::Ptr::NULL,
             v1,
@@ -596,7 +596,7 @@ impl AreaMap {
 
     /// `BKE_screen_area_map_find_area_xy`; `spacetype` `None` is any.
     #[must_use]
-    pub fn find_area_xy(&self, spacetype: Option<i8>, xy: [i32; 2]) -> Option<AreaId> {
+    pub fn find_area_xy(&self, spacetype: Option<u8>, xy: [i32; 2]) -> Option<AreaId> {
         self.areas
             .iter_ids()
             .find(|(_, a)| spacetype.is_none_or(|t| t == a.spacetype) && rct::isect_pt(&a.totrct, xy))

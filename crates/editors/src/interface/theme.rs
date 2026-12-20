@@ -35,7 +35,7 @@ pub enum ThemeColor {
 
 /// The editor's own colours.
 #[must_use]
-pub fn theme_space(theme: &bTheme, spacetype: i8) -> &ThemeSpace {
+pub fn theme_space(theme: &bTheme, spacetype: u8) -> &ThemeSpace {
     match spacetype {
         space_type::PROPERTIES => &theme.space_properties,
         space_type::GRAPH => &theme.space_graph,
@@ -60,7 +60,7 @@ pub fn theme_space(theme: &bTheme, spacetype: i8) -> &ThemeSpace {
 
 /// `theme_set` and `get_color_4ubv`: a colour for an editor's region.
 #[must_use]
-pub fn color(u: &UserDef, theme: &bTheme, spacetype: i8, regiontype: i16, id: ThemeColor) -> Rgba8 {
+pub fn color(u: &UserDef, theme: &bTheme, spacetype: u8, regiontype: i16, id: ThemeColor) -> Rgba8 {
     let ts = theme_space(theme, spacetype);
     match id {
         ThemeColor::Back => {

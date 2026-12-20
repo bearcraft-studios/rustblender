@@ -73,7 +73,7 @@ pub(super) fn legacy_socket_value(main: &mut Main<'_>, owner: usize, sock: usize
             Some((<dna::bNodeSocketValueRGBA as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
         }
         SOCK_BOOLEAN => {
-            let v = dna::bNodeSocketValueBoolean { value: raw.first().map_or(0, |&b| b as i8) };
+            let v = dna::bNodeSocketValueBoolean { value: raw.first().copied().unwrap_or(0) };
             Some((<dna::bNodeSocketValueBoolean as DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&v).to_vec()))
         }
         SOCK_INT => {

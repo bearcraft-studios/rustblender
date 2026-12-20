@@ -523,9 +523,9 @@ fn rust_type(m: &ParsedMember, struct_alias: &HashMap<&str, &str>) -> String {
         t
     } else {
         match m.code_type_name.as_str() {
-            "char" if !dims.is_empty() => "u8".to_owned(),
-            "char" | "int8_t" => "i8".to_owned(),
-            "uchar" | "uint8_t" => "u8".to_owned(),
+            // The original is built with unsigned `char`.
+            "char" | "uchar" | "uint8_t" => "u8".to_owned(),
+            "int8_t" => "i8".to_owned(),
             "short" | "int16_t" => "i16".to_owned(),
             "ushort" | "uint16_t" => "u16".to_owned(),
             "int" | "int32_t" => "i32".to_owned(),

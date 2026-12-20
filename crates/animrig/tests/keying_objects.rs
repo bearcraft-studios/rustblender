@@ -46,7 +46,7 @@ fn describe(bag: Option<&Channelbag>) -> (Vec<String>, Vec<f32>) {
         ));
         for b in &f.bezt {
             numbers.extend(b.vec.iter().flat_map(|p| [p[0], p[1]]));
-            numbers.extend([b.ipo, b.h1 as i8, b.h2 as i8, b.f2 as i8, b.hide, b.auto_handle_type].map(f32::from));
+            numbers.extend([b.ipo, b.h1, b.h2, b.f2, b.hide, b.auto_handle_type].map(f32::from));
         }
     }
     (words, numbers)

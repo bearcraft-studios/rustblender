@@ -435,7 +435,7 @@ impl Items<'_, '_> {
 
     /// `but_is_unit_radians_ex`.
     fn in_radians(&self, unit: i32) -> bool {
-        const ROT_RADIANS: i8 = 2;
+        const ROT_RADIANS: u8 = 2;
         self.unit.system_rotation == ROT_RADIANS && unit == PROP_UNIT_ROTATION
     }
 

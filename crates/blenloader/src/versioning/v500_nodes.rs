@@ -552,36 +552,36 @@ pub(super) fn extension_storage(main: &mut Main<'_>, subversion: i32) {
                 }
                 (34, e::CMP_NODE_SCALE) => {
                     tree.with_storage::<dna::NodeScaleData>(main, node, |d| {
-                        (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                        (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     });
                 }
                 (35, e::CMP_NODE_TRANSFORM) if !has_storage => {
                     let mut d = dna::NodeTransformData::zeroed();
                     d.interpolation = n.custom1;
-                    (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                    (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     tree.set_storage(main, node, &d);
                 }
                 (48, e::CMP_NODE_ROTATE) if !has_storage => {
                     let mut d = dna::NodeRotateData::zeroed();
                     d.interpolation = n.custom1;
-                    (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                    (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     tree.set_storage(main, node, &d);
                 }
                 (49, e::CMP_NODE_DISPLACE) => {
                     tree.with_storage::<dna::NodeDisplaceData>(main, node, |d| {
-                        (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                        (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     });
                 }
                 (50, e::CMP_NODE_MAP_UV) if !has_storage => {
                     let mut d = dna::NodeMapUVData::zeroed();
                     d.interpolation = n.custom2;
-                    (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                    (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     tree.set_storage(main, node, &d);
                 }
                 (51, e::CMP_NODE_CORNERPIN) if !has_storage => {
                     let mut d = dna::NodeCornerPinData::zeroed();
                     d.interpolation = n.custom1;
-                    (d.extension_x, d.extension_y) = (clip as i8, clip as i8);
+                    (d.extension_x, d.extension_y) = (clip as u8, clip as u8);
                     tree.set_storage(main, node, &d);
                 }
                 _ => {}
@@ -594,11 +594,11 @@ pub(super) fn extension_storage(main: &mut Main<'_>, subversion: i32) {
 pub(super) fn format_media_type(f: &mut dna::ImageFormatData) {
     let imtype = i32::from(f.imtype);
     f.media_type = if imtype == e::R_IMF_IMTYPE_FFMPEG {
-        e::MEDIA_TYPE_VIDEO as i8
+        e::MEDIA_TYPE_VIDEO as u8
     } else if imtype == e::R_IMF_IMTYPE_MULTILAYER {
-        e::MEDIA_TYPE_MULTI_LAYER_IMAGE as i8
+        e::MEDIA_TYPE_MULTI_LAYER_IMAGE as u8
     } else {
-        e::MEDIA_TYPE_IMAGE as i8
+        e::MEDIA_TYPE_IMAGE as u8
     };
 }
 
@@ -647,12 +647,12 @@ pub(super) fn file_output_items(main: &mut Main<'_>) {
                 item.socket_type = s.r#type;
                 if i32::from(s.r#type) == e::SOCK_VECTOR {
                     let v = tree.value::<dna::bNodeSocketValueVector>(main, input);
-                    item.vector_socket_dimensions = v.map_or(3, |v| v.dimensions) as i8;
+                    item.vector_socket_dimensions = v.map_or(3, |v| v.dimensions) as u8;
                 }
                 if let Some(old) = old {
                     item.format = old.format;
                     item.save_as_render = old.save_as_render;
-                    item.override_node_format = i8::from(old.use_node_format == 0);
+                    item.override_node_format = u8::from(old.use_node_format == 0);
                     let name = if multilayer { dna::str_of(&old.layer) } else { dna::str_of(&old.path) };
                     item.name = main.add_str(tree.owner, &name);
                 }
@@ -735,7 +735,7 @@ pub(super) fn normal_map_base(main: &mut Main<'_>) {
     for tree in trees_of(main, e::NTREE_SHADER) {
         for node in tree.nodes_of(main, e::SH_NODE_NORMAL_MAP) {
             tree.with_storage::<dna::NodeShaderNormalMap>(main, node, |s| {
-                s.base = e::SHD_NORMAL_MAP_BASE_DISPLACED as i8;
+                s.base = e::SHD_NORMAL_MAP_BASE_DISPLACED as u8;
             });
         }
     }

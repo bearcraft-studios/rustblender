@@ -43,7 +43,7 @@ pub fn modify_mesh(dmd: &DecimateModifierData, ctx: &ModifierEvalContext<'_>, me
                 vweights: group.map(|g| (0..mesh.positions.len()).map(|v| g.weight(v)).collect()),
                 vweight_factor: dmd.defgrp_factor,
                 do_triangulate: is(MOD_DECIM_FLAG_TRIANGULATE),
-                symmetry_axis: usize::try_from(dmd.symmetry_axis).ok().filter(|_| is(MOD_DECIM_FLAG_SYMMETRY)),
+                symmetry_axis: is(MOD_DECIM_FLAG_SYMMETRY).then(|| usize::from(dmd.symmetry_axis)),
                 symmetry_eps: 0.00002,
             });
         }

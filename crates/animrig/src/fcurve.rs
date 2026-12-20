@@ -35,11 +35,11 @@ pub struct FCurveDescriptor<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyingPreferences {
     /// `UserDef::ipo_new`.
-    pub ipo_new: i8,
+    pub ipo_new: u8,
     /// `UserDef::keyhandles_new`.
     pub keyhandles_new: u8,
     /// `UserDef::auto_smoothing_new`.
-    pub auto_smoothing_new: i8,
+    pub auto_smoothing_new: u8,
     /// `KEYING_FLAG_XYZ2RGB`: new F-Curves get the colours of the axes.
     pub xyz_to_rgb: bool,
 }
@@ -58,9 +58,9 @@ impl Default for KeyingPreferences {
 /// `KeyframeSettings`: what a new key is like.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct KeyframeSettings {
-    pub keyframe_type: i8,
+    pub keyframe_type: u8,
     pub handle: u8,
-    pub interpolation: i8,
+    pub interpolation: u8,
 }
 
 impl KeyframeSettings {

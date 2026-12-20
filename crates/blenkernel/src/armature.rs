@@ -772,7 +772,7 @@ impl BoneParentTransform {
     #[must_use]
     pub fn calc(
         bone_flag: i32,
-        inherit_scale_mode: i8,
+        inherit_scale_mode: u8,
         offs_bone: &Float4x4,
         parent: Option<(&Float4x4, &Float4x4)>,
     ) -> BoneParentTransform {

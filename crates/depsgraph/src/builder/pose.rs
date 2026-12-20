@@ -105,7 +105,7 @@ impl<'d> Pose<'d> {
         is_connected: impl Fn(usize) -> bool,
     ) -> (Option<usize>, Option<usize>) {
         /// `BBONE_HANDLE_AUTO`.
-        const BBONE_HANDLE_AUTO: i8 = 0;
+        const BBONE_HANDLE_AUTO: u8 = 0;
         let at = |p: Ptr| {
             let pchan = data.one::<bPoseChannel>(p)?;
             self.find(&name(&pchan.name))

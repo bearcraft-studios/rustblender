@@ -46,7 +46,7 @@ enum ShelfPoll {
 /// `AssetShelfType`.
 struct ShelfType {
     idname: &'static str,
-    space: i8,
+    space: u8,
     default_visible: bool,
     /// 0: the usual size.
     preview_size: i16,
@@ -98,7 +98,7 @@ static SHELF_TYPES: &[ShelfType] = &[
 ];
 
 /// `SI_MODE_PAINT`.
-const SI_MODE_PAINT: i8 = 1;
+const SI_MODE_PAINT: u8 = 1;
 
 /// `type_poll_for_non_popup`.
 fn type_poll(t: &ShelfType, c: &PollContext<'_>, area: &ScrArea) -> bool {

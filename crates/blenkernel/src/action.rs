@@ -520,7 +520,7 @@ pub struct ActionLayer {
 pub struct TimeMarker {
     pub frame: i32,
     pub name: String,
-    pub flag: i32,
+    pub flag: u32,
 }
 
 /// `bAction`.

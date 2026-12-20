@@ -9,11 +9,10 @@
 //! copy; older files are converted member by member first (see `makesdna::genfile`).
 //!
 //! Names are the code's (`Light`, `verts_num`); the names files store (`Lamp`, `totvert`) are in
-//! each item's docs and in [`DnaStruct::NAME`]. `char` arrays are `u8` arrays (strings, read with
-//! [`str_of`]); a single `char` is `i8`, with the original's bits but not its sign: the original is
-//! built with unsigned `char`, so a value that may be above 127 is widened with `cast_unsigned`.
-//! Pointers are [`Ptr`]: the address the data had when it was written, followed through the
-//! file's block lookups.
+//! each item's docs and in [`DnaStruct::NAME`]. `char` is `u8`, as the original is built with
+//! unsigned `char` (arrays of it are strings, read with [`str_of`]); `int8_t` is `i8`. Pointers are
+//! [`Ptr`]: the address the data had when it was written, followed through the file's block
+//! lookups.
 
 #![allow(non_camel_case_types, non_snake_case)]
 
@@ -133,5 +132,51 @@ mod tests {
         // Matrices and quaternions start as no turn.
         let o = Object::dna_default();
         assert_eq!((o.quat, o.scale), ([1.0, 0.0, 0.0, 0.0], [1.0; 3]));
+    }
+
+    /// Every `char` of the files is unsigned here, as the original is built, and every `int8_t` signed.
+    #[test]
+    fn chars_are_unsigned_and_small_integers_signed() {
+        let sdna = current().unwrap();
+        let (mut owner, mut chars, mut signed) = ("", 0, 0);
+        for line in include_str!("generated.rs").lines() {
+            if let Some(rest) = line.strip_prefix("pub struct ") {
+                owner = rest.trim_end_matches(" {");
+            }
+            let Some((name, kind)) = line.strip_prefix("    pub ").and_then(|l| l.split_once(": ")) else { continue };
+            let member = sdna.struct_by_name(owner).and_then(|s| s.member(name.trim_start_matches("r#")));
+            let Some(member) = member.filter(|m| !m.is_pointer) else { continue };
+            let kind = kind.trim_start_matches('[');
+            match sdna.type_name(member.type_index) {
+                "char" | "uchar" => {
+                    assert!(kind.starts_with("u8"), "{owner}.{name}");
+                    chars += 1;
+                }
+                "int8_t" => {
+                    assert!(kind.starts_with("i8"), "{owner}.{name}");
+                    signed += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(chars > 1500 && signed > 70, "{chars} {signed}");
+    }
+
+    /// Members of each kind with their highest bit set, read from bytes of a file and widened.
+    #[test]
+    fn numbers_above_the_signed_limit_stay_positive() {
+        fn filled<T: DnaStruct>() -> T {
+            bytemuck::pod_read_unaligned(&vec![200u8; size_of::<T>()])
+        }
+        assert_eq!(i32::from(filled::<View2D>().alpha_hor), 200, "char");
+        assert_eq!(f32::from(filled::<ThemeSpace>().outline_width), 200.0, "char");
+        assert_eq!(filled::<CurveProfilePoint>().flag, -14136, "short");
+        assert_eq!(filled::<Object>().col_mask, 51400, "unsigned short");
+        assert_eq!(filled::<ID>().recalc, 3_368_601_800, "unsigned int");
+        assert_eq!(filled::<MDeformWeight>().def_nr, 3_368_601_800, "unsigned int");
+        assert_eq!(filled::<ID>().us, -926_365_496, "int");
+        assert_eq!(filled::<BoneColor>().palette_index, -56, "int8_t");
+        // What new ones start with, as far as it needs the highest bit.
+        assert_eq!((ToolSettings::dna_default().snap_node_mode, Object::dna_default().col_mask), (128, 65535));
     }
 }

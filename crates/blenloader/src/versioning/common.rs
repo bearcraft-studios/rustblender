@@ -73,9 +73,9 @@ pub(super) const GP_BRUSH_UNUSED_1: i32 = 1 << 10;
 pub(super) const GP_BRUSH_UNUSED_2_TO_7: i32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6) | (1 << 7) | (1 << 8);
 
 /// `PAINT_FALLOFF_SHAPE_SPHERE`, `PAINT_FALLOFF_SHAPE_TUBE`.
-pub(super) const PAINT_FALLOFF_SHAPE_SPHERE: i8 = 0;
+pub(super) const PAINT_FALLOFF_SHAPE_SPHERE: u8 = 0;
 
-pub(super) const PAINT_FALLOFF_SHAPE_TUBE: i8 = 1;
+pub(super) const PAINT_FALLOFF_SHAPE_TUBE: u8 = 1;
 
 /// `BRUSH_AUTOMASKING_BRUSH_NORMAL`, `BRUSH_AUTOMASKING_VIEW_NORMAL`.
 pub(super) const BRUSH_AUTOMASKING_BRUSH_NORMAL: i32 = 1 << 8;
@@ -199,7 +199,7 @@ pub(super) const GP_BRUSH_FILL_INTERNAL_GAPS: i32 = 1 << 22;
 pub(super) const SEQ_PREVIEW_SHOW_COMPOSITION_GUIDES: i32 = 1 << 11;
 
 /// `XR_VIEWFINDER_HAND_RIGHT`.
-pub(super) const XR_VIEWFINDER_HAND_RIGHT: i8 = 1;
+pub(super) const XR_VIEWFINDER_HAND_RIGHT: u8 = 1;
 
 /// `SO_FLAG_UNUSED_4` (once "skip alphabetical sorting"), `SO_SORT_ALPHA`, `SO_SORT_CUSTOM`.
 pub(super) const SO_FLAG_UNUSED_4: i16 = 1 << 4;
@@ -210,7 +210,7 @@ pub(super) const SO_SORT_CUSTOM: i16 = 2;
 
 /// `RV3D_CAMOB`, `RV3D_CAMZOOM_MIN`, `RV3D_CAMZOOM_MAX`, `RGN_TYPE_WINDOW`, `OB_CAMERA`,
 /// `CAMERA_SENSOR_FIT_AUTO`, `CAMERA_SENSOR_FIT_HOR`, `CAMERA_SENSOR_FIT_VERT`.
-pub(super) const RV3D_CAMOB: i8 = 2;
+pub(super) const RV3D_CAMOB: u8 = 2;
 
 pub(super) const RV3D_CAMZOOM_MIN: f32 = -30.0;
 

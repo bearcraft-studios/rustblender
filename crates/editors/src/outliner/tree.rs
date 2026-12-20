@@ -54,7 +54,7 @@ pub(super) const EXCLUDE: i16 = 1 << 4;
 pub(super) const VISIBLE_IN_LAYER: i16 = 1 << 4;
 
 /// The `SO_RESTRICT_ENABLE` column.
-const RESTRICT_ENABLE: i8 = 1 << 0;
+const RESTRICT_ENABLE: u8 = 1 << 0;
 
 pub const OBJECT: [u8; 2] = *b"OB";
 
@@ -175,7 +175,7 @@ fn object_icon(main: &dyn RnaData, at: DataPtr, o: &dna::Object) -> Icon {
             };
             if !o.instance_collection.is_null() && o.transflag & DUPLI_COLLECTION != 0 {
                 Icon::OUTLINER_OB_GROUP_INSTANCE
-            } else if o.empty_drawtype as u8 == EMPTY_IMAGE {
+            } else if o.empty_drawtype == EMPTY_IMAGE {
                 Icon::OUTLINER_OB_IMAGE
             } else if field() == Some(true) {
                 Icon::OUTLINER_OB_FORCE_FIELD
@@ -250,7 +250,7 @@ struct Build<'r, 'a> {
     /// The bases of the view layer's objects, by object.
     bases: HashMap<Ptr, DataPtr>,
     filter: i32,
-    restrict: i8,
+    restrict: u8,
 }
 
 impl Build<'_, '_> {

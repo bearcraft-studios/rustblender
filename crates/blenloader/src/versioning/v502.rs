@@ -373,7 +373,7 @@ fn file_extension(main: &mut Main<'_>, tree: Tree, on: bool, depth: usize) {
     for node in tree.nodes(main) {
         match tree.node_type(main, node) {
             e::CMP_NODE_OUTPUT_FILE => {
-                tree.with_storage::<dna::NodeCompositorFileOutput>(main, node, |s| s.use_file_extension = i8::from(on));
+                tree.with_storage::<dna::NodeCompositorFileOutput>(main, node, |s| s.use_file_extension = u8::from(on));
             }
             e::NODE_GROUP => {
                 let group = tree.node(main, node).and_then(|n| main.resolve(tree.owner, n.id));

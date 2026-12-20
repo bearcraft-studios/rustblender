@@ -21,7 +21,7 @@ use windowmanager::userdef::UserDef;
 pub struct RegionPaint {
     pub area: AreaRef,
     pub region: RegionId,
-    pub spacetype: i8,
+    pub spacetype: u8,
     pub regiontype: i16,
     /// In window pixels, y up, both ends inside.
     pub rect: rcti,
@@ -120,7 +120,7 @@ pub fn window_paint(ctx: &Context, win: WindowId) -> WindowPaint {
     let thickness = f32::from(u.border_width) * u.scale_factor;
     // How much of the border's reach its straight sides take, by the border's width.
     let coverage = [0.144, 0.25, 0.334, 0.40, 0.455, 0.5, 0.538, 0.571, 0.6, 0.625];
-    let width = usize::try_from(u.border_width).ok().and_then(|n| coverage.get(n.checked_sub(1)?)).copied();
+    let width = usize::from(u.border_width).checked_sub(1).and_then(|n| coverage.get(n)).copied();
     for (id, area) in screen.map.areas.iter_ids() {
         out.borders.push(AreaBorder {
             rect: pad(&area.totrct, thickness),

@@ -185,7 +185,7 @@ fn driver_targets(main: &Main<'_>) -> Vec<(Ptr, usize)> {
             let Some(driver) = driver.and_then(|b| main.get::<dna::ChannelDriver>(b, 0)) else { continue };
             for v in main.list(id.0, driver.variables.first_) {
                 let Some(var) = main.get::<dna::DriverVar>(v, 0) else { continue };
-                for t in var.targets.iter().take(usize::try_from(var.num_targets).unwrap_or(0)) {
+                for t in var.targets.iter().take(usize::from(var.num_targets)) {
                     if let Some(path) = main.resolve(id.0, t.rna_path) {
                         out.push((t.id, path));
                     }

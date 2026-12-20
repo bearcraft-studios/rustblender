@@ -35,9 +35,11 @@ pub struct ParsedMember {
     /// The C++ type name before renames (kept by this port for the Rust structs).
     pub alias_type_name: String,
     /// The type after enum substitution but before integer types were mapped to SDNA names
-    /// (`uint32_t` stays `uint32_t` here, `int` in `type_name`). Kept by this port so the Rust
-    /// structs use the code's signedness.
+    /// (`uint32_t` stays `uint32_t` here, `int` in `type_name`; `unsigned int` becomes it). Kept by
+    /// this port so the Rust structs use the code's signedness.
     pub code_type_name: String,
+    /// Declared with the keyword `unsigned`, which the SDNA drops.
+    pub unsigned: bool,
     /// The C++ vector or matrix type the member had (`float4x4`...), when it was one.
     pub cpp_vector_type: Option<String>,
     /// For `ListBaseT<T>` members: `T`.
@@ -418,8 +420,13 @@ fn parse_member_declaration(stream: &mut TokenStream<'_>, out: &mut String) -> b
 fn parse_struct_body(stream: &mut TokenStream<'_>, path: &str, st: &mut ParsedStruct) -> Result<(), ParseError> {
     let unparseable = || ParseError(format!("File '{path}' contains a member declaration that can't be parsed"));
     while !stream.at_end() && stream.kind() != ch('}') {
-        while stream.consume_keyword("struct") || stream.consume_keyword("unsigned") || stream.consume_keyword("const")
-        {
+        let mut unsigned = false;
+        loop {
+            if stream.consume_keyword("unsigned") {
+                unsigned = true;
+            } else if !stream.consume_keyword("struct") && !stream.consume_keyword("const") {
+                break;
+            }
         }
         if stream.at_end() || stream.kind() != TOKEN_IDENTIFIER {
             return Err(unparseable());
@@ -433,7 +440,7 @@ fn parse_struct_body(stream: &mut TokenStream<'_>, path: &str, st: &mut ParsedSt
                 return Err(unparseable());
             }
             check_member_name(&member_name, path)?;
-            st.members.push(ParsedMember { type_name: type_name.clone(), member_name, ..Default::default() });
+            st.members.push(ParsedMember { type_name: type_name.clone(), member_name, unsigned, ..Default::default() });
             if stream.consume_kind(ch('=')) {
                 skip_initializer(stream);
             }
@@ -601,7 +608,12 @@ pub fn substitute_cpp_types(structs: &mut [ParsedStruct], enums: &[ParsedEnum]) 
                 }
                 m.type_name = e.underlying_type.clone();
             }
-            m.code_type_name = m.type_name.clone();
+            m.code_type_name = match m.type_name.as_str() {
+                "char" if m.unsigned => "uint8_t".to_owned(),
+                "short" if m.unsigned => "uint16_t".to_owned(),
+                "int" if m.unsigned => "uint32_t".to_owned(),
+                other => other.to_owned(),
+            };
             // `substitute_sdna_integer_type`.
             let sdna = match m.type_name.as_str() {
                 "uint8_t" => Some("uchar"),
@@ -681,8 +693,32 @@ struct Runtime {
         let m = &structs[0].members;
         assert_eq!(m[2].list_element.as_deref(), Some("Other"));
         assert_eq!(m[4].code_type_name, "uint8_t");
+        assert_eq!(m[5].code_type_name, "uint32_t");
         assert_eq!(m[7].alignment, 16);
         assert_eq!(m[10].code_type_name, "uint32_t");
+    }
+
+    /// The SDNA has no word for it, the Rust structs do.
+    #[test]
+    fn the_keyword_unsigned_is_kept() {
+        let src = "struct Numbers {\n  unsigned short a, b[2];\n  short c;\n  unsigned char d;\n  char e;\n  int8_t f;\n  \
+                   const unsigned int g;\n  int h;\n};\n";
+        let (mut structs, mut enums) = (Vec::new(), Vec::new());
+        parse_header(src, "DNA_test_types.h", &mut structs, &mut enums).unwrap();
+        substitute_cpp_types(&mut structs, &enums).unwrap();
+        let got: Vec<_> =
+            structs[0].members.iter().map(|m| (m.type_name.as_str(), m.code_type_name.as_str())).collect();
+        let wanted = [
+            ("short", "uint16_t"),
+            ("short", "uint16_t"),
+            ("short", "short"),
+            ("char", "uint8_t"),
+            ("char", "char"),
+            ("int8_t", "int8_t"),
+            ("int", "uint32_t"),
+            ("int", "int"),
+        ];
+        assert_eq!(got, wanted);
     }
 
     #[test]

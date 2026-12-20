@@ -375,7 +375,7 @@ fn file_output_formats(main: &mut Main<'_>) {
             if matches!(i32::from(data.format.imtype), e::R_IMF_IMTYPE_OPENEXR | e::R_IMF_IMTYPE_MULTILAYER) {
                 continue;
             }
-            let render: Vec<i8> = inputs
+            let render: Vec<u8> = inputs
                 .iter()
                 .filter_map(|&b| main.get::<dna::NodeImageMultiFileSocket>(b, 0))
                 .map(|s| s.save_as_render)

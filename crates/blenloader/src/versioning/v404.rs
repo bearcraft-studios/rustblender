@@ -473,10 +473,10 @@ fn glare_options_to_inputs(main: &mut Main<'_>, tree: Tree, node: usize, scene: 
     let modulation = input(main, "NodeSocketFloatFactor", "Color Modulation", "Color Modulation");
     tree.set_float(main, threshold, s.threshold);
     tree.set_float(main, strength_in, strength(s.mix));
-    tree.set_float(main, size, linear(s.size.cast_unsigned().into()));
-    tree.set_int(main, streaks, s.streaks.cast_unsigned().into());
+    tree.set_float(main, size, linear(s.size.into()));
+    tree.set_int(main, streaks, s.streaks.into());
     tree.set_float(main, angle, s.angle_ofs);
-    tree.set_int(main, iterations, s.iter.cast_unsigned().into());
+    tree.set_int(main, iterations, s.iter.into());
     tree.set_float(main, fade, s.fade);
     tree.set_float(main, modulation, s.colmod);
 

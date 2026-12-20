@@ -90,7 +90,7 @@ fn shading_scene(r: &Rna, p: &PointerRna) -> Res<Option<DataPtr>> {
 }
 
 fn shading_type(r: &Rna, p: &PointerRna) -> Res<i32> {
-    let type_ = i32::from(r.dna::<View3DShading>(p)?.r#type as u8);
+    let type_ = i32::from(r.dna::<View3DShading>(p)?.r#type);
     let Some(scene) = shading_scene(r, p)? else { return Ok(type_) };
     Ok(match engine_of(r, scene)?.as_slice() {
         b"BLENDER_EEVEE" => type_,
@@ -175,7 +175,7 @@ fn studio_lights() -> impl Iterator<Item = (i32, &'static str, i32)> {
 /// The name a shading keeps for its kind of light, and that kind
 /// (`rna_View3DShading_studio_light_get_storage`).
 fn light_kind(s: &View3DShading) -> (Vec<u8>, i32) {
-    let (type_, light) = (i32::from(s.r#type as u8), i32::from(s.light as u8));
+    let (type_, light) = (i32::from(s.r#type), i32::from(s.light));
     if type_ != OB_SOLID {
         (chars(&s.lookdev_light), STUDIOLIGHT_TYPE_WORLD)
     } else if light == V3D_LIGHTING_MATCAP {
@@ -239,13 +239,11 @@ fn editor(r: &Rna, p: &PointerRna) -> Res<i32> {
     let sub = match main.follow(p.dna()?.offset(offset_of!(ScrArea, spacedata)))? {
         None => 0,
         Some(s) => match type_ {
-            SPACE_ACTION if i32::from(main.dna::<dna::SpaceAction>(s)?.mode as u8) == SACTCONT_TIMELINE => {
-                SACTCONT_TIMELINE
-            }
+            SPACE_ACTION if i32::from(main.dna::<dna::SpaceAction>(s)?.mode) == SACTCONT_TIMELINE => SACTCONT_TIMELINE,
             SPACE_ACTION => SACTCONT_DOPESHEET,
-            SPACE_FILE => i32::from(main.dna::<dna::SpaceFile>(s)?.browse_mode as u8),
+            SPACE_FILE => i32::from(main.dna::<dna::SpaceFile>(s)?.browse_mode),
             SPACE_GRAPH => i32::from(main.dna::<dna::SpaceGraph>(s)?.mode),
-            SPACE_IMAGE if i32::from(main.dna::<dna::SpaceImage>(s)?.mode as u8) == SI_MODE_UV => SI_MODE_UV,
+            SPACE_IMAGE if i32::from(main.dna::<dna::SpaceImage>(s)?.mode) == SI_MODE_UV => SI_MODE_UV,
             SPACE_IMAGE => SI_MODE_VIEW,
             SPACE_NODE => super::rna_nodetree::tree_number(&main.dna::<dna::SpaceNode>(s)?.tree_idname),
             _ => 0,
@@ -257,8 +255,8 @@ fn editor(r: &Rna, p: &PointerRna) -> Res<i32> {
 /// `rna_View3DShading_studio_light_itemf`. The pictures are made while the program runs: no icon.
 fn studio_light_items(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
     let s: &View3DShading = r.dna(p)?;
-    let type_ = i32::from(s.r#type as u8);
-    let matcap = type_ == OB_SOLID && i32::from(s.light as u8) == V3D_LIGHTING_MATCAP;
+    let type_ = i32::from(s.r#type);
+    let matcap = type_ == OB_SOLID && i32::from(s.light) == V3D_LIGHTING_MATCAP;
     let is_shown = |flag: i32| {
         if matcap {
             flag & STUDIOLIGHT_EXTERNAL_FILE != 0 && flag & STUDIOLIGHT_TYPE_MATCAP != 0
@@ -388,7 +386,7 @@ static IMPERIAL_TEMPERATURE: Units = &[(0, "KELVIN", "Kelvin"), (1, "FAHRENHEIT"
 
 /// `rna_UnitSettings_itemf_wrapper`: "None" has only time.
 fn unit_items(r: &Rna, p: &PointerRna, none: Units, metric: Units, imperial: Units) -> Res<Items> {
-    let units = match i32::from(r.dna::<UnitSettings>(p)?.system as u8) {
+    let units = match i32::from(r.dna::<UnitSettings>(p)?.system) {
         USER_UNIT_METRIC => metric,
         USER_UNIT_IMPERIAL => imperial,
         _ => none,
@@ -450,7 +448,7 @@ static FUNCS: &[(&str, Func)] = &[
     (
         "rna_RegionView3D_is_orthographic_side_view_get",
         Func::BoolGet(|r, p| {
-            let view = i32::from(r.dna::<RegionView3D>(p)?.view as u8);
+            let view = i32::from(r.dna::<RegionView3D>(p)?.view);
             Ok((RV3D_VIEW_FRONT..=RV3D_VIEW_BOTTOM).contains(&view))
         }),
     ),
@@ -466,8 +464,7 @@ static FUNCS: &[(&str, Func)] = &[
         "rna_SpaceView3D_stereo3d_camera_itemf",
         Func::EnumItems(|r, _, _| {
             let scene = r.context.and_then(|c| c.scene);
-            let views =
-                scene.map(|s| r.main()?.dna::<Scene>(s).map(|s| i32::from(s.r.views_format as u8))).transpose()?;
+            let views = scene.map(|s| r.main()?.dna::<Scene>(s).map(|s| i32::from(s.r.views_format))).transpose()?;
             let multi = views == Some(SCE_VIEWS_FORMAT_MULTIVIEW);
             Ok(Cow::Borrowed(if multi { tables::multiview_camera_items } else { tables::stereo3d_camera_items }))
         }),
@@ -606,7 +603,7 @@ pub(super) fn paint_mode(r: &Rna) -> Res<PaintMode> {
     if let (Some(at), Some(space)) = (c.space, space)
         && i32::from(space.spacetype) == SPACE_IMAGE
     {
-        let painting = i32::from(main.dna::<dna::SpaceImage>(at)?.mode as u8) == SI_MODE_PAINT;
+        let painting = i32::from(main.dna::<dna::SpaceImage>(at)?.mode) == SI_MODE_PAINT;
         let editing = object.is_some_and(|o| o.mode == OB_MODE_EDIT);
         return Ok(if editing && !painting { PaintMode::Invalid } else { PaintMode::Texture2D });
     }

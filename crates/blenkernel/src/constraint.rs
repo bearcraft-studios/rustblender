@@ -113,8 +113,8 @@ pub struct Constraint {
     /// `eBConstraint_Flags`.
     pub flag: i16,
     /// `eBConstraint_SpaceTypes`.
-    pub ownspace: i8,
-    pub tarspace: i8,
+    pub ownspace: u8,
+    pub tarspace: u8,
     /// What `CONSTRAINT_SPACE_CUSTOM` means.
     pub space_object: Ptr,
     pub space_subtarget: String,
@@ -276,14 +276,14 @@ pub struct Target<'c> {
     pub tar: Ptr,
     /// A bone or vertex group.
     pub subtarget: Cow<'c, str>,
-    pub space: i8,
+    pub space: u8,
     pub weight: f32,
     /// It is the object of the custom space.
     pub is_custom_space: bool,
 }
 
 impl Target<'_> {
-    fn new(tar: Ptr, subtarget: String, space: i8) -> Self {
+    fn new(tar: Ptr, subtarget: String, space: u8) -> Self {
         Target { tar, subtarget: Cow::Owned(subtarget), space, weight: 0.0, is_custom_space: false }
     }
 }
@@ -369,8 +369,8 @@ impl<'a> ConstraintOb<'a> {
         ob: &EvalObject<'_>,
         pchan: Option<usize>,
         mat: &Float4x4,
-        from: i8,
-        to: i8,
+        from: u8,
+        to: u8,
         keep_scale: bool,
     ) -> Float4x4 {
         let custom = Custom { space: &self.space_obj_world_matrix, owner: self.bone() };
@@ -470,14 +470,14 @@ fn convert_space(
     pchan: Option<usize>,
     cob: Option<&Custom<'_>>,
     mat: &Float4x4,
-    from: i8,
-    to: i8,
+    from: u8,
+    to: u8,
     keep_scale: bool,
 ) -> Float4x4 {
     if from == to {
         return *mat;
     }
-    let again = |mat: &Float4x4, from: i8| convert_space(objects, ob, pchan, cob, mat, from, to, keep_scale);
+    let again = |mat: &Float4x4, from: u8| convert_space(objects, ob, pchan, cob, mat, from, to, keep_scale);
     let custom = cob.map_or(&Float4x4::IDENTITY, |c| c.space);
     if let (Some(i), Some((arm, pose))) = (pchan, ob.posed()) {
         let bone = arm.bone(i);
@@ -591,7 +591,7 @@ fn target_to_mat4(
     cob: Option<&Custom<'_>>,
     ob: &EvalObject<'_>,
     substring: &str,
-    to: i8,
+    to: u8,
     flag: i16,
     headtail: f32,
 ) -> Float4x4 {
@@ -1003,7 +1003,7 @@ fn rotlimit(d: &dna::bRotLimitConstraint, m: &Float4x4, cob_order: i32) -> Float
 }
 
 /// The order of angles set in a constraint, else that of the owner.
-fn chosen_order(euler_order: i8, cob_order: i32) -> i32 {
+fn chosen_order(euler_order: u8, cob_order: i32) -> i32 {
     if euler_order == CONSTRAINT_EULER_AUTO { cob_order } else { i32::from(euler_order) }
 }
 
@@ -1101,7 +1101,7 @@ fn sizelike(d: &dna::bSizeLikeConstraint, target: &Float4x4, m: &Float4x4) -> Fl
 /// `samevolume_evaluate`.
 fn samevolume(d: &dna::bSameVolumeConstraint, m: &Float4x4) -> Float4x4 {
     let obsize = m.to_size();
-    let free = usize::try_from(d.free_axis).ok().and_then(|i| obsize.get(i)).copied().unwrap_or(1.0);
+    let free = obsize.get(usize::from(d.free_axis)).copied().unwrap_or(1.0);
     let total_scale = match d.mode {
         SAMEVOL_STRICT => obsize[0] * obsize[1] * obsize[2],
         SAMEVOL_UNIFORM => free * free * free,

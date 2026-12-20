@@ -34,7 +34,7 @@ pub struct Ui<'a> {
     pub theme: &'a bTheme,
     pub style: &'a uiStyle,
     pub fonts: &'a Fonts,
-    pub spacetype: i8,
+    pub spacetype: u8,
     pub regiontype: i16,
 }
 
@@ -216,7 +216,7 @@ pub fn text_shadow(fs: &uiFontStyle) -> Option<TextShadow> {
 #[must_use]
 pub fn text_flags(u: &UserDef) -> u32 {
     use userdef::text_render as t;
-    let has = |v: i8| u.text_render & v != 0;
+    let has = |v: u8| u.text_render & v != 0;
     let hinting = if has(t::HINTING_NONE) {
         flag::HINTING_NONE
     } else if has(t::HINTING_SLIGHT) {

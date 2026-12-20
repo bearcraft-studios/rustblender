@@ -195,7 +195,7 @@ fn headers_are_blenders() {
             theme: &theme,
             style: &style,
             fonts: &fonts,
-            spacetype: editor as i8,
+            spacetype: editor as u8,
             regiontype: kind as i16,
         };
         let start = std::time::Instant::now();

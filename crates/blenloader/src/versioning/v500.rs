@@ -113,9 +113,9 @@ pub(super) fn do_versions_500(main: &mut Main<'_>) {
     if !main.version_file_atleast(500, 7) {
         const UV_SELECT_ISLAND: u8 = 1 << 3;
         each_tool_settings(main, |ts| {
-            if ts.uv_selectmode as u8 & UV_SELECT_ISLAND != 0 {
+            if ts.uv_selectmode & UV_SELECT_ISLAND != 0 {
                 ts.uv_selectmode = e::UV_SELECT_VERT as _;
-                ts.uv_flag |= e::UV_FLAG_SELECT_ISLAND as i8;
+                ts.uv_flag |= e::UV_FLAG_SELECT_ISLAND as u8;
             }
         });
     }
@@ -333,7 +333,7 @@ pub(super) fn do_versions_500(main: &mut Main<'_>) {
         });
     }
     if !main.version_file_atleast(500, 62) {
-        const R_BAKE_SPACE_OBJECT: i8 = 2;
+        const R_BAKE_SPACE_OBJECT: u8 = 2;
         each_scene(main, |s| s.r.bake.displacement_space = R_BAKE_SPACE_OBJECT);
     }
     if !main.version_file_atleast(500, 64) {
@@ -765,9 +765,9 @@ fn hidden_pose_bones(main: &mut Main<'_>) {
         for p in pose_channels(main, ob) {
             main.modify::<dna::bPoseChannel>(p, 0, |p| {
                 if hidden.iter().any(|n| *n == dna::str_of(&p.name)) {
-                    p.drawflag |= e::PCHAN_DRAW_HIDDEN as i8;
+                    p.drawflag |= e::PCHAN_DRAW_HIDDEN as u8;
                 } else {
-                    p.drawflag &= !(e::PCHAN_DRAW_HIDDEN as i8);
+                    p.drawflag &= !(e::PCHAN_DRAW_HIDDEN as u8);
                 }
             });
         }

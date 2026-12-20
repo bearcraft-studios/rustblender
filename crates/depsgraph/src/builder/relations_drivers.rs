@@ -321,7 +321,7 @@ impl RelationBuilder<'_> {
     ) {
         let own = rna_id_pointer(self.main, id).and_then(|own| self.resolve(&own, path));
         for (_, var) in data.list::<dna::DriverVar>(d.variables) {
-            for target in var.targets.iter().take(usize::try_from(var.num_targets).unwrap_or(0)) {
+            for target in var.targets.iter().take(usize::from(var.num_targets)) {
                 let Some(prop) = driver_target(self.main, self.graph, var, target) else { continue };
                 let target_id = prop.owner;
                 self.build_id(target_id);

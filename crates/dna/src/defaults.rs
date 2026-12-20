@@ -2083,7 +2083,7 @@ impl DnaDefault for Object {
         s.upflag = 2;
         s.duplicator_visibility_flag = 3;
         s.col_group = 1;
-        s.col_mask = -1;
+        s.col_mask = 65535;
         s.rotmode = 1;
         s.dt = 5;
         s.empty_drawtype = 2;
@@ -2501,7 +2501,7 @@ impl DnaDefault for ToolSettings {
         s.select_thresh = 0.01;
         s.autokey_mode = 3;
         s.transform_pivot_point = 3;
-        s.snap_node_mode = -128;
+        s.snap_node_mode = 128;
         s.snap_mode = 256;
         s.snap_uv_mode = 256;
         s.snap_anim_mode = 1;

@@ -27,7 +27,7 @@ pub fn modify_mesh(umd: &UVWarpModifierData, ctx: &ModifierEvalContext<'_>, mut 
     let mut warp = unit;
     if let (Some(src), Some(dst)) = (ctx.object_at(umd.object_src), ctx.object_at(umd.object_dst)) {
         warp = dst.object_to_world.inverted().unwrap_or(ZERO).mul(&src.object_to_world);
-        let (u, v) = (usize::try_from(umd.axis_u).unwrap_or(0), usize::try_from(umd.axis_v).unwrap_or(0));
+        let (u, v) = (usize::from(umd.axis_u), usize::from(umd.axis_v));
         if umd.center != [0.0; 2] {
             let mut center = [0.0; 3];
             for (axis, x) in [u, v].into_iter().zip(umd.center) {

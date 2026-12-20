@@ -283,7 +283,7 @@ impl NlaStrip {
     }
 
     /// `BKE_nlastrip_validate_fcurves`: F-Curves for what is animated on the strip itself.
-    pub fn validate_fcurves(&mut self, auto_smoothing: i8, handle: u8, ipo: i8) {
+    pub fn validate_fcurves(&mut self, auto_smoothing: u8, handle: u8, ipo: u8) {
         let new = |path: &str| FCurve {
             flag: FCURVE_VISIBLE | FCURVE_SELECTED,
             auto_smoothing,

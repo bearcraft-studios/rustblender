@@ -588,7 +588,7 @@ fn sockets_to_interface(main: &mut Main<'_>, tree: Tree) {
                     new.flag |= set;
                 }
             }
-            new.attribute_domain = s.attribute_domain.cast_unsigned().into();
+            new.attribute_domain = s.attribute_domain.into();
             new.default_attribute_name = s.default_attribute_name;
             new.socket_data = s.default_value;
             new.properties = s.prop;
@@ -1077,7 +1077,7 @@ fn bone_layers(main: &mut Main<'_>) {
         let mut collections = Vec::new();
         for layer in 0..32 {
             let mask = 1u32 << layer;
-            if arm.layer_used as u32 & mask == 0 {
+            if arm.layer_used & mask == 0 {
                 continue;
             }
             let named = properties
@@ -1088,7 +1088,7 @@ fn bone_layers(main: &mut Main<'_>) {
                 Some(n) => format!("Layer {} - {n}", layer + 1),
                 None => format!("Layer {}", layer + 1),
             };
-            collections.push((mask, new_bone_collection(main, ar, &name, arm.layer as u32 & mask != 0)));
+            collections.push((mask, new_bone_collection(main, ar, &name, arm.layer & mask != 0)));
         }
         for b in bones(main, ar) {
             let layers = main.get::<dna::Bone>(b, 0).map_or(0, |b| b.layer as u32);

@@ -448,7 +448,7 @@ impl Regions {
         self.add(rgn::WINDOW, align::NONE, 0)
     }
 
-    fn link(self, spacetype: i8, data: SpaceData) -> SpaceLink {
+    fn link(self, spacetype: u8, data: SpaceData) -> SpaceLink {
         SpaceLink { regionbase: self.0, ..SpaceLink::new(spacetype, data) }
     }
 }
@@ -776,7 +776,7 @@ const UNIT_X: i32 = 20;
 pub fn space_types() -> SpaceTypes {
     let panels = |id: i16| region(id).init(panels_init);
     let window = |init: RegionInit| region(rgn::WINDOW).init(init);
-    let list: Vec<(i8, &'static str, SpaceCreate, Vec<RegionType>)> = vec![
+    let list: Vec<(u8, &'static str, SpaceCreate, Vec<RegionType>)> = vec![
         (
             space_type::FILE,
             "File Browser",

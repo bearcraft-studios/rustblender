@@ -164,14 +164,13 @@ impl Preferred {
     /// `preferred_units_from_UnitSettings`.
     #[must_use]
     pub fn new(s: &UnitSettings) -> Preferred {
-        let of = |v: i8| i32::from(v as u8);
         Preferred {
-            system: of(s.system),
-            rotation: of(s.system_rotation),
-            length: of(s.length_unit),
-            mass: of(s.mass_unit),
-            time: of(s.time_unit),
-            temperature: of(s.temperature_unit),
+            system: i32::from(s.system),
+            rotation: i32::from(s.system_rotation),
+            length: i32::from(s.length_unit),
+            mass: i32::from(s.mass_unit),
+            time: i32::from(s.time_unit),
+            temperature: i32::from(s.temperature_unit),
         }
     }
 

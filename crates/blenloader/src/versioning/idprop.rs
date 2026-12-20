@@ -42,7 +42,7 @@ pub(super) fn find_type(main: &Main<'_>, group: usize, name: &str, ty: i32) -> O
 
 fn new(main: &mut Main<'_>, owner: usize, name: &str, ty: i32, f: impl FnOnce(&mut IDProperty)) -> usize {
     let mut p: IDProperty = bytemuck::Zeroable::zeroed();
-    p.r#type = ty as i8;
+    p.r#type = ty as u8;
     dna::set_str(&mut p.name, name);
     f(&mut p);
     main.add_struct(owner, &p)

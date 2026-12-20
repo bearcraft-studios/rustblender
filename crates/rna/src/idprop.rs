@@ -14,19 +14,19 @@ use crate::data::{DataPtr, RnaData};
 use dna::{DnaStruct, IDProperty, IDPropertyData, Ptr, str_of};
 use std::mem::offset_of;
 
-pub const IDP_STRING: i8 = 0;
-pub const IDP_INT: i8 = 1;
-pub const IDP_FLOAT: i8 = 2;
-pub const IDP_ARRAY: i8 = 5;
-pub const IDP_GROUP: i8 = 6;
-pub const IDP_ID: i8 = 7;
-pub const IDP_DOUBLE: i8 = 8;
-pub const IDP_IDPARRAY: i8 = 9;
-pub const IDP_BOOLEAN: i8 = 10;
+pub const IDP_STRING: u8 = 0;
+pub const IDP_INT: u8 = 1;
+pub const IDP_FLOAT: u8 = 2;
+pub const IDP_ARRAY: u8 = 5;
+pub const IDP_GROUP: u8 = 6;
+pub const IDP_ID: u8 = 7;
+pub const IDP_DOUBLE: u8 = 8;
+pub const IDP_IDPARRAY: u8 = 9;
+pub const IDP_BOOLEAN: u8 = 10;
 
-pub const IDP_STRING_SUB_UTF8: i8 = 0;
+pub const IDP_STRING_SUB_UTF8: u8 = 0;
 /// Bytes, without a terminator counted.
-pub const IDP_STRING_SUB_BYTE: i8 = 1;
+pub const IDP_STRING_SUB_BYTE: u8 = 1;
 
 pub const IDP_FLAG_OVERRIDABLE_LIBRARY: i16 = 1 << 0;
 /// The type can't be changed by assigning another (values of defined properties).
@@ -74,7 +74,7 @@ impl<'a> IdProp<'a> {
     }
 
     #[must_use]
-    pub fn type_(&self) -> i8 {
+    pub fn type_(&self) -> u8 {
         self.p.r#type
     }
 

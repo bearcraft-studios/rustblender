@@ -443,7 +443,7 @@ fn is_at_rest(ob: &EvalObject<'_>) -> bool {
 pub fn pose_eval_init_ik(objects: &mut EvalObjects<'_>, ptr: Ptr) {
     let Some(ob) = objects.get(ptr).filter(|ob| !is_at_rest(ob)) else { return };
     let Some(pose) = &ob.pose else { return };
-    let has = |flag: i8| -> Vec<usize> {
+    let has = |flag: u8| -> Vec<usize> {
         pose.channels.iter().enumerate().filter(|(_, c)| c.constflag & flag != 0).map(|(i, _)| i).collect()
     };
     let splines = has(PCHAN_HAS_SPLINEIK);

@@ -153,7 +153,7 @@ fn fluid_formats(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
         item(FLUID_DOMAIN_FILE_UNI, "UNI", 0, "Uni Cache", "Uni file format (.uni)"),
         item(FLUID_DOMAIN_FILE_OPENVDB, "OPENVDB", 0, "OpenVDB", "OpenVDB file format (.vdb)"),
     ];
-    if [s.cache_data_format, s.cache_noise_format].iter().any(|f| i32::from(*f as u8) == FLUID_DOMAIN_FILE_RAW) {
+    if [s.cache_data_format, s.cache_noise_format].iter().any(|f| i32::from(*f) == FLUID_DOMAIN_FILE_RAW) {
         out.push(item(FLUID_DOMAIN_FILE_RAW, "RAW", 0, "Raw Cache", "Raw file format (.raw)"));
     }
     Ok(Cow::Owned(out))

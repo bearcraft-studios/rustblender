@@ -1214,8 +1214,8 @@ pub struct IDProperty {
     pub next: Ptr,
     /// `IDProperty *prev`
     pub prev: Ptr,
-    pub r#type: i8,
-    pub subtype: i8,
+    pub r#type: u8,
+    pub subtype: u8,
     pub flag: i16,
     pub name: [u8; 64],
     pub _pad0: [u8; 4],
@@ -1303,7 +1303,7 @@ pub struct IDOverrideLibraryProperty {
     pub operations: ListBase,
     pub tag: i16,
     pub _pad: [u8; 2],
-    pub rna_prop_type: i32,
+    pub rna_prop_type: u32,
 }
 impl DnaStruct for IDOverrideLibraryProperty {
     const SDNA_INDEX: usize = 11;
@@ -1377,10 +1377,10 @@ pub struct ID {
     pub tag: i32,
     pub us: i32,
     pub icon_id: i32,
-    pub recalc: i32,
-    pub recalc_up_to_undo_push: i32,
-    pub recalc_after_undo_push: i32,
-    pub session_uid: i32,
+    pub recalc: u32,
+    pub recalc_up_to_undo_push: u32,
+    pub recalc_after_undo_push: u32,
+    pub session_uid: u32,
     pub deep_hash: IDHash,
     /// `IDProperty *properties`
     pub properties: Ptr,
@@ -1483,8 +1483,8 @@ const _: () = assert!(core::mem::offset_of!(LibraryWeakReference, _pad) == 1282)
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct PreviewImage {
-    pub w: [i32; 2],
-    pub h: [i32; 2],
+    pub w: [u32; 2],
+    pub h: [u32; 2],
     pub flag: [i16; 2],
     pub changed_timestamp: [i16; 2],
     /// `int *rect[2]`
@@ -1675,10 +1675,10 @@ pub struct bPoseChannel {
     pub ikflag: i16,
     pub protectflag: i16,
     pub agrp_index: i16,
-    pub constflag: i8,
-    pub selectflag: i8,
-    pub drawflag: i8,
-    pub bboneflag: i8,
+    pub constflag: u8,
+    pub selectflag: u8,
+    pub drawflag: u8,
+    pub bboneflag: u8,
     pub _pad0: [u8; 4],
     /// `bPoseChannel *parent`
     pub parent: Ptr,
@@ -2044,7 +2044,7 @@ const _: () = assert!(core::mem::offset_of!(bDopeSheet, renameIndex) == 108);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SpaceAction_Runtime {
-    pub flag: i8,
+    pub flag: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for SpaceAction_Runtime {
@@ -2080,8 +2080,8 @@ pub struct SpaceAction {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     /// `bAction *action`
@@ -2089,10 +2089,10 @@ pub struct SpaceAction {
     pub ads: bDopeSheet,
     pub timeslide: f32,
     pub flag: i16,
-    pub mode: i8,
-    pub mode_prev: i8,
-    pub autosnap: i8,
-    pub _pad1: i8,
+    pub mode: u8,
+    pub mode_prev: u8,
+    pub autosnap: u8,
+    pub _pad1: u8,
     pub cache_display: u16,
     pub _pad2: [u8; 4],
     pub overlays: SpaceActionOverlays,
@@ -2293,7 +2293,7 @@ const _: () = assert!(core::mem::offset_of!(FModifier, blendout) == 124);
 pub struct FMod_Generator {
     /// `float *coefficients`
     pub coefficients: Ptr,
-    pub arraysize: i32,
+    pub arraysize: u32,
     pub poly_order: i32,
     pub mode: i32,
     pub flag: i32,
@@ -2423,7 +2423,7 @@ pub struct FMod_Noise {
     pub lacunarity: f32,
     pub depth: i16,
     pub modification: i16,
-    pub legacy_noise: i8,
+    pub legacy_noise: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for FMod_Noise {
@@ -2488,7 +2488,7 @@ pub struct DriverTarget {
     pub rna_path: Ptr,
     pub pchan_name: [u8; 64],
     pub transChan: i16,
-    pub rotation_mode: i8,
+    pub rotation_mode: u8,
     pub _pad: [u8; 5],
     pub flag: i16,
     pub options: i16,
@@ -2523,8 +2523,8 @@ pub struct DriverVar {
     pub prev: Ptr,
     pub name: [u8; 64],
     pub targets: [DriverTarget; 8],
-    pub num_targets: i8,
-    pub r#type: i8,
+    pub num_targets: u8,
+    pub r#type: u8,
     pub flag: i16,
     pub curval: f32,
 }
@@ -2607,11 +2607,11 @@ pub struct FCurve {
     pub bezt: Ptr,
     /// `FPoint *fpt`
     pub fpt: Ptr,
-    pub totvert: i32,
+    pub totvert: u32,
     pub active_keyframe_index: i32,
     pub flag: i16,
     pub extend: i16,
-    pub auto_smoothing: i8,
+    pub auto_smoothing: u8,
     pub _pad: [u8; 5],
     pub local_view_bits: u16,
     pub array_index: i32,
@@ -2985,7 +2985,7 @@ pub struct Bone {
     pub drawtype: i8,
     pub _pad1: [u8; 3],
     pub color: BoneColor,
-    pub inherit_scale_mode: i8,
+    pub inherit_scale_mode: u8,
     pub _pad: [u8; 3],
     pub arm_head: [f32; 3],
     pub arm_tail: [f32; 3],
@@ -3023,10 +3023,10 @@ pub struct Bone {
     pub size: [f32; 3],
     pub layer: i32,
     pub segments: i16,
-    pub bbone_mapping_mode: i8,
+    pub bbone_mapping_mode: u8,
     pub _pad2: [u8; 7],
-    pub bbone_prev_type: i8,
-    pub bbone_next_type: i8,
+    pub bbone_prev_type: u8,
+    pub bbone_next_type: u8,
     pub bbone_flag: i32,
     pub bbone_prev_flag: i16,
     pub bbone_next_flag: i16,
@@ -3117,7 +3117,7 @@ pub struct bArmature {
     pub act_bone: Ptr,
     /// `EditBone *act_edbone`
     pub act_edbone: Ptr,
-    pub needs_flush_to_id: i8,
+    pub needs_flush_to_id: u8,
     pub _pad0: [u8; 3],
     pub flag: i32,
     pub drawtype: i32,
@@ -3130,9 +3130,9 @@ pub struct bArmature {
     pub collection_array_num: i32,
     pub collection_root_count: i32,
     pub active_collection_name: [u8; 64],
-    pub layer_used: i32,
-    pub layer: i32,
-    pub layer_protected: i32,
+    pub layer_used: u32,
+    pub layer: u32,
+    pub layer_protected: u32,
     pub axes_position: f32,
     /// `bke::bArmature_Runtime *runtime`
     pub runtime: Ptr,
@@ -3956,31 +3956,31 @@ pub struct Brush {
     pub sculpt_plane: i32,
     pub plane_offset: f32,
     pub gradient_spacing: i32,
-    pub gradient_stroke_mode: i8,
-    pub gradient_fill_mode: i8,
-    pub has_unsaved_changes: i8,
-    pub falloff_shape: i8,
+    pub gradient_stroke_mode: u8,
+    pub gradient_fill_mode: u8,
+    pub has_unsaved_changes: u8,
+    pub falloff_shape: u8,
     /// stored in files as `falloff_angle`
     pub falloff_angle_legacy: f32,
     /// stored in files as `sculpt_tool`
-    pub sculpt_brush_type: i8,
+    pub sculpt_brush_type: u8,
     /// stored in files as `vertexpaint_tool`
-    pub vertex_brush_type: i8,
+    pub vertex_brush_type: u8,
     /// stored in files as `weightpaint_tool`
-    pub weight_brush_type: i8,
+    pub weight_brush_type: u8,
     /// stored in files as `imagepaint_tool`
-    pub image_brush_type: i8,
-    pub mask_tool: i8,
+    pub image_brush_type: u8,
+    pub mask_tool: u8,
     /// stored in files as `gpencil_tool`
-    pub gpencil_brush_type: i8,
+    pub gpencil_brush_type: u8,
     /// stored in files as `gpencil_vertex_tool`
-    pub gpencil_vertex_brush_type: i8,
+    pub gpencil_vertex_brush_type: u8,
     /// stored in files as `gpencil_sculpt_tool`
-    pub gpencil_sculpt_brush_type: i8,
+    pub gpencil_sculpt_brush_type: u8,
     /// stored in files as `gpencil_weight_tool`
-    pub gpencil_weight_brush_type: i8,
+    pub gpencil_weight_brush_type: u8,
     /// stored in files as `curves_sculpt_tool`
-    pub curves_sculpt_brush_type: i8,
+    pub curves_sculpt_brush_type: u8,
     pub _pad1: [u8; 2],
     pub autosmooth_factor: f32,
     pub tilt_strength_factor: f32,
@@ -4351,19 +4351,19 @@ pub struct CacheFile {
     /// `ListBase` of `CacheFileLayer`
     pub layers: ListBase,
     pub filepath: [u8; 1024],
-    pub is_sequence: i8,
-    pub forward_axis: i8,
-    pub up_axis: i8,
-    pub override_frame: i8,
+    pub is_sequence: u8,
+    pub forward_axis: u8,
+    pub up_axis: u8,
+    pub override_frame: u8,
     pub scale: f32,
     pub frame: f32,
     pub frame_offset: f32,
     pub flag: i16,
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad1: [u8; 1],
     pub active_layer: i32,
     pub _pad2: [u8; 3],
-    pub velocity_unit: i8,
+    pub velocity_unit: u8,
     pub velocity_name: [u8; 64],
     pub _pad3: [u8; 4],
     /// `CacheArchiveHandle *handle`
@@ -4525,7 +4525,7 @@ pub struct Camera {
     pub id: ID,
     /// `AnimData *adt`
     pub adt: Ptr,
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad0: [u8; 1],
     /// stored in files as `dtx`
     pub composition_guide_flags: i16,
@@ -4545,8 +4545,8 @@ pub struct Camera {
     pub shifty: f32,
     /// stored in files as `YF_dofdist`
     pub dof_distance: f32,
-    pub sensor_fit: i8,
-    pub panorama_type: i8,
+    pub sensor_fit: u8,
+    pub panorama_type: u8,
     pub _pad2: [u8; 6],
     pub fisheye_fov: f32,
     pub fisheye_lens: f32,
@@ -4982,7 +4982,7 @@ pub struct Collection {
     pub importer: Ptr,
     /// `PreviewImage *preview`
     pub preview: Ptr,
-    pub layer: i32,
+    pub layer: u32,
     /// stored in files as `dupli_ofs`
     pub instance_offset: [f32; 3],
     pub flag: u8,
@@ -5250,7 +5250,7 @@ const _: () = assert!(core::mem::offset_of!(ColorManagedViewSettings, _pad2) == 
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ColorManagedDisplaySettings {
     pub display_device: [u8; 64],
-    pub emulation: i8,
+    pub emulation: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for ColorManagedDisplaySettings {
@@ -5306,9 +5306,9 @@ const _: () = assert!(core::mem::offset_of!(CBData, cur) == 20);
 pub struct ColorBand {
     pub tot: i16,
     pub cur: i16,
-    pub ipotype: i8,
-    pub ipotype_hue: i8,
-    pub color_mode: i8,
+    pub ipotype: u8,
+    pub ipotype_hue: u8,
+    pub color_mode: u8,
     pub _pad: [u8; 1],
     pub data: [CBData; 32],
 }
@@ -5337,8 +5337,8 @@ pub struct bConstraint {
     pub data: Ptr,
     pub r#type: i16,
     pub flag: i16,
-    pub ownspace: i8,
-    pub tarspace: i8,
+    pub ownspace: u8,
+    pub tarspace: u8,
     pub ui_expand_flag: i16,
     /// `Object *space_object`
     pub space_object: Ptr,
@@ -5382,8 +5382,8 @@ pub struct bConstraintTarget {
     pub tar: Ptr,
     pub subtarget: [u8; 64],
     pub matrix: [[f32; 4]; 4],
-    pub space: i8,
-    pub _pad1: i8,
+    pub space: u8,
+    pub _pad1: u8,
     pub flag: i16,
     pub r#type: i16,
     pub rotOrder: i16,
@@ -5537,8 +5537,8 @@ pub struct bRotateLikeConstraint {
     /// `Object *tar`
     pub tar: Ptr,
     pub flag: i32,
-    pub euler_order: i8,
-    pub mix_mode: i8,
+    pub euler_order: u8,
+    pub mix_mode: u8,
     pub _pad: [u8; 2],
     pub subtarget: [u8; 64],
 }
@@ -5599,8 +5599,8 @@ const _: () = assert!(core::mem::offset_of!(bSizeLikeConstraint, subtarget) == 1
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bSameVolumeConstraint {
     /// stored in files as `flag`
-    pub free_axis: i8,
-    pub mode: i8,
+    pub free_axis: u8,
+    pub mode: u8,
     pub _pad: [u8; 2],
     pub volume: f32,
 }
@@ -5621,7 +5621,7 @@ pub struct bTransLikeConstraint {
     /// `Object *tar`
     pub tar: Ptr,
     pub flag: i32,
-    pub mix_mode: i8,
+    pub mix_mode: u8,
     pub _pad: [u8; 3],
     pub subtarget: [u8; 64],
 }
@@ -5673,7 +5673,7 @@ pub struct bActionConstraint {
     pub min: f32,
     pub max: f32,
     pub flag: i32,
-    pub mix_mode: i8,
+    pub mix_mode: u8,
     pub _pad: [u8; 3],
     pub eval_time: f32,
     /// `bAction *act`
@@ -5893,12 +5893,12 @@ pub struct bTransformConstraint {
     pub from: i16,
     pub to: i16,
     pub map: [u8; 3],
-    pub expo: i8,
-    pub from_rotation_mode: i8,
-    pub to_euler_order: i8,
-    pub mix_mode_loc: i8,
-    pub mix_mode_rot: i8,
-    pub mix_mode_scale: i8,
+    pub expo: u8,
+    pub from_rotation_mode: u8,
+    pub to_euler_order: u8,
+    pub mix_mode_loc: u8,
+    pub mix_mode_rot: u8,
+    pub mix_mode_scale: u8,
     pub _pad: [u8; 3],
     pub from_min: [f32; 3],
     pub from_max: [f32; 3],
@@ -6004,7 +6004,7 @@ pub struct bRotLimitConstraint {
     pub zmax: f32,
     pub flag: i16,
     pub flag2: i16,
-    pub euler_order: i8,
+    pub euler_order: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for bRotLimitConstraint {
@@ -6084,13 +6084,13 @@ pub struct bShrinkwrapConstraint {
     pub target: Ptr,
     pub dist: f32,
     pub shrinkType: i16,
-    pub projAxis: i8,
-    pub projAxisSpace: i8,
+    pub projAxis: u8,
+    pub projAxisSpace: u8,
     pub projLimit: f32,
-    pub shrinkMode: i8,
-    pub flag: i8,
-    pub trackAxis: i8,
-    pub _pad: i8,
+    pub shrinkMode: u8,
+    pub flag: u8,
+    pub trackAxis: u8,
+    pub _pad: u8,
 }
 impl DnaStruct for bShrinkwrapConstraint {
     const SDNA_INDEX: usize = 144;
@@ -6240,18 +6240,18 @@ pub struct BezTriple {
     pub tilt: f32,
     pub weight: f32,
     pub radius: f32,
-    pub ipo: i8,
+    pub ipo: u8,
     pub h1: u8,
     pub h2: u8,
     pub f1: u8,
     pub f2: u8,
     pub f3: u8,
-    pub hide: i8,
-    pub easing: i8,
+    pub hide: u8,
+    pub easing: u8,
     pub back: f32,
     pub amplitude: f32,
     pub period: f32,
-    pub auto_handle_type: i8,
+    pub auto_handle_type: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for BezTriple {
@@ -6372,7 +6372,7 @@ const _: () = assert!(core::mem::offset_of!(Nurb, charidx) == 84);
 pub struct CharInfo {
     pub kern: f32,
     pub mat_nr: i16,
-    pub flag: i8,
+    pub flag: u8,
     pub _pad: [u8; 1],
 }
 impl DnaStruct for CharInfo {
@@ -6434,7 +6434,7 @@ pub struct Curve {
     /// stored in files as `type`
     pub ob_type: i16,
     /// stored in files as `texflag`
-    pub texspace_flag: i8,
+    pub texspace_flag: u8,
     pub _pad0: [u8; 7],
     pub twist_mode: i16,
     pub twist_smooth: f32,
@@ -6455,13 +6455,13 @@ pub struct Curve {
     pub resolv_ren: i16,
     pub actnu: i32,
     pub actvert: i32,
-    pub overflow: i8,
-    pub spacemode: i8,
-    pub align_y: i8,
-    pub bevel_mode: i8,
-    pub taper_radius_mode: i8,
-    pub fill_solver: i8,
-    pub fill_rule: i8,
+    pub overflow: u8,
+    pub spacemode: u8,
+    pub align_y: u8,
+    pub bevel_mode: u8,
+    pub taper_radius_mode: u8,
+    pub fill_solver: u8,
+    pub fill_rule: u8,
     pub _pad: [u8; 1],
     pub spacing: f32,
     pub linedist: f32,
@@ -6502,10 +6502,10 @@ pub struct Curve {
     pub ctime: f32,
     pub bevfac1: f32,
     pub bevfac2: f32,
-    pub bevfac1_mapping: i8,
-    pub bevfac2_mapping: i8,
+    pub bevfac1_mapping: u8,
+    pub bevfac2_mapping: u8,
     pub _pad2: [u8; 1],
-    pub edit_data_from_original: i8,
+    pub edit_data_from_original: u8,
     /// `Curves *curve_eval`
     pub curve_eval: Ptr,
     /// `draw::CurveBatchCache *batch_cache`
@@ -6599,8 +6599,8 @@ pub struct CurveProfilePoint {
     pub x: f32,
     pub y: f32,
     pub flag: i16,
-    pub h1: i8,
-    pub h2: i8,
+    pub h1: u8,
+    pub h2: u8,
     pub h1_loc: [f32; 2],
     pub h2_loc: [f32; 2],
     pub _pad: [u8; 4],
@@ -6714,8 +6714,8 @@ pub struct Curves {
     /// `Material **mat`
     pub mat: Ptr,
     pub totcol: i16,
-    pub symmetry: i8,
-    pub selection_domain: i8,
+    pub symmetry: u8,
+    pub selection_domain: u8,
     pub _pad: [u8; 4],
     /// `Object *surface`
     pub surface: Ptr,
@@ -7435,8 +7435,8 @@ pub struct FluidDomainSettings {
     pub sndparticle_l_max: f32,
     pub sndparticle_potential_radius: i32,
     pub sndparticle_update_radius: i32,
-    pub sndparticle_boundary: i8,
-    pub sndparticle_combined_export: i8,
+    pub sndparticle_boundary: u8,
+    pub sndparticle_combined_export: u8,
     pub _pad7: [u8; 6],
     /// stored in files as `guiding_alpha`
     pub guide_alpha: f32,
@@ -7458,10 +7458,10 @@ pub struct FluidDomainSettings {
     pub cache_frame_pause_guide: i32,
     pub cache_frame_offset: i32,
     pub cache_flag: i32,
-    pub cache_mesh_format: i8,
-    pub cache_data_format: i8,
-    pub cache_particle_format: i8,
-    pub cache_noise_format: i8,
+    pub cache_mesh_format: u8,
+    pub cache_data_format: u8,
+    pub cache_particle_format: u8,
+    pub cache_noise_format: u8,
     pub cache_directory: [u8; 1024],
     pub error: [u8; 64],
     pub cache_type: i16,
@@ -7485,24 +7485,24 @@ pub struct FluidDomainSettings {
     pub gridlines_lower_bound: f32,
     pub gridlines_upper_bound: f32,
     pub gridlines_range_color: [f32; 4],
-    pub axis_slice_method: i8,
-    pub slice_axis: i8,
-    pub show_gridlines: i8,
-    pub draw_velocity: i8,
-    pub vector_draw_type: i8,
-    pub vector_field: i8,
-    pub vector_scale_with_magnitude: i8,
-    pub vector_draw_mac_components: i8,
-    pub use_coba: i8,
-    pub coba_field: i8,
-    pub interp_method: i8,
-    pub gridlines_color_field: i8,
-    pub gridlines_cell_filter: i8,
+    pub axis_slice_method: u8,
+    pub slice_axis: u8,
+    pub show_gridlines: u8,
+    pub draw_velocity: u8,
+    pub vector_draw_type: u8,
+    pub vector_field: u8,
+    pub vector_scale_with_magnitude: u8,
+    pub vector_draw_mac_components: u8,
+    pub use_coba: u8,
+    pub coba_field: u8,
+    pub interp_method: u8,
+    pub gridlines_color_field: u8,
+    pub gridlines_cell_filter: u8,
     pub _pad10: [u8; 3],
     pub velocity_scale: f32,
     pub openvdb_compression: i32,
     pub clipping: f32,
-    pub openvdb_data_depth: i8,
+    pub openvdb_data_depth: u8,
     pub _pad11: [u8; 7],
     pub viewsettings: i32,
     pub _pad12: [u8; 4],
@@ -7512,7 +7512,7 @@ pub struct FluidDomainSettings {
     pub ptcaches: [ListBase; 2],
     pub cache_comp: i32,
     pub cache_high_comp: i32,
-    pub cache_file_format: i8,
+    pub cache_file_format: u8,
     pub _pad13: [u8; 7],
 }
 impl DnaStruct for FluidDomainSettings {
@@ -7958,7 +7958,7 @@ const _: () = assert!(core::mem::offset_of!(bGPDspoint, _pad2) == 60);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bGPDtriangle {
-    pub verts: [i32; 3],
+    pub verts: [u32; 3],
 }
 impl DnaStruct for bGPDtriangle {
     const SDNA_INDEX: usize = 179;
@@ -8748,7 +8748,7 @@ pub struct ColorGpencilModifierData {
     pub pass_index: i32,
     pub flag: i32,
     pub hsv: [f32; 3],
-    pub modify_color: i8,
+    pub modify_color: u8,
     pub _pad: [u8; 3],
     pub layer_pass: i32,
     pub _pad1: [u8; 4],
@@ -8786,7 +8786,7 @@ pub struct OpacityGpencilModifierData {
     pub pass_index: i32,
     pub flag: i32,
     pub factor: f32,
-    pub modify_color: i8,
+    pub modify_color: u8,
     pub _pad: [u8; 3],
     pub layer_pass: i32,
     /// stored in files as `hardeness`
@@ -9152,7 +9152,7 @@ pub struct HookGpencilModifierData {
     pub layer_pass: i32,
     pub _pad: [u8; 4],
     pub flag: i32,
-    pub falloff_type: i8,
+    pub falloff_type: u8,
     pub _pad1: [u8; 3],
     pub parentinv: [[f32; 4]; 4],
     pub cent: [f32; 3],
@@ -9550,8 +9550,8 @@ pub struct LineartGpencilModifierData {
     pub modifier: GpencilModifierData,
     /// stored in files as `line_types`
     pub edge_types: u16,
-    pub source_type: i8,
-    pub use_multiple_levels: i8,
+    pub source_type: u8,
+    pub use_multiple_levels: u8,
     pub level_start: i16,
     pub level_end: i16,
     /// `Object *source_camera`
@@ -9575,12 +9575,12 @@ pub struct LineartGpencilModifierData {
     pub opacity: f32,
     pub thickness: i16,
     /// stored in files as `transparency_flags`
-    pub mask_switches: i8,
+    pub mask_switches: u8,
     /// stored in files as `transparency_mask`
-    pub material_mask_bits: i8,
-    pub intersection_mask: i8,
-    pub shadow_selection: i8,
-    pub silhouette_selection: i8,
+    pub material_mask_bits: u8,
+    pub intersection_mask: u8,
+    pub shadow_selection: u8,
+    pub silhouette_selection: u8,
     pub _pad: [u8; 1],
     pub crease_threshold: f32,
     pub angle_splitting_threshold: f32,
@@ -9589,11 +9589,11 @@ pub struct LineartGpencilModifierData {
     pub calculation_flags: i32,
     pub flags: i32,
     pub stroke_depth_offset: f32,
-    pub level_start_override: i8,
-    pub level_end_override: i8,
+    pub level_start_override: u8,
+    pub level_end_override: u8,
     pub edge_types_override: i16,
-    pub shadow_selection_override: i8,
-    pub shadow_use_silhouette_override: i8,
+    pub shadow_selection_override: u8,
+    pub shadow_use_silhouette_override: u8,
     pub _pad2: [u8; 6],
     /// `LineartCache *cache`
     pub cache: Ptr,
@@ -9666,11 +9666,11 @@ pub struct ShrinkwrapGpencilModifierData {
     pub layer_pass: i32,
     pub keep_dist: f32,
     pub shrink_type: i16,
-    pub shrink_opts: i8,
-    pub shrink_mode: i8,
+    pub shrink_opts: u8,
+    pub shrink_mode: u8,
     pub proj_limit: f32,
-    pub proj_axis: i8,
-    pub subsurf_levels: i8,
+    pub proj_axis: u8,
+    pub subsurf_levels: u8,
     pub _pad: [u8; 6],
     pub smooth_factor: f32,
     pub smooth_step: i32,
@@ -10065,8 +10065,8 @@ pub struct ImageUser {
     pub frames: i32,
     pub offset: i32,
     pub sfra: i32,
-    pub cycl: i8,
-    pub multiview_eye: i8,
+    pub cycl: u8,
+    pub multiview_eye: u8,
     pub pass: i16,
     pub tile: i32,
     pub multi_index: i16,
@@ -10213,8 +10213,8 @@ pub struct ImageTile {
     pub tile_number: i32,
     pub gen_x: i32,
     pub gen_y: i32,
-    pub gen_type: i8,
-    pub gen_flag: i8,
+    pub gen_type: u8,
+    pub gen_flag: u8,
     pub gen_depth: i16,
     pub gen_color: [f32; 4],
     pub label: [u8; 64],
@@ -10270,17 +10270,17 @@ pub struct Image {
     pub _pad3: [u8; 4],
     pub gen_x: i32,
     pub gen_y: i32,
-    pub gen_type: i8,
-    pub gen_flag: i8,
+    pub gen_type: u8,
+    pub gen_flag: u8,
     pub gen_depth: i16,
     pub gen_color: [f32; 4],
     pub aspx: f32,
     pub aspy: f32,
     pub colorspace_settings: ColorManagedColorspaceSettings,
-    pub alpha_mode: i8,
-    pub _pad: i8,
-    pub eye: i8,
-    pub views_format: i8,
+    pub alpha_mode: u8,
+    pub _pad: u8,
+    pub eye: u8,
+    pub views_format: u8,
     pub active_tile_index: i32,
     /// `ListBase` of `ImageTile`
     pub tiles: ListBase,
@@ -10396,8 +10396,8 @@ pub struct Key {
     pub from: Ptr,
     pub totkey: i32,
     pub flag: i16,
-    pub r#type: i8,
-    pub _pad2: i8,
+    pub r#type: u8,
+    pub _pad2: u8,
     pub ctime: f32,
     pub uidgen: i32,
 }
@@ -10436,9 +10436,9 @@ pub struct Lattice {
     pub opntsv: i16,
     pub opntsw: i16,
     pub _pad2: [u8; 3],
-    pub typeu: i8,
-    pub typev: i8,
-    pub typew: i8,
+    pub typeu: u8,
+    pub typev: u8,
+    pub typew: u8,
     pub actbp: i32,
     pub fu: f32,
     pub fv: f32,
@@ -10509,12 +10509,12 @@ pub struct Base {
     pub object: Ptr,
     /// `Base *base_orig`
     pub base_orig: Ptr,
-    pub lay: i32,
+    pub lay: u32,
     pub flag: i16,
     pub flag_from_collection: i16,
     pub flag_legacy: i16,
-    pub local_view_bits: i16,
-    pub local_collections_bits: i16,
+    pub local_view_bits: u16,
+    pub local_collections_bits: u16,
     pub _pad1: [u8; 2],
 }
 impl DnaStruct for Base {
@@ -10551,7 +10551,7 @@ pub struct LayerCollection {
     pub _pad: [u8; 4],
     /// `ListBase` of `LayerCollection`
     pub layer_collections: ListBase,
-    pub local_collections_bits: i16,
+    pub local_collections_bits: u16,
     pub _pad2: [i16; 3],
 }
 impl DnaStruct for LayerCollection {
@@ -10833,11 +10833,11 @@ pub struct LightProbe {
     pub id: ID,
     /// `AnimData *adt`
     pub adt: Ptr,
-    pub r#type: i8,
-    pub flag: i8,
-    pub attenuation_type: i8,
-    pub parallax_type: i8,
-    pub grid_flag: i8,
+    pub r#type: u8,
+    pub flag: u8,
+    pub attenuation_type: u8,
+    pub parallax_type: u8,
+    pub grid_flag: u8,
     pub _pad0: [u8; 3],
     pub distinf: f32,
     pub distpar: f32,
@@ -10984,8 +10984,8 @@ pub struct LightCacheTexture {
     /// `char *data`
     pub data: Ptr,
     pub tex_size: [i32; 3],
-    pub data_type: i8,
-    pub components: i8,
+    pub data_type: u8,
+    pub components: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for LightCacheTexture {
@@ -11188,8 +11188,8 @@ const _: () = assert!(core::mem::offset_of!(LightProbeGridCacheFrame, surfels) =
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct LightProbeObjectCache {
     pub cache_type: i32,
-    pub shared: i8,
-    pub dirty: i8,
+    pub shared: u8,
+    pub dirty: u8,
     pub _pad0: [u8; 2],
     /// `LightProbeGridCacheFrame *grid_static_cache`
     pub grid_static_cache: Ptr,
@@ -11848,7 +11848,7 @@ pub struct LineStyleGeometryModifier_SpatialNoise {
     pub modifier: LineStyleModifier,
     pub amplitude: f32,
     pub scale: f32,
-    pub octaves: i32,
+    pub octaves: u32,
     pub flags: i32,
 }
 impl DnaStruct for LineStyleGeometryModifier_SpatialNoise {
@@ -11870,7 +11870,7 @@ pub struct LineStyleGeometryModifier_PerlinNoise1D {
     pub frequency: f32,
     pub amplitude: f32,
     pub angle: f32,
-    pub octaves: i32,
+    pub octaves: u32,
     pub seed: i32,
     pub _pad1: [u8; 4],
 }
@@ -11895,7 +11895,7 @@ pub struct LineStyleGeometryModifier_PerlinNoise2D {
     pub frequency: f32,
     pub amplitude: f32,
     pub angle: f32,
-    pub octaves: i32,
+    pub octaves: u32,
     pub seed: i32,
     pub _pad1: [u8; 4],
 }
@@ -11986,11 +11986,11 @@ const _: () = assert!(core::mem::offset_of!(LineStyleGeometryModifier_GuidingLin
 pub struct LineStyleGeometryModifier_Blueprint {
     pub modifier: LineStyleModifier,
     pub flags: i32,
-    pub rounds: i32,
+    pub rounds: u32,
     pub backbone_length: f32,
-    pub random_radius: i32,
-    pub random_center: i32,
-    pub random_backbone: i32,
+    pub random_radius: u32,
+    pub random_center: u32,
+    pub random_backbone: u32,
 }
 impl DnaStruct for LineStyleGeometryModifier_Blueprint {
     const SDNA_INDEX: usize = 301;
@@ -12110,19 +12110,19 @@ pub struct FreestyleLineStyle {
     pub flag: i32,
     pub caps: i32,
     pub chaining: i32,
-    pub rounds: i32,
+    pub rounds: u32,
     pub split_length: f32,
     pub min_angle: f32,
     pub max_angle: f32,
     pub min_length: f32,
     pub max_length: f32,
-    pub chain_count: i32,
-    pub split_dash1: i16,
-    pub split_gap1: i16,
-    pub split_dash2: i16,
-    pub split_gap2: i16,
-    pub split_dash3: i16,
-    pub split_gap3: i16,
+    pub chain_count: u32,
+    pub split_dash1: u16,
+    pub split_gap1: u16,
+    pub split_dash2: u16,
+    pub split_gap2: u16,
+    pub split_dash3: u16,
+    pub split_gap3: u16,
     pub sort_key: i32,
     pub integration_type: i32,
     pub texstep: f32,
@@ -12130,12 +12130,12 @@ pub struct FreestyleLineStyle {
     pub pr_texture: i16,
     pub use_nodes: i16,
     pub _pad: [u8; 6],
-    pub dash1: i16,
-    pub gap1: i16,
-    pub dash2: i16,
-    pub gap2: i16,
-    pub dash3: i16,
-    pub gap3: i16,
+    pub dash1: u16,
+    pub gap1: u16,
+    pub dash2: u16,
+    pub gap2: u16,
+    pub dash3: u16,
+    pub gap3: u16,
     pub panel: i32,
     /// `MTex *mtex[18]`
     pub mtex: [Ptr; 18],
@@ -12375,8 +12375,8 @@ pub struct MaskSpline {
     /// `MaskSpline *prev`
     pub prev: Ptr,
     pub flag: i16,
-    pub offset_mode: i8,
-    pub weight_interp: i8,
+    pub offset_mode: u8,
+    pub weight_interp: u8,
     pub tot_point: i32,
     /// `MaskSplinePoint *points`
     pub points: Ptr,
@@ -12411,7 +12411,7 @@ pub struct MaskLayerShape {
     pub data: Ptr,
     pub tot_vert: i32,
     pub frame: i32,
-    pub flag: i8,
+    pub flag: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for MaskLayerShape {
@@ -12445,14 +12445,14 @@ pub struct MaskLayer {
     /// `MaskSplinePoint *act_point`
     pub act_point: Ptr,
     pub alpha: f32,
-    pub blend: i8,
-    pub blend_flag: i8,
-    pub falloff: i8,
-    pub fill_solver: i8,
+    pub blend: u8,
+    pub blend_flag: u8,
+    pub falloff: u8,
+    pub fill_solver: u8,
     pub _pad: [u8; 6],
-    pub flag: i8,
+    pub flag: u8,
     /// stored in files as `restrictflag`
-    pub visibility_flag: i8,
+    pub visibility_flag: u8,
 }
 impl DnaStruct for MaskLayer {
     const SDNA_INDEX: usize = 317;
@@ -12598,10 +12598,10 @@ const _: () = assert!(core::mem::offset_of!(MaterialGPencilStyle, gradient) == 2
 pub struct MaterialLineArt {
     pub flags: i32,
     /// stored in files as `transparency_mask`
-    pub material_mask_bits: i8,
-    pub mat_occlusion: i8,
-    pub intersection_priority: i8,
-    pub _pad: i8,
+    pub material_mask_bits: u8,
+    pub mat_occlusion: u8,
+    pub intersection_priority: u8,
+    pub _pad: u8,
 }
 impl DnaStruct for MaterialLineArt {
     const SDNA_INDEX: usize = 320;
@@ -12622,7 +12622,7 @@ pub struct Material {
     /// `AnimData *adt`
     pub adt: Ptr,
     pub flag: i16,
-    pub surface_render_method: i8,
+    pub surface_render_method: u8,
     pub _pad1: [u8; 1],
     pub r: f32,
     pub g: f32,
@@ -12637,8 +12637,8 @@ pub struct Material {
     pub gloss_mir: f32,
     pub roughness: f32,
     pub metallic: f32,
-    pub use_nodes: i8,
-    pub pr_type: i8,
+    pub use_nodes: u8,
+    pub pr_type: u8,
     pub pr_texture: i16,
     pub pr_flag: i16,
     pub index: i16,
@@ -12652,14 +12652,14 @@ pub struct Material {
     pub paint_active_slot: i16,
     pub paint_clone_slot: i16,
     pub tot_slots: i16,
-    pub displacement_method: i8,
-    pub thickness_mode: i8,
+    pub displacement_method: u8,
+    pub thickness_mode: u8,
     pub alpha_threshold: f32,
     pub refract_depth: f32,
-    pub blend_method: i8,
-    pub blend_shadow: i8,
-    pub blend_flag: i8,
-    pub volume_intersection_method: i8,
+    pub blend_method: u8,
+    pub blend_shadow: u8,
+    pub blend_flag: u8,
+    pub volume_intersection_method: u8,
     pub inflate_bounds: f32,
     pub _pad3: [u8; 4],
     /// `TexPaintSlot *texpaintslot`
@@ -12766,8 +12766,8 @@ pub struct Mesh {
     /// stored in files as `size`
     pub texspace_size: [f32; 3],
     /// stored in files as `texflag`
-    pub texspace_flag: i8,
-    pub editflag: i8,
+    pub texspace_flag: u8,
+    pub editflag: u8,
     pub flag: u16,
     /// stored in files as `smoothresh`
     pub smoothresh_legacy: f32,
@@ -12787,13 +12787,13 @@ pub struct Mesh {
     pub stencil_uv_map_attribute: Ptr,
     /// `char *clone_uv_map_attribute`
     pub clone_uv_map_attribute: Ptr,
-    pub symmetry: i8,
-    pub remesh_mode: i8,
+    pub symmetry: u8,
+    pub remesh_mode: u8,
     pub totcol: i16,
-    pub cd_flag: i8,
-    pub subdiv: i8,
-    pub subdivr: i8,
-    pub subsurftype: i8,
+    pub cd_flag: u8,
+    pub subdiv: u8,
+    pub subdivr: u8,
+    pub subsurftype: u8,
     /// `MPoly *mpoly`
     pub mpoly: Ptr,
     /// `MLoop *mloop`
@@ -12816,7 +12816,7 @@ pub struct Mesh {
     pub fdata_legacy: CustomData,
     /// stored in files as `totface`
     pub totface_legacy: i32,
-    pub _pad1: i8,
+    pub _pad1: u8,
     pub radial_symmetry: [i8; 3],
     /// `bke::MeshRuntime *runtime`
     pub runtime: Ptr,
@@ -12892,9 +12892,9 @@ pub struct TFace {
     /// `void *tpage`
     pub tpage: Ptr,
     pub uv: [[f32; 2]; 4],
-    pub col: [i32; 4],
-    pub flag: i8,
-    pub transp: i8,
+    pub col: [u32; 4],
+    pub flag: u8,
+    pub transp: u8,
     pub mode: i16,
     pub tile: i16,
     pub unwrap: i16,
@@ -12959,7 +12959,7 @@ const _: () = assert!(core::mem::offset_of!(MIntProperty, i) == 0);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MStringProperty {
     pub s: [u8; 255],
-    pub s_len: i8,
+    pub s_len: u8,
 }
 impl DnaStruct for MStringProperty {
     const SDNA_INDEX: usize = 327;
@@ -12999,7 +12999,7 @@ const _: () = assert!(core::mem::offset_of!(MInt8Property, i) == 0);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MDeformWeight {
-    pub def_nr: i32,
+    pub def_nr: u32,
     pub weight: f32,
 }
 impl DnaStruct for MDeformWeight {
@@ -13047,10 +13047,10 @@ const _: () = assert!(core::mem::offset_of!(MVertSkin, flag) == 12);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MLoopCol {
-    pub r: i8,
-    pub g: i8,
-    pub b: i8,
-    pub a: i8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
 }
 impl DnaStruct for MLoopCol {
     const SDNA_INDEX: usize = 333;
@@ -13102,7 +13102,7 @@ const _: () = assert!(core::mem::offset_of!(MDisps, hidden) == 16);
 pub struct GridPaintMask {
     /// `float *data`
     pub data: Ptr,
-    pub level: i32,
+    pub level: u32,
     pub _pad: [u8; 4],
 }
 impl DnaStruct for GridPaintMask {
@@ -13118,7 +13118,7 @@ const _: () = assert!(core::mem::offset_of!(GridPaintMask, _pad) == 12);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct FreestyleEdge {
-    pub flag: i8,
+    pub flag: u8,
 }
 impl DnaStruct for FreestyleEdge {
     const SDNA_INDEX: usize = 337;
@@ -13131,7 +13131,7 @@ const _: () = assert!(core::mem::offset_of!(FreestyleEdge, flag) == 0);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct FreestyleFace {
-    pub flag: i8,
+    pub flag: u8,
 }
 impl DnaStruct for FreestyleFace {
     const SDNA_INDEX: usize = 338;
@@ -13144,12 +13144,12 @@ const _: () = assert!(core::mem::offset_of!(FreestyleFace, flag) == 0);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MEdge {
-    pub v1: i32,
-    pub v2: i32,
+    pub v1: u32,
+    pub v2: u32,
     /// stored in files as `crease`
-    pub crease_legacy: i8,
+    pub crease_legacy: u8,
     /// stored in files as `bweight`
-    pub bweight_legacy: i8,
+    pub bweight_legacy: u8,
     /// stored in files as `flag`
     pub flag_legacy: i16,
 }
@@ -13173,8 +13173,8 @@ pub struct MPoly {
     /// stored in files as `mat_nr`
     pub mat_nr_legacy: i16,
     /// stored in files as `flag`
-    pub flag_legacy: i8,
-    pub _pad: i8,
+    pub flag_legacy: u8,
+    pub _pad: u8,
 }
 impl DnaStruct for MPoly {
     const SDNA_INDEX: usize = 340;
@@ -13209,9 +13209,9 @@ pub struct MVert {
     /// stored in files as `co`
     pub co_legacy: [f32; 3],
     /// stored in files as `flag`
-    pub flag_legacy: i8,
+    pub flag_legacy: u8,
     /// stored in files as `bweight`
-    pub bweight_legacy: i8,
+    pub bweight_legacy: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for MVert {
@@ -13228,8 +13228,8 @@ const _: () = assert!(core::mem::offset_of!(MVert, _pad) == 14);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MLoop {
-    pub v: i32,
-    pub e: i32,
+    pub v: u32,
+    pub e: u32,
 }
 impl DnaStruct for MLoop {
     const SDNA_INDEX: usize = 343;
@@ -13243,13 +13243,13 @@ const _: () = assert!(core::mem::offset_of!(MLoop, e) == 4);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MFace {
-    pub v1: i32,
-    pub v2: i32,
-    pub v3: i32,
-    pub v4: i32,
+    pub v1: u32,
+    pub v2: u32,
+    pub v3: u32,
+    pub v4: u32,
     pub mat_nr: i16,
-    pub edcode: i8,
-    pub flag: i8,
+    pub edcode: u8,
+    pub flag: u8,
 }
 impl DnaStruct for MFace {
     const SDNA_INDEX: usize = 344;
@@ -13281,10 +13281,10 @@ const _: () = assert!(core::mem::offset_of!(MTFace, uv) == 0);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MCol {
-    pub a: i8,
-    pub r: i8,
-    pub g: i8,
-    pub b: i8,
+    pub a: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
 }
 impl DnaStruct for MCol {
     const SDNA_INDEX: usize = 346;
@@ -13376,13 +13376,13 @@ pub struct MetaBall {
     pub editelems: Ptr,
     /// `Material **mat`
     pub mat: Ptr,
-    pub flag: i8,
-    pub flag2: i8,
+    pub flag: u8,
+    pub flag2: u8,
     pub totcol: i16,
     /// stored in files as `texflag`
-    pub texspace_flag: i8,
+    pub texspace_flag: u8,
     pub _pad: [u8; 2],
-    pub needs_flush_to_id: i8,
+    pub needs_flush_to_id: u8,
     /// stored in files as `loc`
     pub texspace_location: [f32; 3],
     /// stored in files as `size`
@@ -13741,8 +13741,8 @@ pub struct BevelModifierData {
     pub miter_inner: i16,
     pub miter_outer: i16,
     pub vmesh_method: i16,
-    pub affect_type: i8,
-    pub _pad: i8,
+    pub affect_type: u8,
+    pub _pad: u8,
     pub profile: f32,
     pub bevel_angle: f32,
     pub spread: f32,
@@ -13895,8 +13895,8 @@ pub struct DecimateModifierData {
     pub modifier: ModifierData,
     pub percent: f32,
     pub iter: i16,
-    pub delimit: i8,
-    pub symmetry_axis: i8,
+    pub delimit: u8,
+    pub symmetry_axis: u8,
     pub angle: f32,
     pub defgrp_name: [u8; 64],
     pub defgrp_factor: f32,
@@ -14071,8 +14071,8 @@ pub struct HookModifierData {
     /// `Object *object`
     pub object: Ptr,
     pub subtarget: [u8; 64],
-    pub flag: i8,
-    pub falloff_type: i8,
+    pub flag: u8,
+    pub falloff_type: u8,
     pub _pad: [u8; 6],
     pub parentinv: [[f32; 4]; 4],
     pub cent: [f32; 3],
@@ -14183,11 +14183,11 @@ pub struct CollisionModifierData {
     pub current_v: Ptr,
     /// `int (*vert_tris)()`
     pub vert_tris: Ptr,
-    pub mvert_num: i32,
-    pub tri_num: i32,
+    pub mvert_num: u32,
+    pub tri_num: u32,
     pub time_x: f32,
     pub time_xnew: f32,
-    pub is_static: i8,
+    pub is_static: u8,
     pub _pad: [u8; 7],
     /// `BVHTree *bvhtree`
     pub bvhtree: Ptr,
@@ -14265,11 +14265,11 @@ pub struct BooleanModifierData {
     /// `Collection *collection`
     pub collection: Ptr,
     pub double_threshold: f32,
-    pub operation: i8,
-    pub solver: i8,
-    pub material_mode: i8,
-    pub flag: i8,
-    pub bm_flag: i8,
+    pub operation: u8,
+    pub solver: u8,
+    pub material_mode: u8,
+    pub flag: u8,
+    pub bm_flag: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for BooleanModifierData {
@@ -14517,12 +14517,12 @@ const _: () = assert!(core::mem::offset_of!(ExplodeModifierData, _pad2) == 216);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MultiresModifierData {
     pub modifier: ModifierData,
-    pub lvl: i8,
-    pub sculptlvl: i8,
-    pub renderlvl: i8,
-    pub totlvl: i8,
-    pub simple: i8,
-    pub flags: i8,
+    pub lvl: u8,
+    pub sculptlvl: u8,
+    pub renderlvl: u8,
+    pub totlvl: u8,
+    pub simple: u8,
+    pub flags: u8,
     pub _pad: [u8; 2],
     pub quality: i16,
     pub uv_smooth: i16,
@@ -14595,11 +14595,11 @@ pub struct ShrinkwrapModifierData {
     pub vgroup_name: [u8; 64],
     pub keepDist: f32,
     pub shrinkType: i16,
-    pub shrinkOpts: i8,
-    pub shrinkMode: i8,
+    pub shrinkOpts: u8,
+    pub shrinkMode: u8,
     pub projLimit: f32,
-    pub projAxis: i8,
-    pub subsurfLevels: i8,
+    pub projAxis: u8,
+    pub subsurfLevels: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for ShrinkwrapModifierData {
@@ -14630,10 +14630,10 @@ pub struct SimpleDeformModifierData {
     pub vgroup_name: [u8; 64],
     pub factor: f32,
     pub limit: [f32; 2],
-    pub mode: i8,
-    pub axis: i8,
-    pub deform_axis: i8,
-    pub flag: i8,
+    pub mode: u8,
+    pub axis: u8,
+    pub deform_axis: u8,
+    pub flag: u8,
     /// `void *_pad1`
     pub _pad1: Ptr,
 }
@@ -14678,10 +14678,10 @@ pub struct SolidifyModifierData {
     pub offset_fac: f32,
     pub offset_fac_vg: f32,
     pub offset_clamp: f32,
-    pub mode: i8,
-    pub nonmanifold_offset_mode: i8,
-    pub nonmanifold_boundary_mode: i8,
-    pub _pad: i8,
+    pub mode: u8,
+    pub nonmanifold_offset_mode: u8,
+    pub nonmanifold_boundary_mode: u8,
+    pub _pad: u8,
     pub crease_inner: f32,
     pub crease_outer: f32,
     pub crease_rim: f32,
@@ -14724,14 +14724,14 @@ pub struct ScrewModifierData {
     pub modifier: ModifierData,
     /// `Object *ob_axis`
     pub ob_axis: Ptr,
-    pub steps: i32,
-    pub render_steps: i32,
-    pub iter: i32,
+    pub steps: u32,
+    pub render_steps: u32,
+    pub iter: u32,
     pub screw_ofs: f32,
     pub angle: f32,
     pub merge_dist: f32,
     pub flag: i16,
-    pub axis: i8,
+    pub axis: u8,
     pub _pad: [u8; 5],
     /// `void *_pad1`
     pub _pad1: Ptr,
@@ -14784,10 +14784,10 @@ pub struct OceanModifierData {
     pub cachepath: [u8; 1024],
     pub foamlayername: [u8; 68],
     pub spraylayername: [u8; 68],
-    pub cached: i8,
-    pub geometry_mode: i8,
-    pub flag: i8,
-    pub _pad2: i8,
+    pub cached: u8,
+    pub geometry_mode: u8,
+    pub flag: u8,
+    pub _pad2: u8,
     pub repeat_x: i16,
     pub repeat_y: i16,
     pub seed: i32,
@@ -14860,8 +14860,8 @@ pub struct WarpModifierData {
     pub defgrp_name: [u8; 64],
     pub strength: f32,
     pub falloff_radius: f32,
-    pub flag: i8,
-    pub falloff_type: i8,
+    pub flag: u8,
+    pub falloff_type: u8,
     pub _pad2: [u8; 6],
     /// `void *_pad3`
     pub _pad3: Ptr,
@@ -14950,8 +14950,8 @@ pub struct WeightVGMixModifierData {
     pub defgrp_name_b: [u8; 64],
     pub default_weight_a: f32,
     pub default_weight_b: f32,
-    pub mix_mode: i8,
-    pub mix_set: i8,
+    pub mix_mode: u8,
+    pub mix_set: u8,
     pub _pad0: [u8; 6],
     pub mask_constant: f32,
     pub mask_defgrp_name: [u8; 64],
@@ -14964,7 +14964,7 @@ pub struct WeightVGMixModifierData {
     pub mask_tex_mapping: i32,
     pub mask_tex_uvlayer_name: [u8; 68],
     pub _pad1: [u8; 4],
-    pub flag: i8,
+    pub flag: u8,
     pub _pad2: [u8; 3],
 }
 impl DnaStruct for WeightVGMixModifierData {
@@ -15076,10 +15076,10 @@ pub struct RemeshModifierData {
     pub threshold: f32,
     pub scale: f32,
     pub hermite_num: f32,
-    pub depth: i8,
-    pub flag: i8,
-    pub mode: i8,
-    pub _pad: i8,
+    pub depth: u8,
+    pub flag: u8,
+    pub mode: u8,
+    pub _pad: u8,
     pub voxel_size: f32,
     pub adaptivity: f32,
 }
@@ -15105,8 +15105,8 @@ const _: () = assert!(core::mem::offset_of!(RemeshModifierData, adaptivity) == 1
 pub struct SkinModifierData {
     pub modifier: ModifierData,
     pub branch_smoothing: f32,
-    pub flag: i8,
-    pub symmetry_axes: i8,
+    pub flag: u8,
+    pub symmetry_axes: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for SkinModifierData {
@@ -15172,13 +15172,13 @@ const _: () = assert!(core::mem::offset_of!(LaplacianSmoothModifierData, repeat)
 pub struct CorrectiveSmoothDeltaCache {
     /// `float (*deltas)()`
     pub deltas: Ptr,
-    pub deltas_num: i32,
+    pub deltas_num: u32,
     pub lambda: f32,
     pub scale: f32,
     pub repeat: i16,
     pub flag: i16,
-    pub smooth_type: i8,
-    pub rest_source: i8,
+    pub smooth_type: u8,
+    pub rest_source: u8,
     pub _pad: [u8; 6],
 }
 impl DnaStruct for CorrectiveSmoothDeltaCache {
@@ -15205,13 +15205,13 @@ pub struct CorrectiveSmoothModifierData {
     pub bind_coords: Ptr,
     /// `ImplicitSharingInfoHandle *bind_coords_sharing_info`
     pub bind_coords_sharing_info: Ptr,
-    pub bind_coords_num: i32,
+    pub bind_coords_num: u32,
     pub lambda: f32,
     pub scale: f32,
     pub repeat: i16,
     pub flag: i16,
-    pub smooth_type: i8,
-    pub rest_source: i8,
+    pub smooth_type: u8,
+    pub rest_source: u8,
     pub _pad: [u8; 6],
     pub defgrp_name: [u8; 64],
     pub delta_cache: CorrectiveSmoothDeltaCache,
@@ -15240,8 +15240,8 @@ const _: () = assert!(core::mem::offset_of!(CorrectiveSmoothModifierData, delta_
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct UVWarpModifierData {
     pub modifier: ModifierData,
-    pub axis_u: i8,
-    pub axis_v: i8,
+    pub axis_u: u8,
+    pub axis_v: u8,
     pub flag: i16,
     pub center: [f32; 2],
     pub offset: [f32; 2],
@@ -15283,16 +15283,16 @@ const _: () = assert!(core::mem::offset_of!(UVWarpModifierData, _pad) == 436);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MeshCacheModifierData {
     pub modifier: ModifierData,
-    pub flag: i8,
-    pub r#type: i8,
-    pub time_mode: i8,
-    pub play_mode: i8,
-    pub forward_axis: i8,
-    pub up_axis: i8,
-    pub flip_axis: i8,
-    pub interp: i8,
+    pub flag: u8,
+    pub r#type: u8,
+    pub time_mode: u8,
+    pub play_mode: u8,
+    pub forward_axis: u8,
+    pub up_axis: u8,
+    pub flip_axis: u8,
+    pub interp: u8,
     pub factor: f32,
-    pub deform_mode: i8,
+    pub deform_mode: u8,
     pub defgrp_name: [u8; 64],
     pub _pad: [u8; 7],
     pub frame_start: f32,
@@ -15396,8 +15396,8 @@ pub struct WeldModifierData {
     pub modifier: ModifierData,
     pub merge_dist: f32,
     pub defgrp_name: [u8; 64],
-    pub mode: i8,
-    pub flag: i8,
+    pub mode: u8,
+    pub flag: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for WeldModifierData {
@@ -15506,7 +15506,7 @@ pub struct MeshSeqCacheModifierData {
     /// `CacheFile *cache_file`
     pub cache_file: Ptr,
     pub object_path: [u8; 1024],
-    pub read_flag: i8,
+    pub read_flag: u8,
     pub _pad: [u8; 3],
     pub velocity_scale: f32,
     /// `CacheReader *reader`
@@ -15534,7 +15534,7 @@ pub struct SDefBind {
     /// `int *vert_inds`
     pub vert_inds: Ptr,
     /// stored in files as `numverts`
-    pub verts_num: i32,
+    pub verts_num: u32,
     pub mode: i32,
     /// `float *vert_weights`
     pub vert_weights: Ptr,
@@ -15560,8 +15560,8 @@ pub struct SDefVert {
     /// `SDefBind *binds`
     pub binds: Ptr,
     /// stored in files as `numbinds`
-    pub binds_num: i32,
-    pub vertex_idx: i32,
+    pub binds_num: u32,
+    pub vertex_idx: u32,
 }
 impl DnaStruct for SDefVert {
     const SDNA_INDEX: usize = 411;
@@ -15587,12 +15587,12 @@ pub struct SurfaceDeformModifierData {
     pub verts_sharing_info: Ptr,
     pub falloff: f32,
     /// stored in files as `num_mesh_verts`
-    pub mesh_verts_num: i32,
+    pub mesh_verts_num: u32,
     /// stored in files as `numverts`
-    pub bind_verts_num: i32,
-    pub target_verts_num: i32,
+    pub bind_verts_num: u32,
+    pub target_verts_num: u32,
     /// stored in files as `numpoly`
-    pub target_polys_num: i32,
+    pub target_polys_num: u32,
     pub flags: i32,
     pub mat: [[f32; 4]; 4],
     pub strength: f32,
@@ -15626,8 +15626,8 @@ const _: () = assert!(core::mem::offset_of!(SurfaceDeformModifierData, _pad2) ==
 pub struct WeightedNormalModifierData {
     pub modifier: ModifierData,
     pub defgrp_name: [u8; 64],
-    pub mode: i8,
-    pub flag: i8,
+    pub mode: u8,
+    pub flag: u8,
     pub weight: i16,
     pub thresh: f32,
 }
@@ -15928,7 +15928,7 @@ pub struct GreasePencilOpacityModifierData {
     pub modifier: ModifierData,
     pub influence: GreasePencilModifierInfluenceData,
     pub flag: i32,
-    pub color_mode: i8,
+    pub color_mode: u8,
     pub _pad1: [u8; 3],
     pub color_factor: f32,
     pub hardness_factor: f32,
@@ -15979,7 +15979,7 @@ const _: () = assert!(core::mem::offset_of!(GreasePencilSubdivModifierData, _pad
 pub struct GreasePencilColorModifierData {
     pub modifier: ModifierData,
     pub influence: GreasePencilModifierInfluenceData,
-    pub color_mode: i8,
+    pub color_mode: u8,
     pub _pad1: [u8; 3],
     pub hsv: [f32; 3],
     /// `void *_pad2`
@@ -16004,8 +16004,8 @@ pub struct GreasePencilTintModifierData {
     pub modifier: ModifierData,
     pub influence: GreasePencilModifierInfluenceData,
     pub flag: i16,
-    pub color_mode: i8,
-    pub tint_mode: i8,
+    pub color_mode: u8,
+    pub tint_mode: u8,
     pub factor: f32,
     pub radius: f32,
     pub color: [f32; 3],
@@ -16449,7 +16449,7 @@ pub struct GreasePencilHookModifierData {
     pub subtarget: [u8; 64],
     pub _pad: [u8; 4],
     pub flag: i32,
-    pub falloff_type: i8,
+    pub falloff_type: u8,
     pub _pad1: [u8; 3],
     pub parentinv: [[f32; 4]; 4],
     pub cent: [f32; 3],
@@ -16480,8 +16480,8 @@ const _: () = assert!(core::mem::offset_of!(GreasePencilHookModifierData, force)
 pub struct GreasePencilLineartModifierData {
     pub modifier: ModifierData,
     pub edge_types: u16,
-    pub source_type: i8,
-    pub use_multiple_levels: i8,
+    pub source_type: u8,
+    pub use_multiple_levels: u8,
     pub level_start: i16,
     pub level_end: i16,
     /// `Object *source_camera`
@@ -16506,12 +16506,12 @@ pub struct GreasePencilLineartModifierData {
     pub radius: f32,
     /// stored in files as `thickness`
     pub thickness_legacy: i16,
-    pub mask_switches: i8,
-    pub material_mask_bits: i8,
-    pub intersection_mask: i8,
-    pub shadow_selection: i8,
-    pub silhouette_selection: i8,
-    pub fill_strokes: i8,
+    pub mask_switches: u8,
+    pub material_mask_bits: u8,
+    pub intersection_mask: u8,
+    pub shadow_selection: u8,
+    pub silhouette_selection: u8,
+    pub fill_strokes: u8,
     pub _pad: [u8; 4],
     pub crease_threshold: f32,
     pub angle_splitting_threshold: f32,
@@ -16520,11 +16520,11 @@ pub struct GreasePencilLineartModifierData {
     pub calculation_flags: i32,
     pub flags: i32,
     pub stroke_depth_offset: f32,
-    pub level_start_override: i8,
-    pub level_end_override: i8,
+    pub level_start_override: u8,
+    pub level_end_override: u8,
     pub edge_types_override: i16,
-    pub shadow_selection_override: i8,
-    pub shadow_use_silhouette_override: i8,
+    pub shadow_selection_override: u8,
+    pub shadow_use_silhouette_override: u8,
     pub _pad2: [u8; 6],
     /// `LineartCache *shared_cache`
     pub shared_cache: Ptr,
@@ -16732,11 +16732,11 @@ pub struct GreasePencilShrinkwrapModifierData {
     pub aux_target: Ptr,
     pub keep_dist: f32,
     pub shrink_type: i16,
-    pub shrink_opts: i8,
-    pub shrink_mode: i8,
+    pub shrink_opts: u8,
+    pub shrink_mode: u8,
     pub proj_limit: f32,
-    pub proj_axis: i8,
-    pub subsurf_levels: i8,
+    pub proj_axis: u8,
+    pub subsurf_levels: u8,
     pub _pad: [u8; 2],
     pub smooth_factor: f32,
     pub smooth_step: i32,
@@ -17152,7 +17152,7 @@ const _: () = assert!(core::mem::offset_of!(bActionStrip, modifiers) == 144);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bNodeTreeInterfaceItem {
-    pub item_type: i8,
+    pub item_type: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for bNodeTreeInterfaceItem {
@@ -17186,7 +17186,7 @@ pub struct bNodeTreeInterfaceSocket {
     /// `IDProperty *properties`
     pub properties: Ptr,
     pub structure_type: i8,
-    pub is_pixel_socket_forward_compat: i8,
+    pub is_pixel_socket_forward_compat: u8,
     pub _pad: [u8; 6],
 }
 impl DnaStruct for bNodeTreeInterfaceSocket {
@@ -17317,8 +17317,8 @@ pub struct bNodeSocket {
     /// `void *default_value`
     pub default_value: Ptr,
     pub stack_index: i32,
-    pub display_shape: i8,
-    pub attribute_domain: i8,
+    pub display_shape: u8,
+    pub attribute_domain: u8,
     pub _pad: [u8; 2],
     pub label: [u8; 64],
     pub description: [u8; 64],
@@ -17368,7 +17368,7 @@ const _: () = assert!(core::mem::offset_of!(bNodeSocket, runtime) == 456);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bNodePanelState {
     pub identifier: i32,
-    pub flag: i8,
+    pub flag: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for bNodePanelState {
@@ -17480,7 +17480,7 @@ const _: () = assert!(core::mem::offset_of!(bNode, runtime) == 376);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bNodeInstanceKey {
-    pub value: i32,
+    pub value: u32,
 }
 impl DnaStruct for bNodeInstanceKey {
     const SDNA_INDEX: usize = 468;
@@ -17684,7 +17684,7 @@ const _: () = assert!(core::mem::offset_of!(bNodeSocketValueFloat, max) == 12);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct bNodeSocketValueBoolean {
-    pub value: i8,
+    pub value: u8,
 }
 impl DnaStruct for bNodeSocketValueBoolean {
     const SDNA_INDEX: usize = 475;
@@ -18017,8 +18017,8 @@ pub struct NodeImageAnim {
     pub frames: i32,
     pub sfra: i32,
     pub nr: i32,
-    pub cyclic: i8,
-    pub movie: i8,
+    pub cyclic: u8,
+    pub movie: u8,
     pub _pad: [u8; 2],
 }
 impl DnaStruct for NodeImageAnim {
@@ -18177,8 +18177,8 @@ pub struct NodeBlurData {
     pub percentx: f32,
     pub percenty: f32,
     pub filtertype: i16,
-    pub bokeh: i8,
-    pub gamma: i8,
+    pub bokeh: u8,
+    pub gamma: u8,
 }
 impl DnaStruct for NodeBlurData {
     const SDNA_INDEX: usize = 504;
@@ -18255,7 +18255,7 @@ pub struct NodeKuwaharaData {
     pub uniformity: i32,
     pub sharpness: f32,
     pub eccentricity: f32,
-    pub high_precision: i8,
+    pub high_precision: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for NodeKuwaharaData {
@@ -18330,9 +18330,9 @@ const _: () = assert!(core::mem::offset_of!(NodeImageFile, efra) == 1436);
 pub struct NodeCompositorFileOutputItem {
     pub identifier: i32,
     pub socket_type: i16,
-    pub vector_socket_dimensions: i8,
-    pub override_node_format: i8,
-    pub save_as_render: i8,
+    pub vector_socket_dimensions: u8,
+    pub override_node_format: u8,
+    pub save_as_render: u8,
     pub _pad: [u8; 7],
     /// `char *name`
     pub name: Ptr,
@@ -18366,8 +18366,8 @@ pub struct NodeCompositorFileOutput {
     pub items_count: i32,
     /// stored in files as `active_input`
     pub active_item_index: i32,
-    pub save_as_render: i8,
-    pub use_file_extension: i8,
+    pub save_as_render: u8,
+    pub use_file_extension: u8,
     pub _pad: [u8; 6],
 }
 impl DnaStruct for NodeCompositorFileOutput {
@@ -18391,7 +18391,7 @@ const _: () = assert!(core::mem::offset_of!(NodeCompositorFileOutput, _pad) == 1
 pub struct NodeImageMultiFileSocket {
     pub use_render_format: i16,
     pub use_node_format: i16,
-    pub save_as_render: i8,
+    pub save_as_render: u8,
     pub _pad1: [u8; 3],
     pub path: [u8; 1024],
     pub format: ImageFormatData,
@@ -18515,10 +18515,10 @@ const _: () = assert!(core::mem::offset_of!(NodeCMPCombSepColor, ycc_mode) == 1)
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeDefocus {
-    pub bktype: i8,
-    pub gamco: i8,
-    pub no_zbuf: i8,
-    pub _pad0: i8,
+    pub bktype: u8,
+    pub gamco: u8,
+    pub no_zbuf: u8,
+    pub _pad0: u8,
     pub fstop: f32,
     pub maxblur: f32,
     pub scale: f32,
@@ -18559,14 +18559,14 @@ const _: () = assert!(core::mem::offset_of!(NodeScriptDict, node) == 8);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeGlare {
-    pub r#type: i8,
-    pub quality: i8,
-    pub iter: i8,
-    pub angle: i8,
-    pub _pad0: i8,
-    pub size: i8,
-    pub star_45: i8,
-    pub streaks: i8,
+    pub r#type: u8,
+    pub quality: u8,
+    pub iter: u8,
+    pub angle: u8,
+    pub _pad0: u8,
+    pub size: u8,
+    pub star_45: u8,
+    pub streaks: u8,
     pub colmod: f32,
     pub mix: f32,
     pub threshold: f32,
@@ -18738,7 +18738,7 @@ const _: () = assert!(core::mem::offset_of!(NodeConvertToDisplay, view_settings)
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeDilateErode {
-    pub falloff: i8,
+    pub falloff: u8,
 }
 impl DnaStruct for NodeDilateErode {
     const SDNA_INDEX: usize = 528;
@@ -18766,7 +18766,7 @@ const _: () = assert!(core::mem::offset_of!(NodeMask, size_y) == 4);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeSetAlpha {
-    pub mode: i8,
+    pub mode: u8,
 }
 impl DnaStruct for NodeSetAlpha {
     const SDNA_INDEX: usize = 530;
@@ -18808,7 +18808,7 @@ pub struct NodeTexSky {
     /// stored in files as `dust_density`
     pub aerosol_density: f32,
     pub ozone_density: f32,
-    pub sun_disc: i8,
+    pub sun_disc: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for NodeTexSky {
@@ -18921,7 +18921,7 @@ const _: () = assert!(core::mem::offset_of!(NodeTexEnvironment, _pad) == 1012);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeTexGabor {
     pub base: NodeTexBase,
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for NodeTexGabor {
@@ -19091,7 +19091,7 @@ const _: () = assert!(core::mem::offset_of!(NodeShaderVectTransform, _pad) == 12
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeShaderPrincipled {
-    pub use_subsurface_auto_radius: i8,
+    pub use_subsurface_auto_radius: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for NodeShaderPrincipled {
@@ -19202,8 +19202,8 @@ const _: () = assert!(core::mem::offset_of!(NodeTrackPosData, track_name) == 64)
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeTransformData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeTransformData {
     const SDNA_INDEX: usize = 552;
@@ -19218,8 +19218,8 @@ const _: () = assert!(core::mem::offset_of!(NodeTransformData, extension_y) == 3
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeTranslateData {
-    pub wrap_axis: i8,
-    pub relative: i8,
+    pub wrap_axis: u8,
+    pub relative: u8,
     pub extension_x: i16,
     pub extension_y: i16,
     pub interpolation: i16,
@@ -19240,8 +19240,8 @@ const _: () = assert!(core::mem::offset_of!(NodeTranslateData, interpolation) ==
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeRotateData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeRotateData {
     const SDNA_INDEX: usize = 554;
@@ -19257,8 +19257,8 @@ const _: () = assert!(core::mem::offset_of!(NodeRotateData, extension_y) == 3);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeScaleData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeScaleData {
     const SDNA_INDEX: usize = 555;
@@ -19274,8 +19274,8 @@ const _: () = assert!(core::mem::offset_of!(NodeScaleData, extension_y) == 3);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeCornerPinData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeCornerPinData {
     const SDNA_INDEX: usize = 556;
@@ -19291,8 +19291,8 @@ const _: () = assert!(core::mem::offset_of!(NodeCornerPinData, extension_y) == 3
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeDisplaceData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeDisplaceData {
     const SDNA_INDEX: usize = 557;
@@ -19308,8 +19308,8 @@ const _: () = assert!(core::mem::offset_of!(NodeDisplaceData, extension_y) == 3)
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeMapUVData {
     pub interpolation: i16,
-    pub extension_x: i8,
-    pub extension_y: i8,
+    pub extension_x: u8,
+    pub extension_y: u8,
 }
 impl DnaStruct for NodeMapUVData {
     const SDNA_INDEX: usize = 558;
@@ -19326,8 +19326,8 @@ const _: () = assert!(core::mem::offset_of!(NodeMapUVData, extension_y) == 3);
 pub struct NodePlaneTrackDeformData {
     pub tracking_object: [u8; 64],
     pub plane_track_name: [u8; 64],
-    pub flag: i8,
-    pub motion_blur_samples: i8,
+    pub flag: u8,
+    pub motion_blur_samples: u8,
     pub _pad: [u8; 2],
     pub motion_blur_shutter: f32,
 }
@@ -19388,8 +19388,8 @@ const _: () = assert!(core::mem::offset_of!(NodeShaderTangent, uv_map) == 8);
 pub struct NodeShaderNormalMap {
     pub space: i32,
     pub uv_map: [u8; 64],
-    pub convention: i8,
-    pub base: i8,
+    pub convention: u8,
+    pub base: u8,
     pub _pad: [u8; 6],
 }
 impl DnaStruct for NodeShaderNormalMap {
@@ -19579,9 +19579,9 @@ const _: () = assert!(core::mem::offset_of!(NodeCryptomatte, runtime) == 136);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct NodeDenoise {
-    pub hdr: i8,
-    pub prefilter: i8,
-    pub quality: i8,
+    pub hdr: u8,
+    pub prefilter: u8,
+    pub quality: u8,
     pub _pad: [u8; 1],
 }
 impl DnaStruct for NodeDenoise {
@@ -21576,7 +21576,7 @@ const _: () = assert!(core::mem::offset_of!(NodeFunctionFormatString, _pad) == 2
 pub struct NodeGeometryListGetItem {
     pub socket_type: i16,
     pub structure_type: i8,
-    pub _pad: i8,
+    pub _pad: u8,
 }
 impl DnaStruct for NodeGeometryListGetItem {
     const SDNA_INDEX: usize = 688;
@@ -21593,7 +21593,7 @@ const _: () = assert!(core::mem::offset_of!(NodeGeometryListGetItem, _pad) == 3)
 pub struct NodeGetBundleItem {
     pub socket_type: i16,
     pub structure_type: i8,
-    pub _pad: i8,
+    pub _pad: u8,
 }
 impl DnaStruct for NodeGetBundleItem {
     const SDNA_INDEX: usize = 689;
@@ -21610,7 +21610,7 @@ const _: () = assert!(core::mem::offset_of!(NodeGetBundleItem, _pad) == 3);
 pub struct NodeStoreBundleItem {
     pub socket_type: i16,
     pub structure_type: i8,
-    pub _pad: i8,
+    pub _pad: u8,
 }
 impl DnaStruct for NodeStoreBundleItem {
     const SDNA_INDEX: usize = 690;
@@ -21690,8 +21690,8 @@ pub struct FluidsimSettings {
     pub bbStart: [f32; 3],
     pub bbSize: [f32; 3],
     pub typeFlags: i16,
-    pub domainNovecgen: i8,
-    pub volumeInitType: i8,
+    pub domainNovecgen: u8,
+    pub volumeInitType: u8,
     pub partSlipValue: f32,
     pub generateTracers: i32,
     pub generateParticles: f32,
@@ -21946,8 +21946,8 @@ pub struct SoftBody {
     pub bpoint: Ptr,
     /// `BodySpring *bspring`
     pub bspring: Ptr,
-    pub _pad: i8,
-    pub msg_lock: i8,
+    pub _pad: u8,
+    pub msg_lock: u8,
     pub msg_value: i16,
     pub nodemass: f32,
     pub namedVG_Mass: [u8; 64],
@@ -21967,8 +21967,8 @@ pub struct SoftBody {
     pub infrict: f32,
     pub namedVG_Spring_K: [u8; 64],
     pub _pad1: [u8; 6],
-    pub local: i8,
-    pub solverflags: i8,
+    pub local: u8,
+    pub solverflags: u8,
     /// `SBVertex **keys`
     pub keys: Ptr,
     pub totpointkey: i32,
@@ -22073,7 +22073,7 @@ pub struct bDeformGroup {
     /// `bDeformGroup *prev`
     pub prev: Ptr,
     pub name: [u8; 64],
-    pub flag: i8,
+    pub flag: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for bDeformGroup {
@@ -22096,7 +22096,7 @@ pub struct bFaceMap {
     /// `bFaceMap *prev`
     pub prev: Ptr,
     pub name: [u8; 64],
-    pub flag: i8,
+    pub flag: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for bFaceMap {
@@ -22130,7 +22130,7 @@ pub struct ObjectLineArt {
     pub usage: i16,
     pub flags: i16,
     pub crease_threshold: f32,
-    pub intersection_priority: i8,
+    pub intersection_priority: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for ObjectLineArt {
@@ -22256,7 +22256,7 @@ pub struct Object {
     pub drotAngle: f32,
     pub parentinv: [[f32; 4]; 4],
     pub constinv: [[f32; 4]; 4],
-    pub lay: i32,
+    pub lay: u32,
     pub flag: i16,
     pub colbits: i16,
     pub transflag: i16,
@@ -22264,30 +22264,30 @@ pub struct Object {
     pub trackflag: i16,
     pub upflag: i16,
     pub nlaflag: i16,
-    pub _pad1: i8,
-    pub duplicator_visibility_flag: i8,
+    pub _pad1: u8,
+    pub duplicator_visibility_flag: u8,
     pub base_flag: i16,
-    pub base_local_view_bits: i16,
-    pub col_group: i16,
-    pub col_mask: i16,
+    pub base_local_view_bits: u16,
+    pub col_group: u16,
+    pub col_mask: u16,
     pub rotmode: i16,
-    pub boundtype: i8,
-    pub collision_boundtype: i8,
+    pub boundtype: u8,
+    pub collision_boundtype: u8,
     pub dtx: i16,
-    pub dt: i8,
-    pub empty_drawtype: i8,
+    pub dt: u8,
+    pub empty_drawtype: u8,
     pub empty_drawsize: f32,
     /// stored in files as `dupfacesca`
     pub instance_faces_scale: f32,
     pub index: i16,
-    pub actdef: i16,
+    pub actdef: u16,
     /// stored in files as `col`
     pub color: [f32; 4],
     /// stored in files as `restrictflag`
     pub visibility_flag: i32,
     pub softflag: i16,
     pub shapenr: i16,
-    pub shapeflag: i8,
+    pub shapeflag: u8,
     pub _pad3: [u8; 3],
     /// `ListBase` of `bConstraint`
     pub constraints: ListBase,
@@ -22312,9 +22312,9 @@ pub struct Object {
     pub ima_ofs: [f32; 2],
     /// `ImageUser *iuser`
     pub iuser: Ptr,
-    pub empty_image_visibility_flag: i8,
-    pub empty_image_depth: i8,
-    pub empty_image_flag: i8,
+    pub empty_image_visibility_flag: u8,
+    pub empty_image_depth: u8,
+    pub empty_image_flag: u8,
     pub modifier_flag: u8,
     pub shadow_terminator_normal_offset: f32,
     pub shadow_terminator_geometry_offset: f32,
@@ -22615,8 +22615,8 @@ const _: () = assert!(core::mem::offset_of!(BoidParticle, _pad0) == 52);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ParticleSpring {
     pub rest_length: f32,
-    pub particle_index: [i32; 2],
-    pub delete_flag: i32,
+    pub particle_index: [u32; 2],
+    pub delete_flag: u32,
 }
 impl DnaStruct for ParticleSpring {
     const SDNA_INDEX: usize = 713;
@@ -23284,7 +23284,7 @@ pub struct PTCacheExtra {
     pub prev: Ptr,
     pub r#type: i16,
     pub _pad: [u8; 2],
-    pub totdata: i32,
+    pub totdata: u32,
     /// `void *data`
     pub data: Ptr,
 }
@@ -23308,10 +23308,10 @@ pub struct PTCacheMem {
     pub next: Ptr,
     /// `PTCacheMem *prev`
     pub prev: Ptr,
-    pub frame: i32,
-    pub totpoint: i32,
-    pub data_types: i32,
-    pub flag: i32,
+    pub frame: u32,
+    pub totpoint: u32,
+    pub data_types: u32,
+    pub flag: u32,
     /// `void *data[8]`
     pub data: [Ptr; 8],
     /// `ListBase` of `PTCacheExtra`
@@ -23574,7 +23574,7 @@ pub struct RigidBodyCon {
     pub num_solver_iterations: i16,
     pub flag: i32,
     pub breaking_threshold: f32,
-    pub spring_type: i8,
+    pub spring_type: u8,
     pub _pad: [u8; 3],
     pub limit_lin_x_lower: f32,
     pub limit_lin_x_upper: f32,
@@ -23743,9 +23743,9 @@ pub struct SceneRenderLayer {
     pub mat_override: Ptr,
     /// `World *world_override`
     pub world_override: Ptr,
-    pub lay: i32,
-    pub lay_zmask: i32,
-    pub lay_exclude: i32,
+    pub lay: u32,
+    pub lay_zmask: u32,
+    pub lay_exclude: u32,
     pub layflag: i32,
     pub passflag: i32,
     pub pass_xor: i32,
@@ -23806,9 +23806,9 @@ const _: () = assert!(core::mem::offset_of!(SceneRenderView, _pad2) == 148);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Stereo3dFormat {
     pub flag: i16,
-    pub display_mode: i8,
-    pub anaglyph_type: i8,
-    pub interlace_type: i8,
+    pub display_mode: u8,
+    pub anaglyph_type: u8,
+    pub interlace_type: u8,
     pub _pad: [u8; 3],
 }
 impl DnaStruct for Stereo3dFormat {
@@ -23826,27 +23826,27 @@ const _: () = assert!(core::mem::offset_of!(Stereo3dFormat, _pad) == 5);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct ImageFormatData {
-    pub media_type: i8,
-    pub imtype: i8,
-    pub depth: i8,
+    pub media_type: u8,
+    pub imtype: u8,
+    pub depth: u8,
     /// stored in files as `planes`
-    pub color_mode: i8,
-    pub flag: i8,
-    pub quality: i8,
-    pub compress: i8,
-    pub exr_codec: i8,
-    pub exr_flag: i8,
-    pub jp2_flag: i8,
-    pub jp2_codec: i8,
-    pub tiff_codec: i8,
-    pub cineon_flag: i8,
+    pub color_mode: u8,
+    pub flag: u8,
+    pub quality: u8,
+    pub compress: u8,
+    pub exr_codec: u8,
+    pub exr_flag: u8,
+    pub jp2_flag: u8,
+    pub jp2_codec: u8,
+    pub tiff_codec: u8,
+    pub cineon_flag: u8,
     pub _pad: [u8; 3],
     pub cineon_white: i16,
     pub cineon_black: i16,
     pub cineon_gamma: f32,
     pub stereo3d_format: Stereo3dFormat,
-    pub views_format: i8,
-    pub color_management: i8,
+    pub views_format: u8,
+    pub color_management: u8,
     pub _pad1: [u8; 6],
     pub view_settings: ColorManagedViewSettings,
     pub display_settings: ColorManagedDisplaySettings,
@@ -23897,12 +23897,12 @@ pub struct BakeData {
     pub max_ray_distance: f32,
     pub pass_filter: i32,
     pub normal_swizzle: [u8; 3],
-    pub normal_space: i8,
-    pub displacement_space: i8,
-    pub target: i8,
-    pub save_mode: i8,
-    pub margin_type: i8,
-    pub view_from: i8,
+    pub normal_space: u8,
+    pub displacement_space: u8,
+    pub target: u8,
+    pub save_mode: u8,
+    pub margin_type: u8,
+    pub view_from: u8,
     pub _pad: [u8; 7],
     /// `Object *cage_object`
     pub cage_object: Ptr,
@@ -23961,12 +23961,12 @@ pub struct RenderData {
     pub imtype: i16,
     pub subimtype: i16,
     pub quality: i16,
-    pub use_lock_interface: i8,
+    pub use_lock_interface: u8,
     pub _pad7: [u8; 3],
     pub scemode: i32,
     pub mode: i32,
     pub frs_sec: i16,
-    pub alphamode: i8,
+    pub alphamode: u8,
     pub _pad0: [u8; 1],
     pub border: rctf,
     /// `ListBase` of `SceneRenderLayer`
@@ -23993,8 +23993,8 @@ pub struct RenderData {
     pub stamp_udata: [u8; 768],
     pub fg_stamp: [f32; 4],
     pub bg_stamp: [f32; 4],
-    pub seq_prev_type: i8,
-    pub seq_flag: i8,
+    pub seq_prev_type: u8,
+    pub seq_flag: u8,
     pub _pad5: [u8; 4],
     pub simplify_subsurf: i16,
     pub simplify_subsurf_render: i16,
@@ -24014,7 +24014,7 @@ pub struct RenderData {
     /// `ListBase` of `SceneRenderView`
     pub views: ListBase,
     pub actview: i16,
-    pub views_format: i8,
+    pub views_format: u8,
     pub _pad9: [u8; 1],
     pub hair_type: i16,
     pub hair_subdiv: i16,
@@ -24138,7 +24138,7 @@ pub struct TimeMarker {
     pub prev: Ptr,
     pub frame: i32,
     pub name: [u8; 64],
-    pub flag: i32,
+    pub flag: u32,
     /// `Object *camera`
     pub camera: Ptr,
     /// `IDProperty *prop`
@@ -24373,7 +24373,7 @@ const _: () = assert!(core::mem::offset_of!(ImagePaintSettings, _pad2) == 292);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct PaintModeSettings {
-    pub canvas_source: i8,
+    pub canvas_source: u8,
     pub _pad: [u8; 7],
     /// `Image *canvas_image`
     pub canvas_image: Ptr,
@@ -24621,7 +24621,7 @@ const _: () = assert!(core::mem::offset_of!(GpWeightPaint, _pad) == 220);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct VPaint {
     pub paint: Paint,
-    pub flag: i8,
+    pub flag: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for VPaint {
@@ -24637,10 +24637,10 @@ const _: () = assert!(core::mem::offset_of!(VPaint, _pad) == 217);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GP_Sculpt_Guide {
-    pub use_guide: i8,
-    pub use_snapping: i8,
-    pub reference_point: i8,
-    pub r#type: i8,
+    pub use_guide: u8,
+    pub use_snapping: u8,
+    pub reference_point: u8,
+    pub r#type: u8,
     pub _pad2: [u8; 4],
     pub angle: f32,
     pub angle_snap: f32,
@@ -24713,12 +24713,12 @@ const _: () = assert!(core::mem::offset_of!(GP_Interpolate_Settings, custom_ipo)
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct CurvePaintSettings {
-    pub curve_type: i8,
-    pub flag: i8,
-    pub depth_mode: i8,
-    pub surface_plane: i8,
-    pub fit_method: i8,
-    pub _pad: i8,
+    pub curve_type: u8,
+    pub flag: u8,
+    pub depth_mode: u8,
+    pub surface_plane: u8,
+    pub fit_method: u8,
+    pub _pad: u8,
     pub error_threshold: i16,
     pub radius_min: f32,
     pub radius_max: f32,
@@ -24750,14 +24750,14 @@ const _: () = assert!(core::mem::offset_of!(CurvePaintSettings, corner_angle) ==
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct MeshStatVis {
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad1: [u8; 2],
-    pub overhang_axis: i8,
+    pub overhang_axis: u8,
     pub overhang_min: f32,
     pub overhang_max: f32,
     pub thickness_min: f32,
     pub thickness_max: f32,
-    pub thickness_samples: i8,
+    pub thickness_samples: u8,
     pub _pad2: [u8; 3],
     pub distort_min: f32,
     pub distort_max: f32,
@@ -24831,28 +24831,28 @@ pub struct ToolSettings {
     pub curves_sculpt: Ptr,
     pub vgroup_weight: f32,
     pub doublimit: f32,
-    pub automerge: i8,
-    pub object_flag: i8,
-    pub selectmode: i8,
-    pub unwrapper: i8,
-    pub uvcalc_flag: i8,
-    pub uv_flag: i8,
-    pub uv_selectmode: i8,
-    pub uv_sticky: i8,
+    pub automerge: u8,
+    pub object_flag: u8,
+    pub selectmode: u8,
+    pub unwrapper: u8,
+    pub uvcalc_flag: u8,
+    pub uv_flag: u8,
+    pub uv_selectmode: u8,
+    pub uv_sticky: u8,
     pub uv_custom_region: rctf,
     pub uvcalc_margin: f32,
     pub uvcalc_iterations: i32,
     pub uvcalc_weight_factor: f32,
     pub uvcalc_weight_group: [u8; 64],
     pub autoik_chainlen: i16,
-    pub gpencil_flags: i8,
-    pub gpencil_v3d_align: i8,
-    pub gpencil_v2d_align: i8,
-    pub annotate_v3d_align: i8,
+    pub gpencil_flags: u8,
+    pub gpencil_v3d_align: u8,
+    pub gpencil_v2d_align: u8,
+    pub annotate_v3d_align: u8,
     pub annotate_thickness: i16,
     pub gpencil_surface_offset: f32,
-    pub gpencil_selectmode_edit: i8,
-    pub gpencil_selectmode_sculpt: i8,
+    pub gpencil_selectmode_edit: u8,
+    pub gpencil_selectmode_sculpt: u8,
     pub _pad0: [u8; 6],
     pub gp_sculpt: GP_Sculpt_Settings,
     pub gp_interpolate: GP_Interpolate_Settings,
@@ -24863,12 +24863,12 @@ pub struct ToolSettings {
     pub select_thresh: f32,
     pub keying_flag: i16,
     pub autokey_mode: i16,
-    pub keyframe_type: i8,
-    pub edge_mode: i8,
-    pub edge_mode_live_unwrap: i8,
-    pub transform_pivot_point: i8,
-    pub transform_flag: i8,
-    pub snap_node_mode: i8,
+    pub keyframe_type: u8,
+    pub edge_mode: u8,
+    pub edge_mode_live_unwrap: u8,
+    pub transform_pivot_point: u8,
+    pub transform_flag: u8,
+    pub snap_node_mode: u8,
     pub snap_mode: i16,
     pub snap_uv_mode: i16,
     pub snap_anim_mode: i16,
@@ -24880,24 +24880,24 @@ pub struct ToolSettings {
     pub snap_flag_driver: i16,
     pub snap_flag_playhead: i16,
     pub snap_uv_flag: i16,
-    pub snap_target: i8,
-    pub snap_transform_mode_flag: i8,
+    pub snap_target: u8,
+    pub snap_transform_mode_flag: u8,
     pub snap_face_nearest_steps: i16,
-    pub proportional_edit: i8,
-    pub prop_mode: i8,
-    pub proportional_objects: i8,
-    pub proportional_mask: i8,
-    pub proportional_action: i8,
-    pub proportional_fcurve: i8,
-    pub lock_markers: i8,
-    pub auto_normalize: i8,
-    pub wpaint_lock_relative: i8,
-    pub multipaint: i8,
-    pub weightuser: i8,
-    pub vgroupsubset: i8,
-    pub gpencil_selectmode_vertex: i8,
-    pub uv_sculpt_settings: i8,
-    pub workspace_tool_type: i8,
+    pub proportional_edit: u8,
+    pub prop_mode: u8,
+    pub proportional_objects: u8,
+    pub proportional_mask: u8,
+    pub proportional_action: u8,
+    pub proportional_fcurve: u8,
+    pub lock_markers: u8,
+    pub auto_normalize: u8,
+    pub wpaint_lock_relative: u8,
+    pub multipaint: u8,
+    pub weightuser: u8,
+    pub vgroupsubset: u8,
+    pub gpencil_selectmode_vertex: u8,
+    pub uv_sculpt_settings: u8,
+    pub workspace_tool_type: u8,
     pub _pad5: [u8; 7],
     pub sculpt_paint_settings: i16,
     pub sculpt_paint_unified_size: i32,
@@ -24913,10 +24913,10 @@ pub struct ToolSettings {
     /// `SequencerToolSettings *sequencer_tool_settings`
     pub sequencer_tool_settings: Ptr,
     pub snap_mode_tools: i16,
-    pub plane_axis: i8,
-    pub plane_depth: i8,
-    pub plane_orient: i8,
-    pub use_plane_axis_auto: i8,
+    pub plane_axis: u8,
+    pub plane_depth: u8,
+    pub plane_orient: u8,
+    pub use_plane_axis_auto: u8,
     pub _pad7: [u8; 2],
     pub snap_angle_increment_2d: f32,
     pub snap_angle_increment_2d_precision: f32,
@@ -25052,13 +25052,13 @@ const _: () = assert!(core::mem::offset_of!(ToolSettings, _pad8) == 1241);
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct UnitSettings {
     pub scale_length: f32,
-    pub system: i8,
-    pub system_rotation: i8,
+    pub system: u8,
+    pub system_rotation: u8,
     pub flag: i16,
-    pub length_unit: i8,
-    pub mass_unit: i8,
-    pub time_unit: i8,
-    pub temperature_unit: i8,
+    pub length_unit: u8,
+    pub mass_unit: u8,
+    pub time_unit: u8,
+    pub temperature_unit: u8,
     pub _pad: [u8; 4],
 }
 impl DnaStruct for UnitSettings {
@@ -25124,8 +25124,8 @@ pub struct SceneDisplay {
     pub matcap_ssao_distance: f32,
     pub matcap_ssao_attenuation: f32,
     pub matcap_ssao_samples: i32,
-    pub viewport_aa: i8,
-    pub render_aa: i8,
+    pub viewport_aa: u8,
+    pub render_aa: u8,
     pub _pad: [u8; 6],
     pub shading: View3DShading,
 }
@@ -25205,7 +25205,7 @@ pub struct SceneEEVEE {
     pub fast_gi_quality: f32,
     pub fast_gi_distance: f32,
     pub fast_gi_thickness_near: f32,
-    pub fast_gi_method: i8,
+    pub fast_gi_method: u8,
     pub _pad1: [u8; 7],
     pub bokeh_overblur: f32,
     pub bokeh_max_size: f32,
@@ -25339,7 +25339,7 @@ const _: () = assert!(core::mem::offset_of!(SceneHydra, _pad0) == 4);
 pub struct TransformOrientationSlot {
     pub r#type: i32,
     pub index_custom: i32,
-    pub flag: i8,
+    pub flag: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for TransformOrientationSlot {
@@ -25403,11 +25403,11 @@ pub struct Scene {
     /// `Base *basact`
     pub basact: Ptr,
     pub cursor: View3DCursor,
-    pub lay: i32,
+    pub lay: u32,
     pub layact: i32,
     pub _pad2: [u8; 4],
     pub flag: i16,
-    pub use_nodes: i8,
+    pub use_nodes: u8,
     pub _pad3: [u8; 1],
     /// `bNodeTree *nodetree`
     pub nodetree: Ptr,
@@ -25542,15 +25542,15 @@ pub struct bScreen {
     pub flag: i16,
     pub winid: i16,
     pub redraws_flag: i16,
-    pub temp: i8,
-    pub state: i8,
-    pub do_draw: i8,
-    pub do_refresh: i8,
-    pub do_draw_gesture: i8,
-    pub do_draw_paintcursor: i8,
-    pub do_draw_drag: i8,
-    pub skip_handling: i8,
-    pub scrubbing: i8,
+    pub temp: u8,
+    pub state: u8,
+    pub do_draw: u8,
+    pub do_refresh: u8,
+    pub do_draw_gesture: u8,
+    pub do_draw_paintcursor: u8,
+    pub do_draw_drag: u8,
+    pub skip_handling: u8,
+    pub scrubbing: u8,
     pub _pad: [u8; 1],
     /// `ARegion *active_region`
     pub active_region: Ptr,
@@ -25907,7 +25907,7 @@ pub struct uiPreview {
     pub preview_id: [u8; 64],
     pub height: i16,
     pub tag: i16,
-    pub id_session_uid: i32,
+    pub id_session_uid: u32,
 }
 impl DnaStruct for uiPreview {
     const SDNA_INDEX: usize = 784;
@@ -25987,7 +25987,7 @@ const _: () = assert!(core::mem::offset_of!(ScrGlobalAreaData, _pad) == 10);
 pub struct ScrArea_Runtime {
     /// `bToolRef *tool`
     pub tool: Ptr,
-    pub is_tool_set: i8,
+    pub is_tool_set: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for ScrArea_Runtime {
@@ -26018,13 +26018,13 @@ pub struct ScrArea {
     /// `bScreen *full`
     pub full: Ptr,
     pub totrct: rcti,
-    pub spacetype: i8,
-    pub butspacetype: i8,
+    pub spacetype: u8,
+    pub butspacetype: u8,
     pub butspacetype_subtype: i16,
     pub winx: i16,
     pub winy: i16,
-    pub headertype: i8,
-    pub do_refresh: i8,
+    pub headertype: u8,
+    pub do_refresh: u8,
     pub flag: i16,
     pub region_active_win: i16,
     pub _pad: [u8; 2],
@@ -26337,7 +26337,7 @@ pub struct StripProxy {
     pub build_size_flags: u16,
     pub build_flags: u16,
     pub storage: u8,
-    pub _pad: i8,
+    pub _pad: u8,
 }
 impl DnaStruct for StripProxy {
     const SDNA_INDEX: usize = 799;
@@ -26491,7 +26491,7 @@ pub struct Strip {
     pub _pad2: [u8; 2],
     pub _pad9: i32,
     pub sfra: i32,
-    pub views_format: i8,
+    pub views_format: u8,
     pub _pad3: [u8; 3],
     /// `Stereo3dFormat *stereo3d_format`
     pub stereo3d_format: Ptr,
@@ -26857,7 +26857,7 @@ pub struct TextVars {
     pub selection_start_offset: i32,
     pub selection_end_offset: i32,
     /// stored in files as `align_y`
-    pub align_y_legacy: i8,
+    pub align_y_legacy: u8,
     pub anchor_x: u8,
     pub anchor_y: u8,
     pub _pad1: [u8; 1],
@@ -27170,7 +27170,7 @@ pub struct PitchModifierData {
     pub semitones: i32,
     pub cents: i32,
     pub ratio: f32,
-    pub preserve_formant: i8,
+    pub preserve_formant: u8,
     pub _pad: [u8; 3],
     pub quality: u32,
 }
@@ -27596,8 +27596,8 @@ pub struct SpaceLink {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
 }
 impl DnaStruct for SpaceLink {
@@ -27622,10 +27622,10 @@ pub struct SpaceInfo {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
-    pub rpt_mask: i8,
+    pub rpt_mask: u8,
     pub _pad: [u8; 7],
 }
 impl DnaStruct for SpaceInfo {
@@ -27652,8 +27652,8 @@ pub struct SpaceProperties {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     pub space_subtype: i16,
@@ -27662,8 +27662,8 @@ pub struct SpaceProperties {
     pub mainbuser: i16,
     pub visible_tabs: u32,
     pub preview: i16,
-    pub flag: i8,
-    pub outliner_sync: i8,
+    pub flag: u8,
+    pub outliner_sync: u8,
     /// `void *path`
     pub path: Ptr,
     pub pathflag: i32,
@@ -27712,8 +27712,8 @@ pub struct SpaceOutliner {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     /// `BLI_mempool *treestore`
@@ -27723,12 +27723,12 @@ pub struct SpaceOutliner {
     pub outlinevis: i16,
     pub lib_override_view_mode: i16,
     pub storeflag: i16,
-    pub search_flags: i8,
+    pub search_flags: u8,
     pub _pad: [u8; 6],
-    pub sync_select_dirty: i8,
+    pub sync_select_dirty: u8,
     pub filter: i32,
-    pub filter_state: i8,
-    pub show_restrict_flags: i8,
+    pub filter_state: u8,
+    pub show_restrict_flags: u8,
     pub filter_id_type: i16,
     pub sort_method: i16,
     pub _pad1: [u8; 6],
@@ -27768,7 +27768,7 @@ const _: () = assert!(core::mem::offset_of!(SpaceOutliner, runtime) == 296);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct SpaceGraph_Runtime {
-    pub flag: i8,
+    pub flag: u8,
     pub _pad: [u8; 7],
     /// `ListBase` of `FCurve`
     pub ghost_curves: ListBase,
@@ -27792,8 +27792,8 @@ pub struct SpaceGraph {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     /// `bDopeSheet *ads`
@@ -27843,8 +27843,8 @@ pub struct SpaceNla {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub autosnap: i16,
     pub flag: i16,
@@ -27929,8 +27929,8 @@ pub struct SpaceSeq {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     pub xof: f32,
@@ -27941,11 +27941,11 @@ pub struct SpaceSeq {
     pub zebra: i16,
     pub flag: i32,
     pub zoom: f32,
-    pub view: i8,
+    pub view: u8,
     /// stored in files as `overlay_type`
-    pub overlay_frame_type: i8,
-    pub draw_flag: i8,
-    pub gizmo_flag: i8,
+    pub overlay_frame_type: u8,
+    pub draw_flag: u8,
+    pub gizmo_flag: u8,
     pub _pad: [u8; 4],
     pub cursor: [f32; 2],
     /// `bGPdata *gpd`
@@ -27953,7 +27953,7 @@ pub struct SpaceSeq {
     pub preview_overlay: SequencerPreviewOverlay,
     pub timeline_overlay: SequencerTimelineOverlay,
     pub cache_overlay: SequencerCacheOverlay,
-    pub multiview_eye: i8,
+    pub multiview_eye: u8,
     pub _pad2: [u8; 7],
     /// `ed::vse::SpaceSeq_Runtime *runtime`
     pub runtime: Ptr,
@@ -27998,9 +27998,9 @@ const _: () = assert!(core::mem::offset_of!(SpaceSeq, runtime) == 288);
 pub struct MaskSpaceInfo {
     /// `Mask *mask`
     pub mask: Ptr,
-    pub draw_flag: i8,
-    pub draw_type: i8,
-    pub overlay_mode: i8,
+    pub draw_flag: u8,
+    pub draw_type: u8,
+    pub overlay_mode: u8,
     pub _pad3: [u8; 1],
     pub blend_factor: f32,
 }
@@ -28037,15 +28037,15 @@ pub struct FileSelectParams {
     pub highlight_file: i32,
     pub sel_first: i32,
     pub sel_last: i32,
-    pub thumbnail_size: i16,
-    pub list_thumbnail_size: i16,
-    pub list_column_size: i16,
+    pub thumbnail_size: u16,
+    pub list_thumbnail_size: u16,
+    pub list_column_size: u16,
     pub r#type: i16,
     pub flag: i16,
     pub sort: i16,
     pub display: i16,
-    pub details_flags: i8,
-    pub _pad1: i8,
+    pub details_flags: u8,
+    pub _pad1: u8,
     pub filter: i32,
     pub recursion_level: i16,
     pub _pad2: [u8; 2],
@@ -28121,7 +28121,7 @@ pub struct FileFolderHistory {
     pub next: Ptr,
     /// `FileFolderLists *prev`
     pub prev: Ptr,
-    pub browse_mode: i8,
+    pub browse_mode: u8,
     pub _pad: [u8; 7],
     /// `ListBase` of `FolderList`
     pub folders_prev: ListBase,
@@ -28150,10 +28150,10 @@ pub struct SpaceFile {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
-    pub browse_mode: i8,
+    pub browse_mode: u8,
     pub _pad1: [u8; 1],
     pub tags: i16,
     pub scroll_offset: i32,
@@ -28243,8 +28243,8 @@ pub struct SpaceImage {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     /// `Image *image`
     pub image: Ptr,
@@ -28259,17 +28259,17 @@ pub struct SpaceImage {
     pub zoom: f32,
     pub centx: f32,
     pub centy: f32,
-    pub mode: i8,
-    pub mode_prev: i8,
-    pub pin: i8,
+    pub mode: u8,
+    pub mode_prev: u8,
+    pub pin: u8,
     /// stored in files as `pixel_snap_mode`
-    pub pixel_round_mode: i8,
-    pub lock: i8,
-    pub dt_uv: i8,
-    pub dt_uvstretch: i8,
-    pub around: i8,
-    pub gizmo_flag: i8,
-    pub grid_shape_source: i8,
+    pub pixel_round_mode: u8,
+    pub lock: u8,
+    pub dt_uv: u8,
+    pub dt_uvstretch: u8,
+    pub around: u8,
+    pub gizmo_flag: u8,
+    pub grid_shape_source: u8,
     pub _pad1: [u8; 6],
     pub flag: i32,
     pub uv_opacity: f32,
@@ -28334,8 +28334,8 @@ pub struct SpaceText {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     /// `Text *text`
     pub text: Ptr,
@@ -28346,13 +28346,13 @@ pub struct SpaceText {
     /// stored in files as `lheight`
     pub line_height: i16,
     pub tabnumber: i32,
-    pub wordwrap: i8,
-    pub doplugins: i8,
-    pub showlinenrs: i8,
-    pub showsyntax: i8,
-    pub line_hlight: i8,
-    pub overwrite: i8,
-    pub live_edit: i8,
+    pub wordwrap: u8,
+    pub doplugins: u8,
+    pub showlinenrs: u8,
+    pub showsyntax: u8,
+    pub line_hlight: u8,
+    pub overwrite: u8,
+    pub live_edit: u8,
     pub _pad2: [u8; 1],
     pub findstr: [u8; 256],
     pub replacestr: [u8; 256],
@@ -28439,8 +28439,8 @@ pub struct SpaceScript {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     /// `Script *script`
     pub script: Ptr,
@@ -28526,8 +28526,8 @@ pub struct SpaceNode {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub v2d: View2D,
     /// `ID *id`
@@ -28535,8 +28535,8 @@ pub struct SpaceNode {
     /// `ID *from`
     pub from: Ptr,
     pub flag: i16,
-    pub insert_ofs_dir: i8,
-    pub _pad1: i8,
+    pub insert_ofs_dir: u8,
+    pub _pad1: u8,
     pub xof: f32,
     pub yof: f32,
     pub zoom: f32,
@@ -28549,14 +28549,14 @@ pub struct SpaceNode {
     pub tree_idname: [u8; 64],
     pub treetype: i32,
     pub texfrom: i16,
-    pub shaderfrom: i8,
+    pub shaderfrom: u8,
     /// stored in files as `geometry_nodes_type`
-    pub node_tree_sub_type: i8,
+    pub node_tree_sub_type: u8,
     /// `bNodeTree *selected_node_group`; stored in files as `geometry_nodes_tool_tree`
     pub selected_node_group: Ptr,
     /// `bGPdata *gpd`
     pub gpd: Ptr,
-    pub gizmo_flag: i8,
+    pub gizmo_flag: u8,
     pub _pad2: [u8; 7],
     pub overlay: SpaceNodeOverlay,
     /// `ed::space_node::SpaceNode_Runtime *runtime`
@@ -28635,8 +28635,8 @@ pub struct SpaceConsole {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     /// `ListBase` of `ConsoleLine`
     pub scrollback: ListBase,
@@ -28683,11 +28683,11 @@ pub struct SpaceUserPref {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub _pad1: [u8; 7],
-    pub filter_type: i8,
+    pub filter_type: u8,
     pub filter: [u8; 64],
     /// `SpaceUserPref_Runtime *runtime`
     pub runtime: Ptr,
@@ -28733,10 +28733,10 @@ pub struct SpaceClip {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
-    pub gizmo_flag: i8,
+    pub gizmo_flag: u8,
     pub _pad1: [u8; 3],
     pub xof: f32,
     pub yof: f32,
@@ -28816,8 +28816,8 @@ pub struct SpaceTopBar {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
 }
 impl DnaStruct for SpaceTopBar {
@@ -28842,8 +28842,8 @@ pub struct SpaceStatusBar {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
 }
 impl DnaStruct for SpaceStatusBar {
@@ -29039,8 +29039,8 @@ pub struct SpaceSpreadsheet {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     /// `SpreadsheetTable **tables`
     pub tables: Ptr,
@@ -29138,8 +29138,8 @@ pub struct SpaceProject {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
 }
 impl DnaStruct for SpaceProject {
@@ -29278,12 +29278,12 @@ pub struct MTex {
     /// `Tex *tex`
     pub tex: Ptr,
     pub uvname: [u8; 68],
-    pub projx: i8,
-    pub projy: i8,
-    pub projz: i8,
-    pub mapping: i8,
-    pub brush_map_mode: i8,
-    pub brush_angle_mode: i8,
+    pub projx: u8,
+    pub projy: u8,
+    pub projz: u8,
+    pub mapping: u8,
+    pub brush_map_mode: u8,
+    pub brush_angle_mode: u8,
     pub which_output: i16,
     pub ofs: [f32; 3],
     pub size: [f32; 3],
@@ -29432,7 +29432,7 @@ pub struct Tex {
     pub coba: Ptr,
     /// `PreviewImage *preview`
     pub preview: Ptr,
-    pub use_nodes: i8,
+    pub use_nodes: u8,
     pub _pad: [u8; 7],
     pub runtime: Tex_Runtime,
 }
@@ -29506,10 +29506,10 @@ pub struct TexMapping {
     pub rot: [f32; 3],
     pub size: [f32; 3],
     pub flag: i32,
-    pub projx: i8,
-    pub projy: i8,
-    pub projz: i8,
-    pub mapping: i8,
+    pub projx: u8,
+    pub projy: u8,
+    pub projz: u8,
+    pub mapping: u8,
     pub r#type: i32,
     pub mat: [[f32; 4]; 4],
     pub min: [f32; 3],
@@ -29811,7 +29811,7 @@ pub struct ThemeCommonCurves {
     pub handle_sel_auto_clamped: [u8; 4],
     pub handle_vertex: [u8; 4],
     pub handle_vertex_select: [u8; 4],
-    pub handle_vertex_size: i8,
+    pub handle_vertex_size: u8,
     pub _pad0: [u8; 3],
 }
 impl DnaStruct for ThemeCommonCurves {
@@ -29862,7 +29862,7 @@ pub struct uiWidgetColors {
     pub item: [u8; 4],
     pub text: [u8; 4],
     pub text_sel: [u8; 4],
-    pub shaded: i8,
+    pub shaded: u8,
     pub _pad0: [u8; 3],
     pub shadetop: i16,
     pub shadedown: i16,
@@ -29963,7 +29963,7 @@ pub struct ThemeUI {
     pub editor_outline_active: [u8; 4],
     pub transparent_checker_primary: [u8; 4],
     pub transparent_checker_secondary: [u8; 4],
-    pub transparent_checker_size: i8,
+    pub transparent_checker_size: u8,
     pub link: [u8; 4],
     pub _pad1: [u8; 1],
     pub icon_alpha: f32,
@@ -30075,7 +30075,7 @@ pub struct ThemeSpace {
     pub back: [u8; 4],
     pub back_grad: [u8; 4],
     /// stored in files as `show_back_grad`
-    pub background_type: i8,
+    pub background_type: u8,
     pub _pad0: [u8; 3],
     pub text: [u8; 4],
     pub text_hi: [u8; 4],
@@ -30146,13 +30146,13 @@ pub struct ThemeSpace {
     pub console_error: [u8; 4],
     pub console_cursor: [u8; 4],
     pub console_select: [u8; 4],
-    pub vertex_size: i8,
-    pub edge_width: i8,
-    pub outline_width: i8,
-    pub obcenter_dia: i8,
-    pub facedot_size: i8,
-    pub noodle_curving: i8,
-    pub grid_levels: i8,
+    pub vertex_size: u8,
+    pub edge_width: u8,
+    pub outline_width: u8,
+    pub obcenter_dia: u8,
+    pub facedot_size: u8,
+    pub noodle_curving: u8,
+    pub grid_levels: u8,
     pub _pad2: [u8; 2],
     pub dash_alpha: f32,
     pub syntaxl: [u8; 4],
@@ -30212,7 +30212,7 @@ pub struct ThemeSpace {
     pub camera_passepartout: [u8; 4],
     pub _pad1: [u8; 2],
     pub gp_wire_edit: [u8; 4],
-    pub gp_vertex_size: i8,
+    pub gp_vertex_size: u8,
     pub gp_vertex: [u8; 4],
     pub gp_vertex_select: [u8; 4],
     pub _pad11: [u8; 12],
@@ -31151,7 +31151,7 @@ pub struct bPathCompare {
     /// `bPathCompare *prev`
     pub prev: Ptr,
     pub path: [u8; 768],
-    pub flag: i8,
+    pub flag: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for bPathCompare {
@@ -31173,7 +31173,7 @@ pub struct bUserMenu {
     pub next: Ptr,
     /// `bUserMenu *prev`
     pub prev: Ptr,
-    pub space_type: i8,
+    pub space_type: u8,
     pub _pad0: [u8; 7],
     pub context: [u8; 64],
     /// `ListBase` of `bUserMenuItem`
@@ -31200,7 +31200,7 @@ pub struct bUserMenuItem {
     /// `bUserMenuItem *prev`
     pub prev: Ptr,
     pub ui_name: [u8; 64],
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for bUserMenuItem {
@@ -31223,7 +31223,7 @@ pub struct bUserMenuItem_Op {
     /// `IDProperty *prop`
     pub prop: Ptr,
     pub op_prop_enum: [u8; 64],
-    pub opcontext: i8,
+    pub opcontext: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for bUserMenuItem_Op {
@@ -31423,7 +31423,7 @@ const _: () = assert!(core::mem::offset_of!(XrNavigation, _pad0) == 14);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct UserDef_Runtime {
-    pub is_dirty: i8,
+    pub is_dirty: u8,
     pub _pad0: [u8; 7],
 }
 impl DnaStruct for UserDef_Runtime {
@@ -31438,8 +31438,8 @@ const _: () = assert!(core::mem::offset_of!(UserDef_Runtime, _pad0) == 1);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct UserDef_SpaceData {
-    pub section_active: i8,
-    pub flag: i8,
+    pub section_active: u8,
+    pub flag: u8,
     pub _pad0: [u8; 6],
 }
 impl DnaStruct for UserDef_SpaceData {
@@ -31458,7 +31458,7 @@ pub struct UserDef_FileSpaceData {
     pub display_type: i16,
     pub sort_type: i16,
     pub thumbnail_size: i32,
-    pub details_flags: i8,
+    pub details_flags: u8,
     pub _pad: [u8; 5],
     pub flag: i16,
     pub filter_id: u64,
@@ -31505,27 +31505,27 @@ const _: () = assert!(core::mem::offset_of!(UserDef_TempWinBounds, outliner) == 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct UserDef_Experimental {
-    pub use_undo_legacy: i8,
-    pub no_override_auto_resync: i8,
-    pub use_cycles_debug: i8,
-    pub use_eevee_debug: i8,
-    pub show_asset_debug_info: i8,
-    pub no_asset_indexing: i8,
-    pub use_viewport_debug: i8,
-    pub use_all_linked_data_direct: i8,
-    pub use_extensions_debug: i8,
-    pub use_recompute_usercount_on_save_debug: i8,
-    pub write_legacy_blend_file_format: i8,
-    pub no_data_block_packing: i8,
-    pub use_paint_debug: i8,
-    pub use_video_decoding_debug: i8,
-    pub SANITIZE_AFTER_HERE: i8,
-    pub use_new_curves_tools: i8,
-    pub use_extended_asset_browser: i8,
+    pub use_undo_legacy: u8,
+    pub no_override_auto_resync: u8,
+    pub use_cycles_debug: u8,
+    pub use_eevee_debug: u8,
+    pub show_asset_debug_info: u8,
+    pub no_asset_indexing: u8,
+    pub use_viewport_debug: u8,
+    pub use_all_linked_data_direct: u8,
+    pub use_extensions_debug: u8,
+    pub use_recompute_usercount_on_save_debug: u8,
+    pub write_legacy_blend_file_format: u8,
+    pub no_data_block_packing: u8,
+    pub use_paint_debug: u8,
+    pub use_video_decoding_debug: u8,
+    pub SANITIZE_AFTER_HERE: u8,
+    pub use_new_curves_tools: u8,
+    pub use_extended_asset_browser: u8,
     /// stored in files as `use_sculpt_texture_paint`
-    pub use_3d_texture_paint: i8,
-    pub use_shader_node_previews: i8,
-    pub use_remote_asset_libraries: i8,
+    pub use_3d_texture_paint: u8,
+    pub use_shader_node_previews: u8,
+    pub use_remote_asset_libraries: u8,
     pub _pad: [u8; 4],
 }
 impl DnaStruct for UserDef_Experimental {
@@ -31605,11 +31605,11 @@ pub struct UserDef {
     pub versionfile: i32,
     pub subversionfile: i32,
     pub flag: i32,
-    pub dupflag: i32,
-    pub pref_flag: i8,
-    pub savetime: i8,
-    pub mouse_emulate_3_button_modifier: i8,
-    pub trackpad_scroll_direction: i8,
+    pub dupflag: u32,
+    pub pref_flag: u8,
+    pub savetime: u8,
+    pub mouse_emulate_3_button_modifier: u8,
+    pub trackpad_scroll_direction: u8,
     pub tempdir: [u8; 768],
     pub fontdir: [u8; 768],
     pub renderdir: [u8; 1024],
@@ -31630,17 +31630,17 @@ pub struct UserDef {
     pub versions: i16,
     pub dbl_click_time: i16,
     pub asset_access: i8,
-    pub _pad0: i8,
-    pub border_width: i8,
-    pub mini_axis_type: i8,
+    pub _pad0: u8,
+    pub border_width: u8,
+    pub mini_axis_type: u8,
     pub uiflag: u32,
-    pub uiflag2: i8,
-    pub gpu_flag: i8,
-    pub date_format: i8,
-    pub time_format: i8,
+    pub uiflag2: u8,
+    pub gpu_flag: u8,
+    pub date_format: u8,
+    pub time_format: u8,
     pub _pad8: [u8; 4],
-    pub app_flag: i8,
-    pub viewzoom: i8,
+    pub app_flag: u8,
+    pub viewzoom: u8,
     pub language: i16,
     pub mixbufsize: i32,
     pub audiodevice: i32,
@@ -31655,8 +31655,8 @@ pub struct UserDef {
     pub pixelsize: f32,
     pub virtual_pixel: i32,
     pub scrollback: i32,
-    pub node_margin: i8,
-    pub node_preview_res: i8,
+    pub node_margin: u8,
+    pub node_preview_res: u8,
     pub transopts: i16,
     pub menuthreshold1: i16,
     pub menuthreshold2: i16,
@@ -31687,12 +31687,12 @@ pub struct UserDef {
     pub asset_shelves_settings: ListBase,
     pub keyconfigstr: [u8; 64],
     pub active_extension_repo: i16,
-    pub extension_flag: i8,
+    pub extension_flag: u8,
     pub network_timeout: u8,
     pub network_connection_limit: u8,
     pub _pad2: [u8; 1],
     pub active_asset_library: i16,
-    pub asset_flag: i8,
+    pub asset_flag: u8,
     pub _pad14: [u8; 1],
     pub undosteps: i16,
     pub undomemory: i32,
@@ -31705,9 +31705,9 @@ pub struct UserDef {
     pub _pad13: [u8; 4],
     pub light_param: [SolidLight; 4],
     pub light_ambient: [f32; 3],
-    pub gizmo_flag: i8,
-    pub gizmo_size: i8,
-    pub gizmo_size_navigate_v3d: i8,
+    pub gizmo_flag: u8,
+    pub gizmo_size: u8,
+    pub gizmo_size_navigate_v3d: u8,
     pub _pad3: [u8; 5],
     pub edit_studio_light: i16,
     pub lookdev_sphere_size: i16,
@@ -31726,11 +31726,11 @@ pub struct UserDef {
     pub smooth_viewtx: i16,
     pub glreslimit: i16,
     pub color_picker_type: i16,
-    pub auto_smoothing_new: i8,
-    pub ipo_new: i8,
+    pub auto_smoothing_new: u8,
+    pub ipo_new: u8,
     pub keyhandles_new: u8,
     pub _pad11: [u8; 4],
-    pub view_frame_type: i8,
+    pub view_frame_type: u8,
     pub view_frame_keyframes: i32,
     pub view_frame_seconds: f32,
     pub gpu_preferred_index: i32,
@@ -31763,17 +31763,17 @@ pub struct UserDef {
     pub key_insert_channels: i16,
     pub _pad15: [u8; 2],
     pub animation_flag: i16,
-    pub text_render: i8,
-    pub navigation_mode: i8,
+    pub text_render: u8,
+    pub navigation_mode: u8,
     pub view_rotate_sensitivity_turntable: f32,
     pub view_rotate_sensitivity_trackball: f32,
     pub coba_weight: ColorBand,
     pub sculpt_paint_overlay_col: [f32; 3],
     pub gpencil_new_layer_col: [f32; 4],
-    pub drag_threshold_mouse: i8,
-    pub drag_threshold_tablet: i8,
-    pub drag_threshold: i8,
-    pub move_threshold: i8,
+    pub drag_threshold_mouse: u8,
+    pub drag_threshold_tablet: u8,
+    pub drag_threshold: u8,
+    pub move_threshold: u8,
     pub font_path_ui: [u8; 1024],
     pub font_path_ui_mono: [u8; 1024],
     pub compute_device_type: i32,
@@ -31785,20 +31785,20 @@ pub struct UserDef {
     pub pie_menu_radius: i16,
     pub pie_menu_threshold: i16,
     pub sequencer_editor_flag: i32,
-    pub factor_display_type: i8,
-    pub viewport_aa: i8,
-    pub render_display_type: i8,
-    pub filebrowser_display_type: i8,
-    pub preferences_display_type: i8,
+    pub factor_display_type: u8,
+    pub viewport_aa: u8,
+    pub render_display_type: u8,
+    pub filebrowser_display_type: u8,
+    pub preferences_display_type: u8,
     pub _pad18: [u8; 3],
     pub sequencer_default_strip_length: f32,
     pub sequencer_proxy_setup: i16,
     pub video_decoding_device: i16,
     pub collection_instance_empty_size: f32,
-    pub text_flag: i8,
-    pub save_modified_images: i8,
-    pub file_preview_type: i8,
-    pub statusbar_flag: i8,
+    pub text_flag: u8,
+    pub save_modified_images: u8,
+    pub file_preview_type: u8,
+    pub statusbar_flag: u8,
     pub walk_navigation: WalkNavigation,
     pub xr_navigation: XrNavigation,
     pub space_data: UserDef_SpaceData,
@@ -32239,8 +32239,8 @@ pub struct View2D {
     pub oldwinx: i16,
     pub oldwiny: i16,
     pub around: i16,
-    pub alpha_vert: i8,
-    pub alpha_hor: i8,
+    pub alpha_vert: u8,
+    pub alpha_hor: u8,
     pub _pad: [u8; 2],
     pub page_size_y: f32,
     /// `ui::SmoothView2DStore *sms`
@@ -32319,23 +32319,23 @@ pub struct RegionView3D {
     pub camzoom: f32,
     pub camroll: f32,
     pub _pad9: [u8; 4],
-    pub is_persp: i8,
-    pub persp: i8,
-    pub view: i8,
-    pub view_axis_roll: i8,
-    pub viewlock: i8,
-    pub runtime_viewlock: i8,
-    pub viewlock_quad: i8,
+    pub is_persp: u8,
+    pub persp: u8,
+    pub view: u8,
+    pub view_axis_roll: u8,
+    pub viewlock: u8,
+    pub runtime_viewlock: u8,
+    pub viewlock_quad: u8,
     pub _pad: [u8; 1],
     pub ofs_lock: [f32; 2],
     pub twdrawflag: i16,
     pub rflag: i16,
     pub lviewquat: [f32; 4],
-    pub lpersp: i8,
-    pub lview: i8,
-    pub lview_axis_roll: i8,
+    pub lpersp: u8,
+    pub lview: u8,
+    pub lview_axis_roll: u8,
     pub _pad8: [u8; 4],
-    pub ndof_flag: i8,
+    pub ndof_flag: u8,
     pub ndof_ofs: [f32; 3],
     pub ndof_rot_angle: f32,
     pub ndof_rot_axis: [f32; 3],
@@ -32424,17 +32424,17 @@ const _: () = assert!(core::mem::offset_of!(View3DCursor, _pad) == 58);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct View3DShading {
-    pub r#type: i8,
-    pub prev_type: i8,
-    pub prev_type_wire: i8,
-    pub color_type: i8,
+    pub r#type: u8,
+    pub prev_type: u8,
+    pub prev_type_wire: u8,
+    pub color_type: u8,
     pub flag: i16,
-    pub light: i8,
-    pub background_type: i8,
-    pub cavity_type: i8,
-    pub wire_color_type: i8,
-    pub use_compositor: i8,
-    pub _pad: i8,
+    pub light: u8,
+    pub background_type: u8,
+    pub cavity_type: u8,
+    pub wire_color_type: u8,
+    pub use_compositor: u8,
+    pub _pad: u8,
     pub studio_light: [u8; 256],
     pub lookdev_light: [u8; 256],
     pub matcap: [u8; 256],
@@ -32602,20 +32602,20 @@ pub struct View3D {
     pub prev: Ptr,
     /// `ListBase` of `ARegion`
     pub regionbase: ListBase,
-    pub spacetype: i8,
-    pub link_flag: i8,
+    pub spacetype: u8,
+    pub link_flag: u8,
     pub _pad0: [u8; 6],
     pub viewquat: [f32; 4],
     pub dist: f32,
     pub bundle_size: f32,
-    pub bundle_drawtype: i8,
-    pub drawtype: i8,
+    pub bundle_drawtype: u8,
+    pub drawtype: u8,
     pub _pad3: [u8; 1],
-    pub multiview_eye: i8,
+    pub multiview_eye: u8,
     pub object_type_exclude_viewport: i32,
     pub object_type_exclude_select: i32,
-    pub persp: i8,
-    pub view: i8,
+    pub persp: u8,
+    pub view: u8,
     pub _pad8: [u8; 2],
     /// `Object *camera`
     pub camera: Ptr,
@@ -32627,11 +32627,11 @@ pub struct View3D {
     /// stored in files as `ob_centre_bone`
     pub ob_center_bone: [u8; 64],
     /// stored in files as `local_view_uuid`
-    pub local_view_uid: i16,
+    pub local_view_uid: u16,
     pub _pad6: [u8; 2],
     pub layact: i32,
     /// stored in files as `local_collections_uuid`
-    pub local_collections_uid: i16,
+    pub local_collections_uid: u16,
     pub _pad7: [i16; 2],
     pub debug_flag: i16,
     /// stored in files as `ob_centre_cursor`
@@ -32650,21 +32650,21 @@ pub struct View3D {
     pub xr_vignette_aperture: f32,
     pub ofs: [f32; 2],
     pub _pad: [u8; 1],
-    pub gizmo_flag: i8,
-    pub gizmo_show_object: i8,
-    pub gizmo_show_armature: i8,
-    pub gizmo_show_empty: i8,
-    pub gizmo_show_light: i8,
-    pub gizmo_show_camera: i8,
-    pub gridflag: i8,
+    pub gizmo_flag: u8,
+    pub gizmo_show_object: u8,
+    pub gizmo_show_armature: u8,
+    pub gizmo_show_empty: u8,
+    pub gizmo_show_light: u8,
+    pub gizmo_show_camera: u8,
+    pub gridflag: u8,
     pub gridlines: i16,
     pub gridsubdiv: i16,
     pub vertex_opacity: f32,
     /// `bGPdata *gpd`
     pub gpd: Ptr,
     pub stereo3d_flag: i16,
-    pub stereo3d_camera: i8,
-    pub _pad4: i8,
+    pub stereo3d_camera: u8,
+    pub _pad4: u8,
     pub stereo3d_convergence_factor: f32,
     pub stereo3d_volume_alpha: f32,
     pub stereo3d_convergence_alpha: f32,
@@ -32973,8 +32973,8 @@ pub struct Volume {
     pub filepath: [u8; 1024],
     /// `PackedFile *packedfile`
     pub packedfile: Ptr,
-    pub is_sequence: i8,
-    pub sequence_mode: i8,
+    pub is_sequence: u8,
+    pub sequence_mode: u8,
     pub _pad1: [u8; 2],
     pub frame_start: i32,
     pub frame_duration: i32,
@@ -32989,7 +32989,7 @@ pub struct Volume {
     pub display: VolumeDisplay,
     pub velocity_grid: [u8; 64],
     pub _pad3: [u8; 3],
-    pub velocity_unit: i8,
+    pub velocity_unit: u8,
     pub velocity_scale: f32,
     /// `draw::VolumeBatchCache *batch_cache`
     pub batch_cache: Ptr,
@@ -33057,7 +33057,7 @@ pub struct wmWindowManager {
     pub extensions_blocked: i32,
     /// `wmTimer *autosavetimer`
     pub autosavetimer: Ptr,
-    pub autosave_scheduled: i8,
+    pub autosave_scheduled: u8,
     pub _pad2: [u8; 7],
     pub xr: wmXrData,
     /// `bke::WindowManagerRuntime *runtime`
@@ -33111,23 +33111,23 @@ pub struct wmWindow {
     pub posy: i16,
     pub sizex: i16,
     pub sizey: i16,
-    pub windowstate: i8,
-    pub active: i8,
+    pub windowstate: u8,
+    pub active: u8,
     pub cursor: i16,
     pub lastcursor: i16,
     pub modalcursor: i16,
     pub grabcursor: i16,
     pub pie_event_type_lock: i16,
     pub pie_event_type_last: i16,
-    pub tag_cursor_refresh: i8,
-    pub event_queue_check_click: i8,
-    pub event_queue_check_drag: i8,
-    pub event_queue_check_drag_handled: i8,
+    pub tag_cursor_refresh: u8,
+    pub event_queue_check_click: u8,
+    pub event_queue_check_drag: u8,
+    pub event_queue_check_drag_handled: u8,
     pub event_queue_consecutive_gesture_type: i16,
     pub event_queue_consecutive_gesture_xy: [i32; 2],
     /// `wmEvent_ConsecutiveData *event_queue_consecutive_gesture_data`
     pub event_queue_consecutive_gesture_data: Ptr,
-    pub addmousemove: i8,
+    pub addmousemove: u8,
     pub _pad1: [u8; 7],
     /// `Stereo3dFormat *stereo3d_format`
     pub stereo3d_format: Ptr,
@@ -33660,16 +33660,16 @@ pub struct XrSessionSettings {
     pub shading: View3DShading,
     pub base_scale: f32,
     pub _pad: [u8; 3],
-    pub base_pose_type: i8,
+    pub base_pose_type: u8,
     /// `Object *base_pose_object`
     pub base_pose_object: Ptr,
     pub base_pose_location: [f32; 3],
     pub base_pose_angle: f32,
-    pub draw_flags: i8,
-    pub controller_draw_style: i8,
-    pub viewfinder_enabled: i8,
-    pub viewfinder_crosshair_enabled: i8,
-    pub viewfinder_hand: i8,
+    pub draw_flags: u8,
+    pub controller_draw_style: u8,
+    pub viewfinder_enabled: u8,
+    pub viewfinder_crosshair_enabled: u8,
+    pub viewfinder_hand: u8,
     pub _pad2: [u8; 3],
     pub viewfinder_scale: f32,
     pub viewfinder_passepartout_overscan: f32,
@@ -33792,7 +33792,7 @@ pub struct XrActionMapItem {
     /// `XrActionMapItem *prev`
     pub prev: Ptr,
     pub name: [u8; 64],
-    pub r#type: i8,
+    pub r#type: u8,
     pub _pad: [u8; 7],
     /// `ListBase` of `XrUserPath`
     pub user_paths: ListBase,

@@ -34,13 +34,13 @@ const MODE_COLUMN: i16 = 1 << 6;
 
 /// The columns of switches (`SO_RESTRICT_*`).
 mod column {
-    pub const ENABLE: i8 = 1 << 0;
-    pub const SELECT: i8 = 1 << 1;
-    pub const HIDE: i8 = 1 << 2;
-    pub const VIEWPORT: i8 = 1 << 3;
-    pub const RENDER: i8 = 1 << 4;
-    pub const HOLDOUT: i8 = 1 << 5;
-    pub const INDIRECT_ONLY: i8 = 1 << 6;
+    pub const ENABLE: u8 = 1 << 0;
+    pub const SELECT: u8 = 1 << 1;
+    pub const HIDE: u8 = 1 << 2;
+    pub const VIEWPORT: u8 = 1 << 3;
+    pub const RENDER: u8 = 1 << 4;
+    pub const HOLDOUT: u8 = 1 << 5;
+    pub const INDIRECT_ONLY: u8 = 1 << 6;
 }
 
 /// `eOLDrawState`: how active something is.
@@ -440,7 +440,7 @@ pub fn lay_out(p: &Place<'_, '_>, c: &Context, store: &mut Store, v2d: &View2D) 
     }
     let tree = Tree::build(&reader, c, store)?;
     let unit = p.ui.unit();
-    let shown = |c: i8| space.show_restrict_flags & c != 0;
+    let shown = |c: u8| space.show_restrict_flags & c != 0;
     let columns = [
         column::ENABLE,
         column::HOLDOUT,
@@ -533,7 +533,7 @@ impl Places {
         let scroll = scroll_width(&m.p.ui);
         let mut n = 0;
         // From right to left.
-        let mut next = |c: i8| {
+        let mut next = |c: u8| {
             if space.show_restrict_flags & c == 0 {
                 return 0;
             }

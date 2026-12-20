@@ -389,11 +389,11 @@ pub(crate) fn describe_found(rna: &Rna<'_>, data: &MainData<'_>, found: &PathRes
 /// A custom property: one number, or an array of them.
 fn custom(data: &IdData, at: Ptr) -> Option<DnaProp> {
     // `eIDPropertyType`.
-    const INT: i8 = 1;
-    const FLOAT: i8 = 2;
-    const ARRAY: i8 = 5;
-    const DOUBLE: i8 = 8;
-    const BOOLEAN: i8 = 10;
+    const INT: u8 = 1;
+    const FLOAT: u8 = 2;
+    const ARRAY: u8 = 5;
+    const DOUBLE: u8 = 8;
+    const BOOLEAN: u8 = 10;
     let p = data.one::<IDProperty>(at)?;
     let is_array = p.r#type == ARRAY;
     let number = if is_array { p.subtype } else { p.r#type };

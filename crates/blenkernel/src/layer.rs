@@ -209,7 +209,7 @@ fn read_tree(main: &Main, scene: IdRef, list: dna::ListBase, depth: usize) -> Ve
                 collection: collection.unwrap_or(IdRef(u32::MAX)),
                 flag: i32::from(lc.flag),
                 runtime_flag: 0,
-                local_collections_bits: lc.local_collections_bits as u16,
+                local_collections_bits: lc.local_collections_bits,
                 children,
             };
             (collection, lc)
@@ -270,8 +270,8 @@ pub fn layer_collection_sync(main: &Main, scene: IdRef, view_layer: Ptr, known: 
                     object,
                     flag: i32::from(b.flag),
                     flag_from_collection: i32::from(b.flag_from_collection),
-                    local_view_bits: b.local_view_bits as u16,
-                    local_collections_bits: b.local_collections_bits as u16,
+                    local_view_bits: b.local_view_bits,
+                    local_collections_bits: b.local_collections_bits,
                 });
             }
         }

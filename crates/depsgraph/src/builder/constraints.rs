@@ -61,7 +61,7 @@ pub(super) struct Target {
 /// `BKE_constraint_targets_get`: the targets a constraint has, with the object of a custom space.
 pub(super) fn constraint_targets(data: &IdData, con: &bConstraint) -> Vec<Target> {
     /// `CONSTRAINT_SPACE_CUSTOM`.
-    const CONSTRAINT_SPACE_CUSTOM: i8 = 5;
+    const CONSTRAINT_SPACE_CUSTOM: u8 = 5;
     let mut out = Vec::new();
     let mut add = |tar: Ptr, subtarget: &[u8], flag: i32| {
         out.push(Target { tar, subtarget: lookup::name(subtarget), flag });

@@ -19,6 +19,8 @@ import sys
 
 import bpy
 
+FLT_MAX = 3.4028234663852886e38
+
 TREES = {
     "Shader": ("ShaderNodeTree", [
         "NodeFrame", "NodeGroupInput", "NodeGroupOutput", "ShaderNodeAddShader", "ShaderNodeBackground",
@@ -128,9 +130,53 @@ def realize_instances():
     return tree
 
 
+def offset_radius():
+    """`offset_radius_node_tree_add` (source/blender/blenkernel/intern/grease_pencil_convert_legacy.cc, v5.3.1)."""
+    tree = bpy.data.node_groups.new("Offset Radius GPv3 Conversion", "GeometryNodeTree")
+    tree.is_modifier = True
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    offset = tree.interface.new_socket("Offset", in_out="INPUT", socket_type="NodeSocketFloat")
+    offset.subtype = "DISTANCE"
+    offset.min_value, offset.max_value = -FLT_MAX, FLT_MAX
+    tree.interface.new_socket("Layer", in_out="INPUT", socket_type="NodeSocketString")
+
+    def add(idname, x, y):
+        node = tree.nodes.new(idname)
+        node.location = (x, y)
+        node.select = False
+        return node
+
+    output = add("NodeGroupOutput", 800, 160)
+    source = add("NodeGroupInput", 0, 160)
+    set_radius = add("GeometryNodeSetCurveRadius", 600, 160)
+    layer = add("GeometryNodeInputNamedLayerSelection", 200, 100)
+    radius = add("GeometryNodeInputRadius", 0, 0)
+    total = add("ShaderNodeMath", 200, 0)
+    total.operation = "ADD"
+    clamp = add("ShaderNodeClamp", 400, 0)
+
+    def socket(sockets, identifier):
+        return next(s for s in sockets if s.identifier == identifier)
+
+    socket(clamp.inputs, "Max").default_value = FLT_MAX
+    for a, out, b, into in (
+        (source, "Socket_0", set_radius, "Curve"),
+        (set_radius, "Curve", output, "Socket_1"),
+        (source, "Socket_3", layer, "Name"),
+        (layer, "Selection", set_radius, "Selection"),
+        (source, "Socket_2", total, "Value"),
+        (radius, "Radius", total, "Value_001"),
+        (total, "Value", clamp, "Value"),
+        (clamp, "Result", set_radius, "Radius"),
+    ):
+        tree.links.new(socket(a.outputs, out), socket(b.inputs, into), handle_dynamic_sockets=False)
+    return tree
+
+
 def main():
     out = sys.argv[sys.argv.index("--") + 1]
-    trees = {auto_smooth(), realize_instances()}
+    trees = {auto_smooth(), realize_instances(), offset_radius()}
     for name, (kind, nodes) in TREES.items():
         tree = bpy.data.node_groups.new(name, kind)
         for idname in nodes:

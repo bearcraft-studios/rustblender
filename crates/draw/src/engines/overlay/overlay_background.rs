@@ -29,8 +29,8 @@ impl Default for Background {
 impl Background {
     pub fn begin_sync(&mut self, ctx: &Context, res: &Resources, tx: &FrameTextures, state: &State) {
         // The theme's kinds of background.
-        const GRADIENT_LINEAR: i8 = 1;
-        const GRADIENT_RADIAL: i8 = 2;
+        const GRADIENT_LINEAR: u8 = 1;
+        const GRADIENT_RADIAL: u8 = 2;
         let s = &state.settings;
         let is_solid = s.shading_type <= draw_type::SOLID;
         let opaque = |[r, g, b]: [f32; 3]| [r, g, b, 1.0];

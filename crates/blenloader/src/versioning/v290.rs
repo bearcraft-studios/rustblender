@@ -279,13 +279,13 @@ fn do_versions_290_291(main: &mut Main<'_>) {
             });
         }
         if !main.file_has("Mesh", "symmetry") {
-            let axes = (e::ME_SYMMETRY_X | e::ME_SYMMETRY_Y | e::ME_SYMMETRY_Z) as i8;
+            let axes = (e::ME_SYMMETRY_X | e::ME_SYMMETRY_Y | e::ME_SYMMETRY_Z) as u8;
             for me in main.ids(*b"ME") {
                 main.modify::<dna::Mesh>(me, 0, |m| m.symmetry = m.editflag & axes);
             }
         }
         each_object_modifier::<dna::MeshSeqCacheModifierData>(main, |m| {
-            m.read_flag |= e::MOD_MESHSEQ_INTERPOLATE_VERTICES as i8;
+            m.read_flag |= e::MOD_MESHSEQ_INTERPOLATE_VERTICES as u8;
         });
     }
     if !main.version_file_atleast(291, 7) {
@@ -441,7 +441,7 @@ fn do_versions_292_293(main: &mut Main<'_>) {
             for tree in trees_of(main, e::NTREE_COMPOSIT) {
                 for node in tree.nodes_of(main, e::CMP_NODE_SETALPHA) {
                     let mut s = dna::NodeSetAlpha::zeroed();
-                    s.mode = e::CMP_NODE_SETALPHA_MODE_REPLACE_ALPHA as i8;
+                    s.mode = e::CMP_NODE_SETALPHA_MODE_REPLACE_ALPHA as u8;
                     tree.set_storage(main, node, &s);
                 }
             }
@@ -518,7 +518,7 @@ fn do_versions_292_293(main: &mut Main<'_>) {
         each_storage::<dna::NodeTexSky>(main, e::NTREE_SHADER, e::SH_NODE_TEX_SKY, |t| t.altitude *= 1000.0);
     }
     if !main.version_file_atleast(293, 6) {
-        each_space::<dna::SpaceOutliner>(main, |s| s.show_restrict_flags |= e::SO_RESTRICT_RENDER as i8);
+        each_space::<dna::SpaceOutliner>(main, |s| s.show_restrict_flags |= e::SO_RESTRICT_RENDER as u8);
     }
     if !main.version_file_atleast(293, 7) {
         join_geometry(main);

@@ -747,7 +747,7 @@ impl Resources {
 
     /// The theme's kind of background (`TH_BACKGROUND_TYPE`).
     #[must_use]
-    pub fn theme_background_type(&self) -> i8 {
+    pub fn theme_background_type(&self) -> u8 {
         self.theme.space_view3d.background_type
     }
 

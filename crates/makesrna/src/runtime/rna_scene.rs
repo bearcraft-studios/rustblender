@@ -94,14 +94,14 @@ static FUNCS: &[(&str, Func)] = &[
                 R_IMF_IMTYPE_OPENEXR,
                 R_IMF_IMTYPE_MULTILAYER,
             ];
-            Ok(linear.contains(&i32::from(r.dna::<dna::ImageFormatData>(p)?.imtype as u8)))
+            Ok(linear.contains(&i32::from(r.dna::<dna::ImageFormatData>(p)?.imtype)))
         }),
     ),
     (
         "rna_ImageFormatSettings_file_format_itemf",
         Func::EnumItems(|r, p, _| {
             use super::items as tables;
-            let items = match i32::from(r.dna::<dna::ImageFormatData>(p)?.media_type as u8) {
+            let items = match i32::from(r.dna::<dna::ImageFormatData>(p)?.media_type) {
                 consts::MEDIA_TYPE_IMAGE => tables::image_type_items,
                 consts::MEDIA_TYPE_MULTI_LAYER_IMAGE => tables::multi_layer_image_type_items,
                 consts::MEDIA_TYPE_VIDEO => tables::video_image_type_items,
@@ -149,7 +149,7 @@ static FUNCS: &[(&str, Func)] = &[
     ),
     (
         "rna_RenderSettings_is_movie_format_get",
-        Func::BoolGet(|r, p| Ok(i32::from(r.dna::<RenderData>(p)?.im_format.imtype as u8) == R_IMF_IMTYPE_FFMPEG)),
+        Func::BoolGet(|r, p| Ok(i32::from(r.dna::<RenderData>(p)?.im_format.imtype) == R_IMF_IMTYPE_FFMPEG)),
     ),
     (
         "rna_View3DCursor_rotation_axis_angle_get",

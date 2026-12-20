@@ -494,7 +494,7 @@ impl Reader<'_, '_> {
 }
 
 /// The windows of a file and what each shows: all the contexts there are, one for each region.
-pub fn contexts(main: &dyn RnaData) -> Res<Vec<(Context, i8, i16)>> {
+pub fn contexts(main: &dyn RnaData) -> Res<Vec<(Context, u8, i16)>> {
     let mut out = Vec::new();
     for manager in main.ids(*b"WM") {
         let windows = main.dna::<dna::wmWindowManager>(manager)?.windows;

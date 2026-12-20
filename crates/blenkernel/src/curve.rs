@@ -92,7 +92,7 @@ pub fn nurb_handle_calc_ex(
     handle_sel_flag: u8,
     is_fcurve: bool,
     skip_align: bool,
-    fcurve_smoothing: i8,
+    fcurve_smoothing: u8,
 ) {
     const EPS: f32 = 1e-5;
 

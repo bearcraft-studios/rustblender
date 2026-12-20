@@ -171,7 +171,7 @@ fn settle(window: &mut UiWindow) -> Result<(), String> {
 /// Times drawing again after one region is tagged, the whole window, and laying it out again.
 fn redraw_times(window: &mut UiWindow, runs: usize) -> Result<(), String> {
     let win = window.program.win;
-    let pick = |window: &UiWindow, spacetype: i8, regiontype: i16| {
+    let pick = |window: &UiWindow, spacetype: u8, regiontype: i16| {
         window.program.ctx.area_refs(win).into_iter().find_map(|a| {
             let area = window.program.ctx.area(win, a)?;
             (area.spacetype == spacetype).then(|| area.region_of_type(regiontype).map(|r| (a, r)))?

@@ -83,7 +83,7 @@ pub fn deform_verts(
     positions: &mut [Float3],
 ) {
     let is_bend = smd.mode == MOD_SIMPLEDEFORM_MODE_BEND;
-    let axis = usize::try_from(smd.deform_axis.clamp(0, 2)).unwrap_or(0);
+    let axis = usize::from(smd.deform_axis.min(2));
     let is_locked = [MOD_SIMPLEDEFORM_LOCK_AXIS_X, MOD_SIMPLEDEFORM_LOCK_AXIS_Y, MOD_SIMPLEDEFORM_LOCK_AXIS_Z];
     let lock = [0, 1, 2].map(|i| !is_bend && i != axis && is_locked.get(i).is_some_and(|&f| smd.axis & f != 0));
     let [low, high] = smd.limit;

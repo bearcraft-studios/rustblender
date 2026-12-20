@@ -56,7 +56,7 @@ fn fnv(numbers: impl Iterator<Item = u32>) -> String {
 /// The curve data of a case: everything else is zero.
 fn curve(case: &Value) -> dna::Curve {
     let get = |name: &str| case["settings"][name].as_f64().unwrap() as f32;
-    let choice = |name: &str| case[name].as_i64().unwrap() as i8;
+    let choice = |name: &str| case[name].as_i64().unwrap() as u8;
     dna::Curve {
         fsize: get("size"),
         shear: get("shear"),
@@ -88,7 +88,7 @@ fn with_handles_in_line(points: &[BezTriple]) -> Vec<BezTriple> {
 /// The text with the shape that it has as a mesh.
 fn as_mesh(case: &Value, curve: &dna::Curve, text: &TextCurves) -> MeshData {
     let [extrude, bevel_radius, offset]: [f32; 3] = serde_json::from_value(case["shape"].clone()).unwrap();
-    let [resolution, resolu, fill, solver, rule]: [i8; 5] = serde_json::from_value(case["counts"].clone()).unwrap();
+    let [resolution, resolu, fill, solver, rule]: [u8; 5] = serde_json::from_value(case["counts"].clone()).unwrap();
     let curve = dna::Curve {
         extrude,
         bevel_radius,
@@ -121,8 +121,8 @@ fn texts_are_laid_out_like_the_originals() {
         let curve = curve(case);
         let mut text: Vec<u32> = serde_json::from_value(case["body"].clone()).unwrap();
         text.push(0);
-        let format: Vec<(i8, f32, i16)> = serde_json::from_value(case["format"].clone()).unwrap();
-        let info = |&(flag, kern, mat_nr): &(i8, f32, i16)| CharInfo { kern, mat_nr, flag, _pad: [0] };
+        let format: Vec<(u8, f32, i16)> = serde_json::from_value(case["format"].clone()).unwrap();
+        let info = |&(flag, kern, mat_nr): &(u8, f32, i16)| CharInfo { kern, mat_nr, flag, _pad: [0] };
         let mut info: Vec<CharInfo> = format.iter().map(info).collect();
         info.push(CharInfo { kern: 0.0, mat_nr: 0, flag: 0, _pad: [0] });
         let boxes: Vec<[f32; 4]> = serde_json::from_value(case["boxes"].clone()).unwrap();

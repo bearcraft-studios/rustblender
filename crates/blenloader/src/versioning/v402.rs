@@ -362,9 +362,9 @@ pub(super) fn do_versions_402(main: &mut Main<'_>) {
         for ma in main.ids(*b"MA") {
             main.modify::<dna::Material>(ma, 0, |m| {
                 if i32::from(m.blend_shadow) == e::MA_BS_SOLID {
-                    m.blend_flag &= !(e::MA_BL_TRANSPARENT_SHADOW as i8);
+                    m.blend_flag &= !(e::MA_BL_TRANSPARENT_SHADOW as u8);
                 } else {
-                    m.blend_flag |= e::MA_BL_TRANSPARENT_SHADOW as i8;
+                    m.blend_flag |= e::MA_BL_TRANSPARENT_SHADOW as u8;
                 }
                 let blended = i32::from(m.blend_method) == e::MA_BM_BLEND;
                 m.surface_render_method =
@@ -471,7 +471,7 @@ fn material_thickness(main: &mut Main<'_>) {
         let Some(m) = main.get::<dna::Material>(ma, 0) else { continue };
         let flag = i32::from(m.blend_flag);
         if flag & e::MA_BL_TRANSLUCENCY != 0 {
-            main.modify::<dna::Material>(ma, 0, |m| m.blend_flag |= e::MA_BL_THICKNESS_FROM_SHADOW as i8);
+            main.modify::<dna::Material>(ma, 0, |m| m.blend_flag |= e::MA_BL_THICKNESS_FROM_SHADOW as u8);
         }
         let tree = main.resolve(ma, m.nodetree).filter(|_| flag & e::MA_BL_SS_REFRACTION != 0 && m.use_nodes != 0);
         let Some(tree) = tree.map(|block| Tree { owner: ma, block }) else { continue };

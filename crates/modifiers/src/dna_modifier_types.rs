@@ -69,11 +69,11 @@ pub const MOD_SHRINKWRAP_NEAREST_VERTEX: i16 = 2;
 pub const MOD_SHRINKWRAP_TARGET_PROJECT: i16 = 3;
 
 // `eShrinkwrap_Mode`.
-pub const MOD_SHRINKWRAP_ON_SURFACE: i8 = 0;
-pub const MOD_SHRINKWRAP_INSIDE: i8 = 1;
-pub const MOD_SHRINKWRAP_OUTSIDE: i8 = 2;
-pub const MOD_SHRINKWRAP_OUTSIDE_SURFACE: i8 = 3;
-pub const MOD_SHRINKWRAP_ABOVE_SURFACE: i8 = 4;
+pub const MOD_SHRINKWRAP_ON_SURFACE: u8 = 0;
+pub const MOD_SHRINKWRAP_INSIDE: u8 = 1;
+pub const MOD_SHRINKWRAP_OUTSIDE: u8 = 2;
+pub const MOD_SHRINKWRAP_OUTSIDE_SURFACE: u8 = 3;
+pub const MOD_SHRINKWRAP_ABOVE_SURFACE: u8 = 4;
 
 // `eShrinkwrap_Opts`.
 pub const MOD_SHRINKWRAP_PROJECT_ALLOW_POS_DIR: u8 = 1;
@@ -84,10 +84,10 @@ pub const MOD_SHRINKWRAP_INVERT_VGROUP: u8 = 64;
 pub const MOD_SHRINKWRAP_INVERT_CULL_TARGET: u8 = 128;
 
 // `eShrinkwrap_ProjAxis`.
-pub const MOD_SHRINKWRAP_PROJECT_OVER_NORMAL: i8 = 0;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_X_AXIS: i8 = 1;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_Y_AXIS: i8 = 2;
-pub const MOD_SHRINKWRAP_PROJECT_OVER_Z_AXIS: i8 = 4;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_NORMAL: u8 = 0;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_X_AXIS: u8 = 1;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_Y_AXIS: u8 = 2;
+pub const MOD_SHRINKWRAP_PROJECT_OVER_Z_AXIS: u8 = 4;
 
 // `eDTType`.
 pub const DT_TYPE_MDEFORMVERT: i32 = 1;
@@ -412,8 +412,8 @@ pub const MOD_BEVEL_VMESH_ADJ: i16 = 0;
 pub const MOD_BEVEL_VMESH_CUTOFF: i16 = 1;
 
 // `BevelModifierAffectType`.
-pub const MOD_BEVEL_AFFECT_VERTICES: i8 = 0;
-pub const MOD_BEVEL_AFFECT_EDGES: i8 = 1;
+pub const MOD_BEVEL_AFFECT_VERTICES: u8 = 0;
+pub const MOD_BEVEL_AFFECT_EDGES: u8 = 1;
 
 // `FluidModifierType`.
 pub const MOD_FLUID_TYPE_DOMAIN: i32 = 1;
@@ -482,44 +482,44 @@ pub const MOD_WAVE_NORM_Y: i16 = 64;
 pub const MOD_WAVE_NORM_Z: i16 = 128;
 
 // `HookModifierFlag`.
-pub const MOD_HOOK_UNIFORM_SPACE: i8 = 1;
-pub const MOD_HOOK_INVERT_VGROUP: i8 = 2;
+pub const MOD_HOOK_UNIFORM_SPACE: u8 = 1;
+pub const MOD_HOOK_INVERT_VGROUP: u8 = 2;
 
 // `HookModifierFalloff`.
-pub const eHook_Falloff_None: i8 = 0;
-pub const eHook_Falloff_Curve: i8 = 1;
-pub const eHook_Falloff_Sharp: i8 = 2;
-pub const eHook_Falloff_Smooth: i8 = 3;
-pub const eHook_Falloff_Root: i8 = 4;
-pub const eHook_Falloff_Linear: i8 = 5;
-pub const eHook_Falloff_Const: i8 = 6;
-pub const eHook_Falloff_Sphere: i8 = 7;
-pub const eHook_Falloff_InvSquare: i8 = 8;
+pub const eHook_Falloff_None: u8 = 0;
+pub const eHook_Falloff_Curve: u8 = 1;
+pub const eHook_Falloff_Sharp: u8 = 2;
+pub const eHook_Falloff_Smooth: u8 = 3;
+pub const eHook_Falloff_Root: u8 = 4;
+pub const eHook_Falloff_Linear: u8 = 5;
+pub const eHook_Falloff_Const: u8 = 6;
+pub const eHook_Falloff_Sphere: u8 = 7;
+pub const eHook_Falloff_InvSquare: u8 = 8;
 
 // `BooleanModifierMaterialMode`.
-pub const eBooleanModifierMaterialMode_Index: i8 = 0;
-pub const eBooleanModifierMaterialMode_Transfer: i8 = 1;
+pub const eBooleanModifierMaterialMode_Index: u8 = 0;
+pub const eBooleanModifierMaterialMode_Transfer: u8 = 1;
 
 // `BooleanModifierOp`.
-pub const eBooleanModifierOp_Intersect: i8 = 0;
-pub const eBooleanModifierOp_Union: i8 = 1;
-pub const eBooleanModifierOp_Difference: i8 = 2;
+pub const eBooleanModifierOp_Intersect: u8 = 0;
+pub const eBooleanModifierOp_Union: u8 = 1;
+pub const eBooleanModifierOp_Difference: u8 = 2;
 
 // `BooleanModifierSolver`.
-pub const eBooleanModifierSolver_Float: i8 = 0;
-pub const eBooleanModifierSolver_Mesh_Arr: i8 = 1;
-pub const eBooleanModifierSolver_Manifold: i8 = 2;
+pub const eBooleanModifierSolver_Float: u8 = 0;
+pub const eBooleanModifierSolver_Mesh_Arr: u8 = 1;
+pub const eBooleanModifierSolver_Manifold: u8 = 2;
 
 // `BooleanModifierFlag`.
-pub const eBooleanModifierFlag_Self: i8 = 1;
-pub const eBooleanModifierFlag_Object: i8 = 2;
-pub const eBooleanModifierFlag_Collection: i8 = 4;
-pub const eBooleanModifierFlag_HoleTolerant: i8 = 8;
+pub const eBooleanModifierFlag_Self: u8 = 1;
+pub const eBooleanModifierFlag_Object: u8 = 2;
+pub const eBooleanModifierFlag_Collection: u8 = 4;
+pub const eBooleanModifierFlag_HoleTolerant: u8 = 8;
 
 // `BooleanModifierBMeshFlag`.
-pub const eBooleanModifierBMeshFlag_BMesh_Separate: i8 = 1;
-pub const eBooleanModifierBMeshFlag_BMesh_NoDissolve: i8 = 2;
-pub const eBooleanModifierBMeshFlag_BMesh_NoConnectRegions: i8 = 4;
+pub const eBooleanModifierBMeshFlag_BMesh_Separate: u8 = 1;
+pub const eBooleanModifierBMeshFlag_BMesh_NoDissolve: u8 = 2;
+pub const eBooleanModifierBMeshFlag_BMesh_NoConnectRegions: u8 = 4;
 
 // `MeshDeformModifierFlag`.
 pub const MOD_MDEF_INVERT_VGROUP: i16 = 1;
@@ -554,25 +554,25 @@ pub const eExplodeFlag_Dead: i16 = 32;
 pub const eExplodeFlag_INVERT_VGROUP: i16 = 64;
 
 // `MultiresModifierFlag`.
-pub const eMultiresModifierFlag_ControlEdges: i8 = 1;
-pub const eMultiresModifierFlag_PlainUv_DEPRECATED: i8 = 2;
-pub const eMultiresModifierFlag_UseCrease: i8 = 4;
-pub const eMultiresModifierFlag_UseCustomNormals: i8 = 8;
-pub const eMultiresModifierFlag_UseSculptBaseMesh: i8 = 16;
+pub const eMultiresModifierFlag_ControlEdges: u8 = 1;
+pub const eMultiresModifierFlag_PlainUv_DEPRECATED: u8 = 2;
+pub const eMultiresModifierFlag_UseCrease: u8 = 4;
+pub const eMultiresModifierFlag_UseCustomNormals: u8 = 8;
+pub const eMultiresModifierFlag_UseSculptBaseMesh: u8 = 16;
 
 // `SimpleDeformModifierFlag`.
-pub const MOD_SIMPLEDEFORM_FLAG_INVERT_VGROUP: i8 = 1;
+pub const MOD_SIMPLEDEFORM_FLAG_INVERT_VGROUP: u8 = 1;
 
 // `SimpleDeformModifierMode`.
-pub const MOD_SIMPLEDEFORM_MODE_TWIST: i8 = 1;
-pub const MOD_SIMPLEDEFORM_MODE_BEND: i8 = 2;
-pub const MOD_SIMPLEDEFORM_MODE_TAPER: i8 = 3;
-pub const MOD_SIMPLEDEFORM_MODE_STRETCH: i8 = 4;
+pub const MOD_SIMPLEDEFORM_MODE_TWIST: u8 = 1;
+pub const MOD_SIMPLEDEFORM_MODE_BEND: u8 = 2;
+pub const MOD_SIMPLEDEFORM_MODE_TAPER: u8 = 3;
+pub const MOD_SIMPLEDEFORM_MODE_STRETCH: u8 = 4;
 
 // `SimpleDeformModifierLockAxis`.
-pub const MOD_SIMPLEDEFORM_LOCK_AXIS_X: i8 = 1;
-pub const MOD_SIMPLEDEFORM_LOCK_AXIS_Y: i8 = 2;
-pub const MOD_SIMPLEDEFORM_LOCK_AXIS_Z: i8 = 4;
+pub const MOD_SIMPLEDEFORM_LOCK_AXIS_X: u8 = 1;
+pub const MOD_SIMPLEDEFORM_LOCK_AXIS_Y: u8 = 2;
+pub const MOD_SIMPLEDEFORM_LOCK_AXIS_Z: u8 = 4;
 
 // `SolidifyModifierFlag`.
 pub const MOD_SOLIDIFY_RIM: i32 = 1;
@@ -585,18 +585,18 @@ pub const MOD_SOLIDIFY_OFFSET_ANGLE_CLAMP: i32 = 128;
 pub const MOD_SOLIDIFY_NONMANIFOLD_FLAT_FACES: i32 = 256;
 
 // `SolidifyModifierMode`.
-pub const MOD_SOLIDIFY_MODE_EXTRUDE: i8 = 0;
-pub const MOD_SOLIDIFY_MODE_NONMANIFOLD: i8 = 1;
+pub const MOD_SOLIDIFY_MODE_EXTRUDE: u8 = 0;
+pub const MOD_SOLIDIFY_MODE_NONMANIFOLD: u8 = 1;
 
 // `SolifyModifierNonManifoldOffsetMode`.
-pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_FIXED: i8 = 0;
-pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_EVEN: i8 = 1;
-pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_CONSTRAINTS: i8 = 2;
+pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_FIXED: u8 = 0;
+pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_EVEN: u8 = 1;
+pub const MOD_SOLIDIFY_NONMANIFOLD_OFFSET_MODE_CONSTRAINTS: u8 = 2;
 
 // `SolidifyModifierNonManifoldBoundaryMode`.
-pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_NONE: i8 = 0;
-pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_ROUND: i8 = 1;
-pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_FLAT: i8 = 2;
+pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_NONE: u8 = 0;
+pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_ROUND: u8 = 1;
+pub const MOD_SOLIDIFY_NONMANIFOLD_BOUNDARY_MODE_FLAT: u8 = 2;
 
 // `ScrewModifierFlag`.
 pub const MOD_SCREW_NORMAL_FLIP: i16 = 1;
@@ -608,9 +608,9 @@ pub const MOD_SCREW_UV_STRETCH_V: i16 = 128;
 pub const MOD_SCREW_MERGE: i16 = 256;
 
 // `OceanModifierGeometryMode`.
-pub const MOD_OCEAN_GEOM_GENERATE: i8 = 0;
-pub const MOD_OCEAN_GEOM_DISPLACE: i8 = 1;
-pub const MOD_OCEAN_GEOM_SIM_ONLY: i8 = 2;
+pub const MOD_OCEAN_GEOM_GENERATE: u8 = 0;
+pub const MOD_OCEAN_GEOM_DISPLACE: u8 = 1;
+pub const MOD_OCEAN_GEOM_SIM_ONLY: u8 = 2;
 
 // `OceanModifierSpectrum`.
 pub const MOD_OCEAN_SPECTRUM_PHILLIPS: i32 = 0;
@@ -619,25 +619,25 @@ pub const MOD_OCEAN_SPECTRUM_JONSWAP: i32 = 2;
 pub const MOD_OCEAN_SPECTRUM_TEXEL_MARSEN_ARSLOE: i32 = 3;
 
 // `OceanModifierFlag`.
-pub const MOD_OCEAN_GENERATE_FOAM: i8 = 1;
-pub const MOD_OCEAN_GENERATE_NORMALS: i8 = 2;
-pub const MOD_OCEAN_GENERATE_SPRAY: i8 = 4;
-pub const MOD_OCEAN_INVERT_SPRAY: i8 = 8;
+pub const MOD_OCEAN_GENERATE_FOAM: u8 = 1;
+pub const MOD_OCEAN_GENERATE_NORMALS: u8 = 2;
+pub const MOD_OCEAN_GENERATE_SPRAY: u8 = 4;
+pub const MOD_OCEAN_INVERT_SPRAY: u8 = 8;
 
 // `WarpModifierFlag`.
-pub const MOD_WARP_VOLUME_PRESERVE: i8 = 1;
-pub const MOD_WARP_INVERT_VGROUP: i8 = 2;
+pub const MOD_WARP_VOLUME_PRESERVE: u8 = 1;
+pub const MOD_WARP_INVERT_VGROUP: u8 = 2;
 
 // `WarpModifierFalloff`.
-pub const eWarp_Falloff_None: i8 = 0;
-pub const eWarp_Falloff_Curve: i8 = 1;
-pub const eWarp_Falloff_Sharp: i8 = 2;
-pub const eWarp_Falloff_Smooth: i8 = 3;
-pub const eWarp_Falloff_Root: i8 = 4;
-pub const eWarp_Falloff_Linear: i8 = 5;
-pub const eWarp_Falloff_Const: i8 = 6;
-pub const eWarp_Falloff_Sphere: i8 = 7;
-pub const eWarp_Falloff_InvSquare: i8 = 8;
+pub const eWarp_Falloff_None: u8 = 0;
+pub const eWarp_Falloff_Curve: u8 = 1;
+pub const eWarp_Falloff_Sharp: u8 = 2;
+pub const eWarp_Falloff_Smooth: u8 = 3;
+pub const eWarp_Falloff_Root: u8 = 4;
+pub const eWarp_Falloff_Linear: u8 = 5;
+pub const eWarp_Falloff_Const: u8 = 6;
+pub const eWarp_Falloff_Sphere: u8 = 7;
+pub const eWarp_Falloff_InvSquare: u8 = 8;
 
 // `WeigthVGEditModifierEditFlags`.
 pub const MOD_WVG_EDIT_WEIGHTS_NORMALIZE: i16 = 1;
@@ -647,28 +647,28 @@ pub const MOD_WVG_EDIT_ADD2VG: i16 = 8;
 pub const MOD_WVG_EDIT_REMFVG: i16 = 16;
 
 // `WeightVGMixModifierMixMode`.
-pub const MOD_WVG_MIX_SET: i8 = 1;
-pub const MOD_WVG_MIX_ADD: i8 = 2;
-pub const MOD_WVG_MIX_SUB: i8 = 3;
-pub const MOD_WVG_MIX_MUL: i8 = 4;
-pub const MOD_WVG_MIX_DIV: i8 = 5;
-pub const MOD_WVG_MIX_DIF: i8 = 6;
-pub const MOD_WVG_MIX_AVG: i8 = 7;
-pub const MOD_WVG_MIX_MIN: i8 = 8;
-pub const MOD_WVG_MIX_MAX: i8 = 9;
+pub const MOD_WVG_MIX_SET: u8 = 1;
+pub const MOD_WVG_MIX_ADD: u8 = 2;
+pub const MOD_WVG_MIX_SUB: u8 = 3;
+pub const MOD_WVG_MIX_MUL: u8 = 4;
+pub const MOD_WVG_MIX_DIV: u8 = 5;
+pub const MOD_WVG_MIX_DIF: u8 = 6;
+pub const MOD_WVG_MIX_AVG: u8 = 7;
+pub const MOD_WVG_MIX_MIN: u8 = 8;
+pub const MOD_WVG_MIX_MAX: u8 = 9;
 
 // `WeightVGMixModifierMixSet`.
-pub const MOD_WVG_SET_ALL: i8 = 1;
-pub const MOD_WVG_SET_A: i8 = 2;
-pub const MOD_WVG_SET_B: i8 = 3;
-pub const MOD_WVG_SET_OR: i8 = 4;
-pub const MOD_WVG_SET_AND: i8 = 5;
+pub const MOD_WVG_SET_ALL: u8 = 1;
+pub const MOD_WVG_SET_A: u8 = 2;
+pub const MOD_WVG_SET_B: u8 = 3;
+pub const MOD_WVG_SET_OR: u8 = 4;
+pub const MOD_WVG_SET_AND: u8 = 5;
 
 // `WeightVGMixModifierFlag`.
-pub const MOD_WVG_MIX_INVERT_VGROUP_MASK: i8 = 1;
-pub const MOD_WVG_MIX_WEIGHTS_NORMALIZE: i8 = 2;
-pub const MOD_WVG_MIX_INVERT_VGROUP_A: i8 = 4;
-pub const MOD_WVG_MIX_INVERT_VGROUP_B: i8 = 8;
+pub const MOD_WVG_MIX_INVERT_VGROUP_MASK: u8 = 1;
+pub const MOD_WVG_MIX_WEIGHTS_NORMALIZE: u8 = 2;
+pub const MOD_WVG_MIX_INVERT_VGROUP_A: u8 = 4;
+pub const MOD_WVG_MIX_INVERT_VGROUP_B: u8 = 8;
 
 // `GreasePencilWeightProximityFlag`.
 pub const MOD_GREASE_PENCIL_WEIGHT_PROXIMITY_INVERT_OUTPUT: i32 = 1;
@@ -711,22 +711,22 @@ pub const MOD_DYNAMICPAINT_TYPE_CANVAS: i32 = 1;
 pub const MOD_DYNAMICPAINT_TYPE_BRUSH: i32 = 2;
 
 // `eRemeshModifierFlags`.
-pub const MOD_REMESH_FLOOD_FILL: i8 = 1;
-pub const MOD_REMESH_SMOOTH_SHADING: i8 = 2;
+pub const MOD_REMESH_FLOOD_FILL: u8 = 1;
+pub const MOD_REMESH_SMOOTH_SHADING: u8 = 2;
 
 // `eRemeshModifierMode`.
-pub const MOD_REMESH_CENTROID: i8 = 0;
-pub const MOD_REMESH_MASS_POINT: i8 = 1;
-pub const MOD_REMESH_SHARP_FEATURES: i8 = 2;
-pub const MOD_REMESH_VOXEL: i8 = 3;
+pub const MOD_REMESH_CENTROID: u8 = 0;
+pub const MOD_REMESH_MASS_POINT: u8 = 1;
+pub const MOD_REMESH_SHARP_FEATURES: u8 = 2;
+pub const MOD_REMESH_VOXEL: u8 = 3;
 
 // `SkinModifierSymmetryAxis`.
-pub const MOD_SKIN_SYMM_X: i8 = 1;
-pub const MOD_SKIN_SYMM_Y: i8 = 2;
-pub const MOD_SKIN_SYMM_Z: i8 = 4;
+pub const MOD_SKIN_SYMM_X: u8 = 1;
+pub const MOD_SKIN_SYMM_Y: u8 = 2;
+pub const MOD_SKIN_SYMM_Z: u8 = 4;
 
 // `SkinModifierFlag`.
-pub const MOD_SKIN_SMOOTH_SHADING: i8 = 1;
+pub const MOD_SKIN_SMOOTH_SHADING: u8 = 1;
 
 // `TriangulateModifierFlag`.
 pub const MOD_TRIANGULATE_KEEP_CUSTOMLOOP_NORMALS: i32 = 2;
@@ -751,12 +751,12 @@ pub const MOD_LAPLACIANSMOOTH_NORMALIZED: i16 = 32;
 pub const MOD_LAPLACIANSMOOTH_INVERT_VGROUP: i16 = 64;
 
 // `CorrectiveSmoothModifierType`.
-pub const MOD_CORRECTIVESMOOTH_SMOOTH_SIMPLE: i8 = 0;
-pub const MOD_CORRECTIVESMOOTH_SMOOTH_LENGTH_WEIGHT: i8 = 1;
+pub const MOD_CORRECTIVESMOOTH_SMOOTH_SIMPLE: u8 = 0;
+pub const MOD_CORRECTIVESMOOTH_SMOOTH_LENGTH_WEIGHT: u8 = 1;
 
 // `CorrectiveSmoothRestSource`.
-pub const MOD_CORRECTIVESMOOTH_RESTSOURCE_ORCO: i8 = 0;
-pub const MOD_CORRECTIVESMOOTH_RESTSOURCE_BIND: i8 = 1;
+pub const MOD_CORRECTIVESMOOTH_RESTSOURCE_ORCO: u8 = 0;
+pub const MOD_CORRECTIVESMOOTH_RESTSOURCE_BIND: u8 = 1;
 
 // `CorrectiveSmoothModifierFlag`.
 pub const MOD_CORRECTIVESMOOTH_INVERT_VGROUP: i16 = 1;
@@ -767,33 +767,33 @@ pub const MOD_CORRECTIVESMOOTH_PIN_BOUNDARY: i16 = 4;
 pub const MOD_UVWARP_INVERT_VGROUP: i16 = 1;
 
 // `MeshCacheModifierFlag`.
-pub const MOD_MESHCACHE_INVERT_VERTEX_GROUP: i8 = 1;
+pub const MOD_MESHCACHE_INVERT_VERTEX_GROUP: u8 = 1;
 
 // `MeshCacheModifierType`.
-pub const MOD_MESHCACHE_TYPE_MDD: i8 = 1;
-pub const MOD_MESHCACHE_TYPE_PC2: i8 = 2;
+pub const MOD_MESHCACHE_TYPE_MDD: u8 = 1;
+pub const MOD_MESHCACHE_TYPE_PC2: u8 = 2;
 
 // `MeshCacheModifierDeformMode`.
-pub const MOD_MESHCACHE_DEFORM_OVERWRITE: i8 = 0;
-pub const MOD_MESHCACHE_DEFORM_INTEGRATE: i8 = 1;
+pub const MOD_MESHCACHE_DEFORM_OVERWRITE: u8 = 0;
+pub const MOD_MESHCACHE_DEFORM_INTEGRATE: u8 = 1;
 
 // `MeshCacheModifierInterpolation`.
-pub const MOD_MESHCACHE_INTERP_NONE: i8 = 0;
-pub const MOD_MESHCACHE_INTERP_LINEAR: i8 = 1;
+pub const MOD_MESHCACHE_INTERP_NONE: u8 = 0;
+pub const MOD_MESHCACHE_INTERP_LINEAR: u8 = 1;
 
 // `MeshCacheModifierTimeMode`.
-pub const MOD_MESHCACHE_TIME_FRAME: i8 = 0;
-pub const MOD_MESHCACHE_TIME_SECONDS: i8 = 1;
-pub const MOD_MESHCACHE_TIME_FACTOR: i8 = 2;
+pub const MOD_MESHCACHE_TIME_FRAME: u8 = 0;
+pub const MOD_MESHCACHE_TIME_SECONDS: u8 = 1;
+pub const MOD_MESHCACHE_TIME_FACTOR: u8 = 2;
 
 // `MeshCacheModifierPlayMode`.
-pub const MOD_MESHCACHE_PLAY_CFEA: i8 = 0;
-pub const MOD_MESHCACHE_PLAY_EVAL: i8 = 1;
+pub const MOD_MESHCACHE_PLAY_CFEA: u8 = 0;
+pub const MOD_MESHCACHE_PLAY_EVAL: u8 = 1;
 
 // `MeshCacheModifierFlipAxis`.
-pub const MOD_MESHCACHE_FLIP_AXIS_X: i8 = 1;
-pub const MOD_MESHCACHE_FLIP_AXIS_Y: i8 = 2;
-pub const MOD_MESHCACHE_FLIP_AXIS_Z: i8 = 4;
+pub const MOD_MESHCACHE_FLIP_AXIS_X: u8 = 1;
+pub const MOD_MESHCACHE_FLIP_AXIS_Y: u8 = 2;
+pub const MOD_MESHCACHE_FLIP_AXIS_Z: u8 = 4;
 
 // `LaplacianDeformModifierFlag`.
 pub const MOD_LAPLACIANDEFORM_BIND: i16 = 1;
@@ -808,12 +808,12 @@ pub const MOD_WIREFRAME_OFS_RELATIVE: i16 = 16;
 pub const MOD_WIREFRAME_CREASE: i16 = 32;
 
 // `WeldModifierFlag`.
-pub const MOD_WELD_INVERT_VGROUP: i8 = 1;
-pub const MOD_WELD_LOOSE_EDGES: i8 = 2;
+pub const MOD_WELD_INVERT_VGROUP: u8 = 1;
+pub const MOD_WELD_LOOSE_EDGES: u8 = 2;
 
 // `WeldModifierMode`.
-pub const MOD_WELD_MODE_ALL: i8 = 0;
-pub const MOD_WELD_MODE_CONNECTED: i8 = 1;
+pub const MOD_WELD_MODE_ALL: u8 = 0;
+pub const MOD_WELD_MODE_CONNECTED: u8 = 1;
 
 // `DataTransferModifierFlag`.
 pub const MOD_DATATRANSFER_OBSRC_TRANSFORM: u32 = 1;
@@ -840,12 +840,12 @@ pub const MOD_NORMALEDIT_MIX_SUB: i16 = 2;
 pub const MOD_NORMALEDIT_MIX_MUL: i16 = 3;
 
 // `MeshSeqCacheModifierReadFlag`.
-pub const MOD_MESHSEQ_READ_VERT: i8 = 1;
-pub const MOD_MESHSEQ_READ_POLY: i8 = 2;
-pub const MOD_MESHSEQ_READ_UV: i8 = 4;
-pub const MOD_MESHSEQ_READ_COLOR: i8 = 8;
-pub const MOD_MESHSEQ_INTERPOLATE_VERTICES: i8 = 16;
-pub const MOD_MESHSEQ_READ_ATTRIBUTES: i8 = 32;
+pub const MOD_MESHSEQ_READ_VERT: u8 = 1;
+pub const MOD_MESHSEQ_READ_POLY: u8 = 2;
+pub const MOD_MESHSEQ_READ_UV: u8 = 4;
+pub const MOD_MESHSEQ_READ_COLOR: u8 = 8;
+pub const MOD_MESHSEQ_INTERPOLATE_VERTICES: u8 = 16;
+pub const MOD_MESHSEQ_READ_ATTRIBUTES: u8 = 32;
 
 // `SurfaceDeformModifierFlag`.
 pub const MOD_SDEF_BIND: i32 = 1;
@@ -858,14 +858,14 @@ pub const MOD_SDEF_MODE_NGONS: i32 = 1;
 pub const MOD_SDEF_MODE_CENTROID: i32 = 2;
 
 // `WeightedNormalModifierMode`.
-pub const MOD_WEIGHTEDNORMAL_MODE_FACE: i8 = 0;
-pub const MOD_WEIGHTEDNORMAL_MODE_ANGLE: i8 = 1;
-pub const MOD_WEIGHTEDNORMAL_MODE_FACE_ANGLE: i8 = 2;
+pub const MOD_WEIGHTEDNORMAL_MODE_FACE: u8 = 0;
+pub const MOD_WEIGHTEDNORMAL_MODE_ANGLE: u8 = 1;
+pub const MOD_WEIGHTEDNORMAL_MODE_FACE_ANGLE: u8 = 2;
 
 // `WeightedNormalModifierFlag`.
-pub const MOD_WEIGHTEDNORMAL_KEEP_SHARP: i8 = 1;
-pub const MOD_WEIGHTEDNORMAL_INVERT_VGROUP: i8 = 2;
-pub const MOD_WEIGHTEDNORMAL_FACE_INFLUENCE: i8 = 4;
+pub const MOD_WEIGHTEDNORMAL_KEEP_SHARP: u8 = 1;
+pub const MOD_WEIGHTEDNORMAL_INVERT_VGROUP: u8 = 2;
+pub const MOD_WEIGHTEDNORMAL_FACE_INFLUENCE: u8 = 4;
 
 // `NodesModifierPanelFlag`.
 pub const NODES_MODIFIER_PANEL_OPEN: u32 = 1;
@@ -924,10 +924,10 @@ pub const GREASE_PENCIL_INFLUENCE_USE_CUSTOM_CURVE: i32 = 128;
 pub const GREASE_PENCIL_INFLUENCE_USE_LAYER_GROUP_FILTER: i32 = 256;
 
 // `GreasePencilModifierColorMode`.
-pub const MOD_GREASE_PENCIL_COLOR_STROKE: i8 = 0;
-pub const MOD_GREASE_PENCIL_COLOR_FILL: i8 = 1;
-pub const MOD_GREASE_PENCIL_COLOR_BOTH: i8 = 2;
-pub const MOD_GREASE_PENCIL_COLOR_HARDNESS: i8 = 3;
+pub const MOD_GREASE_PENCIL_COLOR_STROKE: u8 = 0;
+pub const MOD_GREASE_PENCIL_COLOR_FILL: u8 = 1;
+pub const MOD_GREASE_PENCIL_COLOR_BOTH: u8 = 2;
+pub const MOD_GREASE_PENCIL_COLOR_HARDNESS: u8 = 3;
 
 // `GreasePencilOpacityModifierFlag`.
 pub const MOD_GREASE_PENCIL_OPACITY_USE_WEIGHT_AS_FACTOR: i32 = 1;
@@ -938,8 +938,8 @@ pub const MOD_GREASE_PENCIL_SUBDIV_CATMULL: i32 = 0;
 pub const MOD_GREASE_PENCIL_SUBDIV_SIMPLE: i32 = 1;
 
 // `GreasePencilTintModifierMode`.
-pub const MOD_GREASE_PENCIL_TINT_UNIFORM: i8 = 0;
-pub const MOD_GREASE_PENCIL_TINT_GRADIENT: i8 = 1;
+pub const MOD_GREASE_PENCIL_TINT_UNIFORM: u8 = 0;
+pub const MOD_GREASE_PENCIL_TINT_GRADIENT: u8 = 1;
 
 // `GreasePencilTintModifierFlag`.
 pub const MOD_GREASE_PENCIL_TINT_USE_WEIGHT_AS_FACTOR: i16 = 1;
@@ -994,15 +994,15 @@ pub const MOD_GREASE_PENCIL_ARRAY_UNIFORM_RANDOM_SCALE: i32 = 1024;
 pub const MOD_GREASE_PENCIL_HOOK_UNIFORM_SPACE: i32 = 1;
 
 // `GreasePencilHookFalloff`.
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_None: i8 = 0;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Curve: i8 = 1;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Sharp: i8 = 2;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Smooth: i8 = 3;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Root: i8 = 4;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Linear: i8 = 5;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Const: i8 = 6;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_Sphere: i8 = 7;
-pub const MOD_GREASE_PENCIL_HOOK_Falloff_InvSquare: i8 = 8;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_None: u8 = 0;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Curve: u8 = 1;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Sharp: u8 = 2;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Smooth: u8 = 3;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Root: u8 = 4;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Linear: u8 = 5;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Const: u8 = 6;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_Sphere: u8 = 7;
+pub const MOD_GREASE_PENCIL_HOOK_Falloff_InvSquare: u8 = 8;
 
 // `eGreasePencilLineartFlags`.
 pub const LINEART_GPENCIL_BINARY_WEIGHTS: i32 = 4;
@@ -1013,9 +1013,9 @@ pub const LINEART_GPENCIL_INVERT_COLLECTION: i32 = 64;
 pub const LINEART_GPENCIL_INVERT_SILHOUETTE_FILTER: i32 = 128;
 
 // `GreasePencilLineartModifierSource`.
-pub const LINEART_SOURCE_COLLECTION: i8 = 0;
-pub const LINEART_SOURCE_OBJECT: i8 = 1;
-pub const LINEART_SOURCE_SCENE: i8 = 2;
+pub const LINEART_SOURCE_COLLECTION: u8 = 0;
+pub const LINEART_SOURCE_OBJECT: u8 = 1;
+pub const LINEART_SOURCE_SCENE: u8 = 2;
 
 // `GreasePencilLineartModifierShadowFilter`.
 pub const LINEART_SHADOW_FILTER_NONE: u8 = 0;
@@ -1029,9 +1029,9 @@ pub const MOD_LINEART_MATERIAL_MASK_MATCH: u8 = 2;
 pub const MOD_LINEART_INTERSECTION_MATCH: u8 = 4;
 
 // `eGreasePencilLineartMaskSwitches`.
-pub const LINEART_GPENCIL_MATERIAL_MASK_ENABLE: i8 = 1;
-pub const LINEART_GPENCIL_MATERIAL_MASK_MATCH: i8 = 2;
-pub const LINEART_GPENCIL_INTERSECTION_MATCH: i8 = 4;
+pub const LINEART_GPENCIL_MATERIAL_MASK_ENABLE: u8 = 1;
+pub const LINEART_GPENCIL_MATERIAL_MASK_MATCH: u8 = 2;
+pub const LINEART_GPENCIL_INTERSECTION_MATCH: u8 = 4;
 
 // `eGreasePencilLineartSilhouetteFilter`.
 pub const LINEART_SILHOUETTE_FILTER_NONE: u8 = 0;
