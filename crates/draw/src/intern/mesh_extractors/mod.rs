@@ -16,6 +16,7 @@ pub mod extract_mesh_ibo_lines;
 pub mod extract_mesh_ibo_lines_adjacency;
 pub mod extract_mesh_ibo_tris;
 pub mod extract_mesh_vbo_attributes;
+pub mod extract_mesh_vbo_edit_data;
 pub mod extract_mesh_vbo_lnor;
 pub mod extract_mesh_vbo_pos;
 

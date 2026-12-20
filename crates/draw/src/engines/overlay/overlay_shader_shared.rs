@@ -175,13 +175,15 @@ pub struct OverlayPreferences {
     pub widget_unit: f32,
     /// `USER_GPU_FLAG_OVERLAY_SMOOTH_WIRE`.
     pub smooth_wire: bool,
+    /// The same for edges in edit mode (`USER_GPU_FLAG_NO_EDIT_MODE_SMOOTH_WIRE` off).
+    pub smooth_edit_wire: bool,
     /// `USER_GPU_FLAG_FRESNEL_EDIT`.
     pub fresnel_edit: bool,
 }
 
 impl Default for OverlayPreferences {
     fn default() -> Self {
-        Self { pixelsize: 1.0, widget_unit: 20.0, smooth_wire: true, fresnel_edit: false }
+        Self { pixelsize: 1.0, widget_unit: 20.0, smooth_wire: true, smooth_edit_wire: true, fresnel_edit: false }
     }
 }
 

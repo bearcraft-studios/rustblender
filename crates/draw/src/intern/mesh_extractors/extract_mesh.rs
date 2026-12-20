@@ -34,6 +34,8 @@ pub struct MeshRenderData<'m, 'a> {
     pub corner_tris: Vec<[u32; 3]>,
     /// `materials_num`: at least 1.
     pub materials_num: usize,
+    /// Faces that are left out, in edit mode; empty when none are.
+    pub hide_poly: Vec<bool>,
 }
 
 impl<'m, 'a> MeshRenderData<'m, 'a> {
@@ -64,6 +66,7 @@ impl<'m, 'a> MeshRenderData<'m, 'a> {
             corner_normals,
             corner_tris,
             materials_num: materials_num.max(1),
+            hide_poly: Vec::new(),
         }
     }
 
@@ -81,6 +84,7 @@ impl<'m, 'a> MeshRenderData<'m, 'a> {
             corner_tris: if tris { corner_tris(mesh, &face_normals) } else { Vec::new() },
             face_normals,
             materials_num: 1,
+            hide_poly: Vec::new(),
         }
     }
 

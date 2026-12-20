@@ -15,10 +15,14 @@ use crate::intern::mesh_extractors::extract_mesh_ibo_lines::{
 use crate::intern::mesh_extractors::extract_mesh_ibo_lines_adjacency::extract_lines_adjacency;
 use crate::intern::mesh_extractors::extract_mesh_ibo_tris::{Tris, extract_tris};
 use crate::intern::mesh_extractors::extract_mesh_vbo_attributes::{AttributeData, extract_attribute};
+use crate::intern::mesh_extractors::extract_mesh_vbo_edit_data::{
+    EditMeshData, EditState, extract_edit_mesh, hidden_faces,
+};
 use crate::intern::mesh_extractors::extract_mesh_vbo_lnor::extract_normals;
 use crate::intern::mesh_extractors::extract_mesh_vbo_pos::extract_positions;
 use blenkernel::Mesh;
-use blenloader::BlendFile;
+use blenkernel::mesh_geometry::mesh_geometry;
+use blenloader::{BlendFile, StructRef};
 use gpu::batch::VertexBuffer;
 use gpu::mesh_pool::{self, IndexArray, MeshArrays};
 use gpu::vertex_format::VertexAttribute;
@@ -45,6 +49,11 @@ pub struct MeshBatchRequest {
     pub wires: bool,
     /// What has no faces: loose edges, and the points of a mesh without edges.
     pub loose: bool,
+    /// Without the faces that are hidden, for a mesh in edit mode.
+    pub visible_only: bool,
+    /// What the edit mode shows, for this kind of selection (`ToolSettings.selectmode`); 0 for a
+    /// mesh that is not being edited.
+    pub edit_mode: i64,
 }
 
 impl MeshBatchRequest {
@@ -58,6 +67,8 @@ impl MeshBatchRequest {
             edge_detection: self.edge_detection || o.edge_detection,
             wires: self.wires || o.wires,
             loose: self.loose || o.loose,
+            visible_only: self.visible_only || o.visible_only,
+            edit_mode: if o.edit_mode != 0 { o.edit_mode } else { self.edit_mode },
         }
     }
 
@@ -99,10 +110,12 @@ pub fn extract_mesh<'m>(
     request: MeshBatchRequest,
     color: Option<&draw_attributes::MeshAttribute<'_>>,
     uv: Option<&draw_attributes::MeshAttribute<'_>>,
+    hide_poly: Vec<bool>,
 ) -> MeshBatchData<'m> {
     let t0 = Instant::now();
     let (color, uv) = (color.filter(|_| request.color), uv.filter(|_| request.uv));
-    let mr = MeshRenderData::new(mesh, request.materials, color.is_some() || uv.is_some());
+    let mut mr = MeshRenderData::new(mesh, request.materials, color.is_some() || uv.is_some());
+    mr.hide_poly = hide_poly;
     let geometry = t0.elapsed();
     let t1 = Instant::now();
     let pos = extract_positions(&mr);
@@ -143,6 +156,7 @@ pub struct MeshBatchCache {
     /// Edges without faces, in the same form, and points of a mesh without edges.
     pub loose_edges: Option<Batch>,
     pub loose_points: Option<Batch>,
+    pub edit: Option<EditMeshBatches>,
     /// Whether the buffers have a colour (`ac`) and a UV map (`au`).
     pub has_color: bool,
     pub has_uv: bool,
@@ -200,10 +214,11 @@ pub fn upload_meshes(
             let all = range(&(0..m.tris.indices.len() as u32));
             MeshBatchCache {
                 // Lines for overlays are added later (`add_lines`).
-                request: MeshBatchRequest { wires: false, loose: false, ..*request },
+                request: MeshBatchRequest { wires: false, loose: false, edit_mode: 0, ..*request },
                 wires: None,
                 loose_edges: None,
                 loose_points: None,
+                edit: None,
                 surface_per_mat: m.tris.materials.iter().map(range).collect(),
                 edge_detection: m.edge_detection.as_ref().zip(at.first_index.get(1)).and_then(|((lines, _), first)| {
                     (!lines.is_empty()).then(|| {
@@ -231,6 +246,7 @@ struct MeshLines {
     edge_detection: Option<(Vec<[u32; 4]>, bool)>,
     wires: Option<Vec<[u32; LINE_STRIDE]>>,
     loose: Option<LooseGeometry>,
+    edit: Option<EditMeshData>,
 }
 
 /// Adds the lines `wanted` has to meshes whose surfaces are there already: edges shadows are cast
@@ -256,6 +272,16 @@ pub fn add_lines(
                 lines.wires = wires.then(|| extract_lines(&mr));
             }
             lines.loose = (want.loose && !has.loose).then(|| extract_loose(&mesh));
+            if want.edit_mode != 0
+                && want.edit_mode != has.edit_mode
+                && let Some(me) = file.block(*b).and_then(|b| b.first())
+            {
+                let mut mr = MeshRenderData::new(&mesh, 1, true);
+                if mr.vert_normals.is_empty() {
+                    mr.vert_normals = mesh_geometry(&mesh, false).vert_normals;
+                }
+                lines.edit = Some(extract_edit_mesh(&mr, &EditState::read(&me), want.edit_mode));
+            }
             lines
         })
         .collect();
@@ -274,9 +300,13 @@ pub fn add_lines(
         vertices: LINE_VERTICES,
     })?;
     let loose = upload_loose(device, &made);
-    for (((((_, c), m), edges), wires), (loose_edges, loose_points)) in
-        caches.iter_mut().zip(&made).zip(edges).zip(wires).zip(loose)
+    for ((((((_, c), m), want), edges), wires), (loose_edges, loose_points)) in
+        caches.iter_mut().zip(&made).zip(wanted).zip(edges).zip(wires).zip(loose)
     {
+        if let Some(edit) = &m.edit {
+            c.request.edit_mode = want.edit_mode;
+            c.edit = Some(EditMeshBatches::upload(device, edit));
+        }
         if let Some((lines, is_manifold)) = &m.edge_detection {
             let (buffers, first) = edges;
             c.request.edge_detection = true;
@@ -299,6 +329,60 @@ pub fn add_lines(
     let stats = CacheStats { extract: t1 - t0, upload: t1.elapsed(), ..CacheStats::default() };
     log::debug!("lines of {} meshes extracted in {:?}, uploaded in {:?}", caches.len(), stats.extract, stats.upload);
     Ok(stats)
+}
+
+/// What the edit mode draws of a mesh.
+#[derive(Debug, Clone)]
+pub struct EditMeshBatches {
+    pub tris: Option<Batch>,
+    pub lines: Option<Batch>,
+    /// The mesh's vertices.
+    pub points: Option<Batch>,
+    /// The triangles' corners, with their normals, and the vertices with theirs.
+    pub corners: Option<Batch>,
+    pub vert_normals: Option<Batch>,
+    /// The middles of faces: their normals are four floats, the last one saying what is selected.
+    pub fdots: Option<Batch>,
+}
+
+impl EditMeshBatches {
+    fn upload(device: &wgpu::Device, m: &EditMeshData) -> Self {
+        let buffer = |label: &'static str, contents: &[u8], usage: wgpu::BufferUsages| {
+            // A buffer of no size cannot be bound.
+            let contents = if contents.is_empty() { &[0u8; 16][..] } else { contents };
+            let usage = usage | wgpu::BufferUsages::STORAGE;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+        };
+        let vertex = |name: &str, format, contents: &[u8]| VertexBuffer {
+            buffer: buffer("edit mesh", contents, wgpu::BufferUsages::VERTEX),
+            attribute: VertexAttribute::new(name, format),
+        };
+        let u32x1 = wgpu::VertexFormat::Uint32;
+        let pos = vertex("pos", wgpu::VertexFormat::Float32x3, bytemuck::cast_slice(&m.pos));
+        let data = vertex("data", u32x1, bytemuck::cast_slice(&m.data));
+        let nor = vertex("nor", u32x1, bytemuck::cast_slice(&m.nor));
+        let vnor = vertex("nor", u32x1, bytemuck::cast_slice(&m.vnor));
+        let batch = |prim, verts: &[&VertexBuffer], index: &[u32]| {
+            let elem = buffer("edit mesh indices", bytemuck::cast_slice(index), wgpu::BufferUsages::INDEX);
+            let buffers = BatchBuffers::new(verts.iter().map(|v| (*v).clone()).collect(), Some(elem));
+            (!index.is_empty()).then(|| Batch::new(prim, buffers, 0, index.len() as u32))
+        };
+        let with_corners = [&pos, &nor, &data];
+        let (dots, dot_normals): (Vec<[f32; 3]>, Vec<[f32; 4]>) = m.fdots.iter().copied().unzip();
+        let dots_verts = vec![
+            vertex("pos", wgpu::VertexFormat::Float32x3, bytemuck::cast_slice(&dots)),
+            vertex("nor", wgpu::VertexFormat::Float32x4, bytemuck::cast_slice(&dot_normals)),
+        ];
+        Self {
+            tris: batch(PrimType::Tris, &with_corners, m.tris.as_flattened()),
+            lines: batch(PrimType::Lines, &with_corners, m.lines.as_flattened()),
+            points: batch(PrimType::Points, &with_corners, &m.points),
+            corners: batch(PrimType::Points, &with_corners, m.tris.as_flattened()),
+            vert_normals: batch(PrimType::Points, &[&pos, &vnor], &m.points),
+            fdots: (!dots.is_empty())
+                .then(|| Batch::new(PrimType::Points, BatchBuffers::new(dots_verts, None), 0, dots.len() as u32)),
+        }
+    }
 }
 
 /// Puts what has no faces into one set of buffers: each mesh's edges and points.
@@ -374,6 +458,11 @@ pub fn read_meshes<'a>(
         .collect()
 }
 
+/// The faces `request` leaves out.
+fn hidden(request: MeshBatchRequest, me: Option<&StructRef<'_>>, mesh: &Mesh<'_>) -> Vec<bool> {
+    me.filter(|_| request.visible_only).map(|me| hidden_faces(me, mesh.faces_num())).unwrap_or_default()
+}
+
 /// Extracts meshes read from `file`, all at once.
 #[must_use]
 pub fn extract_meshes<'m>(
@@ -383,10 +472,15 @@ pub fn extract_meshes<'m>(
     meshes
         .par_iter()
         .map(|(b, request, mesh)| {
-            let me = file.block(*b).and_then(|b| b.first()).filter(|_| request.color || request.uv);
+            let me =
+                file.block(*b).and_then(|b| b.first()).filter(|_| request.color || request.uv || request.visible_only);
             let color = me.as_ref().filter(|_| request.color).and_then(draw_attributes::active_color);
             let uv = me.as_ref().filter(|_| request.uv).and_then(draw_attributes::active_uv_map);
-            (*b, *request, extract_mesh(mesh, *request, color.as_ref(), uv.as_ref()))
+            (
+                *b,
+                *request,
+                extract_mesh(mesh, *request, color.as_ref(), uv.as_ref(), hidden(*request, me.as_ref(), mesh)),
+            )
         })
         .collect()
 }

@@ -43,6 +43,23 @@ pub mod overlay_flag {
     pub const SHOW_LIGHT_COLORS: i64 = 1 << 17;
 }
 
+/// `View3DOverlay.edit_flag`.
+pub mod overlay_edit {
+    pub const VERT_NORMALS: i64 = 1 << 0;
+    pub const LOOP_NORMALS: i64 = 1 << 1;
+    pub const FACE_NORMALS: i64 = 1 << 2;
+    pub const RETOPOLOGY: i64 = 1 << 3;
+    pub const FACES: i64 = 1 << 6;
+    pub const FACE_DOT: i64 = 1 << 7;
+    pub const SEAMS: i64 = 1 << 8;
+    pub const SHARP: i64 = 1 << 9;
+    pub const CREASES: i64 = 1 << 10;
+    pub const BWEIGHTS: i64 = 1 << 11;
+    pub const FREESTYLE_EDGE: i64 = 1 << 12;
+    pub const FREESTYLE_FACE: i64 = 1 << 13;
+    pub const CONSTANT_SCREEN_SIZE_NORMALS: i64 = 1 << 22;
+}
+
 /// `View3D.gridflag`.
 pub mod grid_flag {
     pub const FLOOR: i64 = 1 << 0;
@@ -90,6 +107,13 @@ pub mod unit_system {
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlaySettings {
     pub flag: i64,
+    /// What is shown in edit mode ([`overlay_edit`]), and what is being selected
+    /// (`ToolSettings.selectmode`).
+    pub edit_flag: i64,
+    pub select_mode: i64,
+    pub normals_length: f32,
+    pub normals_constant_screen_size: f32,
+    pub retopology_offset: f32,
     pub v3d_flag: i64,
     pub v3d_flag2: i64,
     pub gridflag: i64,
@@ -134,6 +158,15 @@ impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
             flag: 0,
+            edit_flag: overlay_edit::FACES
+                | overlay_edit::SEAMS
+                | overlay_edit::SHARP
+                | overlay_edit::CREASES
+                | overlay_edit::BWEIGHTS,
+            select_mode: 1,
+            normals_length: 0.1,
+            normals_constant_screen_size: 7.0,
+            retopology_offset: 0.01,
             v3d_flag: view_flag::SELECT_OUTLINE,
             v3d_flag2: 0,
             gridflag: grid_flag::FLOOR | grid_flag::X | grid_flag::Y | grid_flag::ORTHO_GRID,
@@ -178,6 +211,10 @@ impl OverlaySettings {
         let mut s = d.clone();
         if let Some(o) = v3d.sub("overlay") {
             s.flag = int(&o, "flag", d.flag);
+            s.edit_flag = int(&o, "edit_flag", d.edit_flag);
+            s.normals_length = float(&o, "normals_length", d.normals_length);
+            s.normals_constant_screen_size = float(&o, "normals_constant_screen_size", d.normals_constant_screen_size);
+            s.retopology_offset = float(&o, "retopology_offset", d.retopology_offset);
             s.wireframe_threshold = float(&o, "wireframe_threshold", d.wireframe_threshold);
             s.wireframe_opacity = float(&o, "wireframe_opacity", d.wireframe_opacity);
             s.fade_alpha = float(&o, "fade_alpha", d.fade_alpha);
@@ -222,6 +259,9 @@ impl OverlaySettings {
             if let Some(u) = scene.sub("unit") {
                 s.unit_system = int(&u, "system", 0);
                 s.unit_scale = float(&u, "scale_length", 1.0);
+            }
+            if let Some(t) = scene.deref("toolsettings").and_then(|b| b.first()) {
+                s.select_mode = int(&t, "selectmode", d.select_mode);
             }
             if let Some(c) = scene.sub("cursor") {
                 s.cursor_location = c.floats::<3>("location").unwrap_or_default();
@@ -327,6 +367,8 @@ pub struct State {
     pub is_viewport_image_render: bool,
     pub xray_enabled: bool,
     pub xray_enabled_and_not_wire: bool,
+    /// X-ray is switched on, even if it shows surfaces as they are.
+    pub xray_flag_enabled: bool,
     pub xray_opacity: f32,
     pub show_text: bool,
     pub clipping_plane_count: u32,
@@ -374,6 +416,11 @@ impl State {
             is_viewport_image_render: false,
             xray_enabled,
             xray_enabled_and_not_wire: xray_enabled && settings.shading_type > draw_type::WIRE,
+            xray_flag_enabled: if settings.shading_type == draw_type::WIRE {
+                settings.xray_wire_flag
+            } else {
+                settings.xray_flag
+            },
             xray_opacity,
             show_text: settings.flag & overlay_flag::HIDE_TEXT == 0,
             clipping_plane_count: 0,
@@ -433,6 +480,8 @@ pub struct Resources {
     pub globals_buf: UniformBuffer<UniformData>,
     pub clip_planes_buf: UniformBuffer<[[f32; 4]; 6]>,
     pub shapes: ShapeCache,
+    /// A depth that hides nothing, for shaders that may have to read none.
+    pub dummy_depth_tx: Texture,
     /// The theme's colours and sizes before the view's are added.
     theme_base: UniformData,
     /// For mixes that are made from display values.
@@ -524,12 +573,16 @@ impl FrameTextures {
 
 impl Resources {
     #[must_use]
-    pub fn new(device: &wgpu::Device, theme: &bTheme, prefs: &OverlayPreferences) -> Option<Self> {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, theme: &bTheme, prefs: &OverlayPreferences) -> Option<Self> {
         let colors = cursor_colors(theme);
+        let usage = gpu::texture::USAGE_SHADER_READ | wgpu::TextureUsages::COPY_DST;
+        let dummy_depth_tx = Texture::new_2d(device, "dummy_depth", wgpu::TextureFormat::R32Float, (1, 1), usage, 1);
+        dummy_depth_tx.update(queue, 0, &1.0f32.to_le_bytes());
         Some(Self {
             globals_buf: UniformBuffer::new(device, "overlay globals"),
             clip_planes_buf: UniformBuffer::new(device, "overlay clip planes"),
             shapes: ShapeCache::new(device, &colors)?,
+            dummy_depth_tx,
             theme_base: UniformData::from_theme(theme, prefs),
             theme: Theme(Box::new(*theme)),
             prefs: *prefs,

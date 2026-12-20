@@ -18,6 +18,28 @@ pub struct Tris {
     pub materials: Vec<Range<u32>>,
 }
 
+/// The same without faces that are hidden, for a mesh being edited.
+fn extract_visible_tris(mr: &MeshRenderData<'_, '_>, slot_of_face: &dyn Fn(usize) -> usize) -> Tris {
+    let mut by_slot: Vec<Vec<u32>> = vec![Vec::new(); mr.materials_num];
+    for (f, w) in mr.tri_offsets().windows(2).enumerate() {
+        let [a, b] = *w else { continue };
+        if mr.hide_poly.get(f).copied().unwrap_or(false) {
+            continue;
+        }
+        if let (Some(slot), Some(tris)) = (by_slot.get_mut(slot_of_face(f)), mr.corner_tris.get(a as usize..b as usize))
+        {
+            slot.extend(tris.iter().flatten().map(|c| mr.vertex_of_corner(*c)));
+        }
+    }
+    let mut out = Tris::default();
+    for slot in by_slot {
+        let start = out.indices.len() as u32;
+        out.indices.extend(slot);
+        out.materials.push(start..out.indices.len() as u32);
+    }
+    out
+}
+
 /// `extract_tris` and `create_material_subranges`.
 #[must_use]
 pub fn extract_tris(mr: &MeshRenderData<'_, '_>) -> Tris {
@@ -26,6 +48,9 @@ pub fn extract_tris(mr: &MeshRenderData<'_, '_>) -> Tris {
     let mat_last = slots - 1;
     let slot_of_face = |f: usize| (mr.mesh.material_index(f).max(0) as usize).min(mat_last);
     let single = slots == 1 || mr.mesh.material_indices.is_none();
+    if !mr.hide_poly.is_empty() {
+        return extract_visible_tris(mr, &slot_of_face);
+    }
     let mut counts = vec![0u32; slots];
     let offsets = if single { Vec::new() } else { mr.tri_offsets() };
     if single {

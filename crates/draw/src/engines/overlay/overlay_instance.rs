@@ -8,7 +8,7 @@
 //! The overlay engine: goes through the objects once for all overlays, and draws them in the
 //! original's order into pictures of its own, which are merged with the view's in the end.
 //!
-//! Not here yet: armatures, what is shown in edit, sculpt and paint modes, lattices, metaballs,
+//! Not here yet: armatures, what is shown in sculpt and paint modes, lattices, metaballs,
 //! curves, Grease Pencil, particles, fluids, motion paths, attribute values, text and picking.
 
 use super::overlay_antialiasing::AntiAliasing;
@@ -24,6 +24,7 @@ use super::overlay_force_field::ForceFields;
 use super::overlay_grid::Grid;
 use super::overlay_light::Lights;
 use super::overlay_lightprobe::LightProbes;
+use super::overlay_mesh::Meshes;
 use super::overlay_object::OverlayData;
 use super::overlay_origin::Origins;
 use super::overlay_outline::Outline;
@@ -55,6 +56,7 @@ struct OverlayLayer {
     fade: Fade,
     force_fields: ForceFields,
     lights: Lights,
+    meshes: Meshes,
     light_probes: LightProbes,
     relations: Relations,
     speakers: Speakers,
@@ -135,7 +137,7 @@ impl Instance {
     #[must_use]
     pub fn new(ctx: &Context, theme: &bTheme, prefs: &OverlayPreferences) -> Option<Self> {
         Some(Self {
-            resources: Resources::new(&ctx.device, theme, prefs)?,
+            resources: Resources::new(&ctx.device, &ctx.queue, theme, prefs)?,
             manager: Manager::new(),
             view: View::new(&ctx.device, "Overlay view", 1),
             regular: OverlayLayer::default(),
@@ -252,6 +254,11 @@ impl Instance {
         if state.hide_overlays {
             return;
         }
+        if ob.is_in_edit_mode()
+            && let Some(edit) = mesh.and_then(|m| m.edit.as_ref())
+        {
+            layer.meshes.edit_object_sync(ctx, edit, handle());
+        }
         match ob.ob_type {
             ob_kind::EMPTY => layer.empties.object_sync(ctx, ob, res, state),
             ob_kind::CAMERA => layer.cameras.object_sync(ob, res, state, camera_scene),
@@ -316,6 +323,8 @@ impl Instance {
 
         let offset = polygon_offset(&state, 1.0);
         regular.wireframe.pre_draw(ctx, &tx.depth_target, &tx, &state, offset);
+        regular.meshes.pre_draw(offset);
+        infront.meshes.pre_draw(offset);
         infront.wireframe.pre_draw(ctx, &tx.depth_target_in_front, &tx, &state, offset);
 
         manager.submit(ctx, &mut regular.facing.ps, view, &tx.overlay_fb());
@@ -331,14 +340,16 @@ impl Instance {
         regular.wireframe.post_draw(ctx);
         infront.wireframe.post_draw(ctx);
 
-        let mut color_only = [
-            &mut self.xray_fade.ps,
-            &mut regular.light_probes.ps_dots,
-            &mut infront.light_probes.ps_dots,
-            &mut regular.empties.images_front_ps,
-            &mut infront.empties.images_front_ps,
-            &mut self.origins.ps,
-        ];
+        manager.submit(ctx, &mut self.xray_fade.ps, view, &tx.overlay_color_only_fb());
+        manager.submit_all(ctx, &mut regular.meshes.line_passes(), view, &tx.overlay_line_fb());
+        manager.submit_all(ctx, &mut infront.meshes.line_passes(), view, &tx.overlay_line_in_front_fb());
+        let mut dots = [&mut regular.light_probes.ps_dots, &mut infront.light_probes.ps_dots];
+        manager.submit_all(ctx, &mut dots, view, &tx.overlay_color_only_fb());
+        let mut line_only = regular.meshes.line_only_passes();
+        line_only.extend(infront.meshes.line_only_passes());
+        manager.submit_all(ctx, &mut line_only, view, &tx.overlay_line_only_fb());
+        let mut color_only =
+            [&mut regular.empties.images_front_ps, &mut infront.empties.images_front_ps, &mut self.origins.ps];
         manager.submit_all(ctx, &mut color_only, view, &tx.overlay_color_only_fb());
 
         let mut output = [
@@ -369,6 +380,7 @@ impl OverlayLayer {
         self.fade.begin_sync(ctx, res, state);
         self.force_fields.begin_sync();
         self.lights.begin_sync(state);
+        self.meshes.begin_sync(ctx, res, tx, state);
         self.light_probes.begin_sync(ctx, res, tx, state);
         self.relations.begin_sync(state);
         self.speakers.begin_sync(state);

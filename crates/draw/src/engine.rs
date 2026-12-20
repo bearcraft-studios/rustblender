@@ -145,6 +145,7 @@ fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[Obj
             edge_detection: outlines && ob.is_selected && (xray_and_not_wire || flat_axis_index(ob).is_some()),
             wires: shown && Wireframe::show_surface_wire(show_wire, ob),
             loose: shown,
+            edit_mode: if ob.is_in_edit_mode() && !hidden { overlay.select_mode } else { 0 },
             ..MeshBatchRequest::default()
         };
         let w = wanted.entry(data).or_default();
@@ -237,6 +238,9 @@ impl GpuScene {
         shadings: &[&ViewShading],
     ) -> Result<(), String> {
         let mut wanted = mesh_requests(scene, shadings);
+        for (mesh, request) in &mut wanted {
+            request.visible_only = self.objects.iter().any(|o| o.data == Some(*mesh) && o.is_in_edit_mode());
+        }
         // Lines are added to meshes that are there already, so a mesh without some keeps its buffers.
         let missing: Vec<(u32, MeshBatchRequest)> = wanted
             .iter()

@@ -23,6 +23,7 @@ use std::ops::Range;
 pub const EXPAND_POS_SLOT: u32 = 3;
 pub const EXPAND_INDEX_SLOT: u32 = 4;
 pub const EXPAND_NOR_SLOT: u32 = 5;
+pub const EXPAND_DATA_SLOT: u32 = 6;
 
 /// What a group draws, kept on the CPU.
 #[derive(Debug, Clone)]
@@ -402,6 +403,9 @@ impl DrawMultiBuf {
                     }
                     if let Some(nor) = buffers.attribute("nor") {
                         pass.ctx.bind_storage(EXPAND_NOR_SLOT, &nor.buffer);
+                    }
+                    if let Some(data) = buffers.attribute("data") {
+                        pass.ctx.bind_storage(EXPAND_DATA_SLOT, &data.buffer);
                     }
                     (prim, None)
                 }

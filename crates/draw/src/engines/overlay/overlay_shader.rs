@@ -9,7 +9,7 @@
 
 use super::overlay_private::DATA_SLOT;
 use super::overlay_shader_shared::OVERLAY_GLOBALS_SLOT;
-use crate::intern::draw_command::{EXPAND_INDEX_SLOT, EXPAND_NOR_SLOT, EXPAND_POS_SLOT};
+use crate::intern::draw_command::{EXPAND_DATA_SLOT, EXPAND_INDEX_SLOT, EXPAND_NOR_SLOT, EXPAND_POS_SLOT};
 use crate::intern::draw_curves::{CurveShape, curves_vertex};
 use crate::intern::draw_shader_shared::{
     DRW_OBJ_INFOS_SLOT, DRW_OBJ_MAT_SLOT, DRW_RESOURCE_ID_SLOT, DRW_VIEW_UBO_SLOT,
@@ -20,6 +20,7 @@ use gpu::{PushType, ShaderCreateInfo, TextureType};
 const EXTRA: &str = "overlay_extra.wgsl";
 const SCREEN: &str = "overlay_screen.wgsl";
 const MESH: &str = "overlay_mesh.wgsl";
+const EDIT_MESH: &str = "overlay_edit_mesh.wgsl";
 const OUTLINE: &str = "overlay_outline.wgsl";
 const WIREFRAME: &str = "overlay_wireframe.wgsl";
 
@@ -373,6 +374,106 @@ pub fn polyline_flat_color() -> ShaderCreateInfo {
         .push_constant("lineWidth", PushType::F32, 0)
 }
 
+/// What the shaders of the edit mode have in common.
+fn edit_mesh(name: &'static str, define: &'static str) -> ShaderCreateInfo {
+    let info = ShaderCreateInfo::new(name)
+        .define(define)
+        .texture(WIRE_DEPTH_SLOT, "depth_tx", TextureType::Depth2D, Pass)
+        .push_constant("ndc_offset_factor", PushType::F32, 0)
+        .push_constant("ndc_offset", PushType::F32, 0)
+        .push_constant("wire_shading", PushType::I32, 0)
+        .push_constant("select_face", PushType::I32, 0)
+        .push_constant("select_edge", PushType::I32, 0)
+        .push_constant("alpha", PushType::F32, 0)
+        .push_constant("retopology_offset", PushType::F32, 0)
+        .push_constant("data_mask", PushType::U32, 0);
+    models(view(globals(info)))
+}
+
+/// Reads vertices by number from the mesh's buffers.
+fn pull_edit_vertices(info: ShaderCreateInfo) -> ShaderCreateInfo {
+    info.define("PULL_VERTICES")
+        .storage(EXPAND_POS_SLOT, "edit_pos_buf", "array<f32>", Batch)
+        .storage(EXPAND_INDEX_SLOT, "edit_index", "array<u32>", Batch)
+        .storage(EXPAND_NOR_SLOT, "edit_nor", "array<u32>", Batch)
+        .storage(EXPAND_DATA_SLOT, "edit_data", "array<u32>", Batch)
+}
+
+#[must_use]
+pub fn mesh_edit_depth() -> ShaderCreateInfo {
+    let info = ShaderCreateInfo::new("overlay_edit_mesh_depth")
+        .vertex(MESH, "vert_surface")
+        .fragment(MESH, "depth_frag", 0)
+        .define("DEPTH")
+        .define("RETOPOLOGY_OFFSET")
+        .vertex_in(0, "pos", "vec3<f32>")
+        .push_constant("retopology_offset", PushType::F32, 0);
+    models(view(globals(info)))
+}
+
+#[must_use]
+pub fn mesh_edit_face() -> ShaderCreateInfo {
+    edit_mesh("overlay_edit_mesh_face", "FACE")
+        .vertex(EDIT_MESH, "vert_faces")
+        .fragment(EDIT_MESH, "frag_faces", 2)
+        .vertex_in(0, "pos", "vec3<f32>")
+        .vertex_in(1, "data", "u32")
+}
+
+#[must_use]
+pub fn mesh_edit_edge() -> ShaderCreateInfo {
+    pull_edit_vertices(edit_mesh("overlay_edit_mesh_edge", "EDGE"))
+        .vertex(EDIT_MESH, "vert_edges")
+        .fragment(EDIT_MESH, "frag_edges", 2)
+        .push_constant("do_smooth_wire", PushType::I32, 0)
+        .push_constant("use_vertex_selection", PushType::I32, 0)
+}
+
+#[must_use]
+pub fn mesh_edit_vert() -> ShaderCreateInfo {
+    pull_edit_vertices(edit_mesh("overlay_edit_mesh_vert", "EDIT_POINTS")).vertex(EDIT_MESH, "vert_points").fragment(
+        EDIT_MESH,
+        "frag_points",
+        2,
+    )
+}
+
+#[must_use]
+pub fn mesh_edit_facedot() -> ShaderCreateInfo {
+    edit_mesh("overlay_edit_mesh_facedot", "EDIT_POINTS")
+        .vertex(EDIT_MESH, "vert_points")
+        .fragment(EDIT_MESH, "frag_points", 2)
+        .define("FACEDOT")
+        .define("PULL_VERTICES")
+        .storage(EXPAND_POS_SLOT, "edit_pos_buf", "array<f32>", Batch)
+        .storage(EXPAND_NOR_SLOT, "edit_nor_flag", "array<vec4<f32>>", Batch)
+}
+
+/// Normals of faces, corners or vertices, by the original's name.
+#[must_use]
+pub fn mesh_normal(name: &'static str) -> ShaderCreateInfo {
+    let info = ShaderCreateInfo::new(name)
+        .vertex(EDIT_MESH, "vert_normals")
+        .fragment(EDIT_MESH, "frag_normals", 2)
+        .define("EDIT_NORMALS")
+        .define("PULL_VERTICES")
+        .texture(WIRE_DEPTH_SLOT, "depth_tx", TextureType::Depth2D, Pass)
+        .storage(EXPAND_POS_SLOT, "edit_pos_buf", "array<f32>", Batch)
+        .push_constant("retopology_offset", PushType::F32, 0)
+        .push_constant("alpha", PushType::F32, 0)
+        .push_constant("is_constant_screen_size_normals", PushType::I32, 0)
+        .push_constant("normal_size", PushType::F32, 0)
+        .push_constant("normal_screen_size", PushType::F32, 0);
+    let info = if name == "overlay_mesh_face_normal" {
+        info.define("FACE_NORMAL").storage(EXPAND_NOR_SLOT, "edit_nor_flag", "array<vec4<f32>>", Batch)
+    } else {
+        info.define(if name == "overlay_mesh_vert_normal" { "VERT_NORMAL" } else { "LOOP_NORMAL" })
+            .storage(EXPAND_INDEX_SLOT, "edit_index", "array<u32>", Batch)
+            .storage(EXPAND_NOR_SLOT, "edit_nor", "array<u32>", Batch)
+    };
+    models(view(globals(info)))
+}
+
 #[must_use]
 pub fn outline_detect() -> ShaderCreateInfo {
     let info = ShaderCreateInfo::new("overlay_outline_detect")
@@ -417,6 +518,14 @@ pub fn all() -> Vec<ShaderCreateInfo> {
         wireframe_points(false),
         wireframe_points(true),
         polyline_flat_color(),
+        mesh_edit_depth(),
+        mesh_edit_face(),
+        mesh_edit_edge(),
+        mesh_edit_vert(),
+        mesh_edit_facedot(),
+        mesh_normal("overlay_mesh_face_normal"),
+        mesh_normal("overlay_mesh_loop_normal"),
+        mesh_normal("overlay_mesh_vert_normal"),
     ];
     use CurveShape::{Cylinder, Strand, StrandQuads, Strip};
     all.extend([Strand, StrandQuads, Strip, Cylinder].map(outline_prepass_curves));

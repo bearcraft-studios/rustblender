@@ -17,7 +17,15 @@ struct VertOut {
 fn vert_surface(v_in: VertexIn, @builtin(instance_index) inst_id: u32) -> VertOut {
     var v_out: VertOut;
     let world_pos = model_point_object_to_world(matrix_buf[resource_id_buf[inst_id]], v_in.pos);
+#ifdef RETOPOLOGY_OFFSET
+    let view = view_buf[0];
+    let view_pos = (view.viewmat * vec4<f32>(world_pos, 1.0)).xyz;
+    var p = view.winmat * vec4<f32>(view_pos, 1.0);
+    p.z += get_homogenous_z_offset(view.winmat, view_pos.z, p.w, push.retopology_offset);
+    v_out.position = clip_position(p);
+#else
     v_out.position = clip_position(view_point_world_to_homogenous(view_buf[0], world_pos));
+#endif
     return v_out;
 }
 
