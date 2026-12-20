@@ -15,9 +15,11 @@ Licences in this repository (texts in LICENSES/):
 - GPL-2.0-or-later: files ported from Blender's source.
 - Apache-2.0, MIT: kept for parts that come under them later (e.g. code ported from Cycles,
   Apache-2.0) and for Rust crates the program links (their own licence files ship with them).
-- BSD-3-Clause: libzstd (below), and the hashes of the noise textures (crates/blenlib/src/noise.rs),
-  which Blender has from Open Shading Language, Copyright (c) 2009-2010 Sony Pictures Imageworks
-  Inc., et al. (text in BSD-3-Clause-Imageworks.txt).
+- BSD-3-Clause: libzstd (below); the hashes of the noise textures (crates/blenlib/src/noise.rs) and
+  the Perlin noise of F-Curve modifiers (crates/blenkernel/src/until_blenlib.rs), which Blender has
+  from Open Shading Language, Copyright (c) 2009-2010 Sony Pictures Imageworks Inc., et al. (text in
+  BSD-3-Clause-Imageworks.txt); and the easing curves (crates/blenlib/src/easing.rs), Copyright (c)
+  2001 Robert Penner (text in BSD-3-Clause-Penner.txt).
 - MPL-2.0: the inverse of a 4x4 matrix (crates/blenlib/src/eigen_inverse.rs), written after Eigen's
   (https://eigen.tuxfamily.org), the library Blender calls for it, so that results are the same.
 
