@@ -8,14 +8,16 @@
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrType, AttrValues};
+mod common;
+
+use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues};
 use blenkernel::curve_to_mesh_convert::{curve_to_mesh_sweep, curve_to_wire_mesh};
 use blenkernel::curves_geometry::{CurvesGeometry, EvaluatedCurves, Values};
-use blenkernel::mesh_data::MeshData;
 use blenlib::length_parameterize::{interpolate, sample_uniform};
 use blenlib::math_vector_types::normalize;
 use blenloader::BlendFile;
-use serde_json::{Value, json};
+use common::{bits, compare, float_bits};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 fn data(name: &str) -> String {
@@ -30,28 +32,6 @@ fn words(v: &Value) -> Vec<u32> {
     let digit = |c: u8| (c as char).to_digit(16).unwrap();
     let word = |w: &[u8]| (0..4).fold(0, |x, i| x | (digit(w[2 * i]) << 4 | digit(w[2 * i + 1])) << (8 * i));
     v.as_str().unwrap().as_bytes().chunks(8).map(word).collect()
-}
-
-fn float_bits<const N: usize>(v: &[[f32; N]]) -> Vec<u32> {
-    v.as_flattened().iter().map(|x| x.to_bits()).collect()
-}
-
-/// The values of an attribute as Python gives them.
-fn bits(values: &AttrValues<'_>) -> Vec<u32> {
-    let int = |x: i32| x.cast_unsigned();
-    match values {
-        AttrValues::Bool(v) => v.iter().map(|&x| x.into()).collect(),
-        AttrValues::Int8(v) => v.iter().map(|&x| int(x.into())).collect(),
-        AttrValues::Int16_2D(v) => v.as_flattened().iter().map(|&x| int(x.into())).collect(),
-        AttrValues::Int32(v) => v.iter().map(|&x| int(x)).collect(),
-        AttrValues::Int32_2D(v) => v.as_flattened().iter().map(|&x| int(x)).collect(),
-        AttrValues::Float(v) => v.iter().map(|x| x.to_bits()).collect(),
-        AttrValues::Float2(v) => float_bits(v),
-        AttrValues::Float3(v) => float_bits(v),
-        AttrValues::Float4x4(v) => float_bits(v.as_flattened()),
-        AttrValues::ColorByte(v) => v.as_flattened().iter().map(|&x| (f32::from(x) / 255.0).to_bits()).collect(),
-        AttrValues::ColorFloat(v) | AttrValues::Quaternion(v) | AttrValues::Float4(v) => float_bits(v),
-    }
 }
 
 /// What is compared, how much of it differs and how far at most.
@@ -161,42 +141,6 @@ fn curves_are_evaluated_like_the_originals() {
     assert!(matrices.worst < 1e-4, "{}", matrices.worst);
 }
 
-/// How many numbers there are, and a hash of them.
-fn digest(numbers: &[u32]) -> [Value; 2] {
-    let mix = |h: u64, &n: &u32| (h ^ u64::from(n)).wrapping_mul(0x100_0000_01b3);
-    [json!(numbers.len()), json!(format!("{:016x}", numbers.iter().fold(0xcbf2_9ce4_8422_2325, mix)))]
-}
-
-/// What the file says of a mesh: each part, and each attribute that isn't of matrices.
-fn describe(mesh: &MeshData) -> BTreeMap<String, Value> {
-    let ints = |v: &[i32]| json!(digest(&v.iter().map(|x| x.cast_unsigned()).collect::<Vec<_>>()));
-    let starts = mesh.face_offsets.len().saturating_sub(1);
-    let mut out = BTreeMap::from([
-        ("edges".into(), ints(mesh.edges.as_flattened())),
-        ("faces".into(), ints(&mesh.face_offsets[..starts])),
-        ("corner_verts".into(), ints(&mesh.corner_verts)),
-        ("corner_edges".into(), ints(&mesh.corner_edges)),
-    ]);
-    let attribute = |domain: &str, bits: &[u32]| {
-        let [len, hash] = digest(bits);
-        json!([domain, len, hash])
-    };
-    out.insert("position".into(), attribute("POINT", &float_bits(&mesh.positions)));
-    for a in mesh.attributes.iter().filter(|a| a.kind() != AttrType::Float4x4) {
-        let (domain, size) = match a.domain {
-            AttrDomain::Edge => ("EDGE", mesh.edges.len()),
-            AttrDomain::Face => ("FACE", starts),
-            _ => ("POINT", mesh.positions.len()),
-        };
-        let values = match &a.data {
-            AttrData::Array(v) => bits(v),
-            AttrData::Single(v) => bits(v).repeat(size),
-        };
-        out.insert(a.name.clone(), attribute(domain, &values));
-    }
-    out
-}
-
 /// Every curve by itself and with four profiles: filled ends, the radius as the scale, wider corners.
 #[test]
 fn swept_meshes_are_the_originals() {
@@ -215,18 +159,9 @@ fn swept_meshes_are_the_originals() {
                 Some(profile) => curve_to_mesh_sweep(main, &curves[profile], scales, caps, miter),
                 None => curve_to_wire_mesh(main),
             };
-            let got = describe(&mesh.unwrap());
-            let mut want: BTreeMap<String, Value> = serde_json::from_value(case[4].clone()).unwrap();
-            let attributes = want.remove("attributes").unwrap();
-            want.extend(serde_json::from_value::<BTreeMap<String, Value>>(attributes).unwrap());
-            let parts: std::collections::BTreeSet<&String> = got.keys().chain(want.keys()).collect();
-            for part in parts {
-                total += 1;
-                if got.get(part) != want.get(part) {
-                    differing += 1;
-                    println!("{name} {settings} {part}: {:?}, want {:?}", got.get(part), want.get(part));
-                }
-            }
+            let [parts, off] = compare(&format!("{name} {settings}"), &mesh.unwrap(), &case[4]);
+            total += parts;
+            differing += off;
         }
     }
     println!("swept meshes: {differing} of {total} parts differ");

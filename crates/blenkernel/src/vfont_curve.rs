@@ -9,7 +9,9 @@
 //! Text objects made into splines: each letter in its place, in lines, boxes and along a curve.
 
 use crate::anim_enums::HD_VECT;
+use crate::curve_bevlist::Nurb;
 use crate::id_read::IdReader;
+use crate::rig_enums::{CU_BEZIER, CU_NURB_CYCLIC, CU_POLY};
 use crate::vfont::{Font, Metrics, VChar, bezt, char_from_outline};
 use dna::{BPoint, BezTriple, CharInfo, TextBox};
 use rustc_hash::FxHashMap;
@@ -112,6 +114,27 @@ pub enum TextShape {
     Letter(Vec<BezTriple>),
     /// A closed line, shaded flat.
     Underline([BPoint; 4]),
+}
+
+impl TextSpline {
+    /// As a spline of a curve, for its display lists. `resolu` is the curve's resolution.
+    #[must_use]
+    pub fn to_nurb(&self, resolu: usize) -> Nurb {
+        let nurb = Nurb {
+            flagu: CU_NURB_CYCLIC,
+            pntsv: 1,
+            resolu,
+            charidx: self.charidx,
+            mat_nr: self.material,
+            ..Nurb::default()
+        };
+        match &self.shape {
+            TextShape::Letter(points) => {
+                Nurb { kind: CU_BEZIER, is_smooth: true, pntsu: points.len(), bezt: points.clone(), ..nurb }
+            }
+            TextShape::Underline(points) => Nurb { kind: CU_POLY, pntsu: points.len(), bp: points.to_vec(), ..nurb },
+        }
+    }
 }
 
 /// `CharTrans`: where a letter goes.

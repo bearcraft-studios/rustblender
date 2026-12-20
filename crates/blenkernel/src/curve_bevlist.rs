@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenkernel/intern/curve.cc (v5.3.1): `BKE_curve_bevelList_make`,
-// `BKE_nurb_makeCurve`, `BKE_curve_minmax` and what they need. The sines for flat bevels
-// (`calc_bevel_sin_cos`) come with the geometry of curves.
+// `BKE_nurb_makeCurve`, `BKE_nurb_makeFaces`, `BKE_curve_minmax` and what they need.
 
 //! Legacy curves made into points with a direction, tilt and radius: what bevels are swept along
 //! and paths are measured on.
@@ -16,6 +15,7 @@ use crate::id_read::IdReader;
 use crate::key::curve_position_weights;
 use crate::rig_enums::*;
 use blenlib::Float3;
+use blenlib::math_base::safe_acosf;
 use blenlib::math_rotation::{
     Quat, axis_angle_to_quat, interp_qt, mul_qt, mul_qt_v3, normalize_qt, tri_to_quat, vec_to_quat,
 };
@@ -24,23 +24,30 @@ use blenlib::math_vector::{
     normalize_v3, sub_v3,
 };
 use dna::{BPoint, BezTriple, Ptr};
+use rayon::prelude::*;
 
 /// `KEY_CU_EASE`: the tilt or radius goes smoothly from one point to the next.
 const KEY_CU_EASE: i16 = 3;
-/// `CU_BEVFAC_MAP_RESOLU`: the start and end of a bevel count points, not lengths.
-const CU_BEVFAC_MAP_RESOLU: i8 = 0;
+/// Points nearer than this to the one before are left out.
+const THRESHOLD: f32 = 0.00001;
 
 /// `Nurb`: one spline of a legacy curve.
 #[derive(Clone, Default)]
 pub struct Nurb {
     /// `eNurbType`.
     pub kind: i16,
+    /// `flag & CU_SMOOTH`.
+    pub is_smooth: bool,
+    pub mat_nr: i16,
     /// `eNurbKnotFlag`.
     pub flagu: i16,
+    pub flagv: i16,
     pub pntsu: usize,
     pub pntsv: usize,
     pub resolu: usize,
+    pub resolv: usize,
     pub orderu: usize,
+    pub orderv: usize,
     pub tilt_interp: i16,
     pub radius_interp: i16,
     /// The letter it is of, in text.
@@ -48,6 +55,53 @@ pub struct Nurb {
     pub bezt: Vec<BezTriple>,
     pub bp: Vec<BPoint>,
     pub knotsu: Vec<f32>,
+    pub knotsv: Vec<f32>,
+}
+
+/// What shapes the mesh of a curve beside its splines.
+#[derive(Clone, Debug)]
+pub struct CurveShape {
+    /// `offset - 1`: how far the outline goes out to the side.
+    pub widfac: f32,
+    pub extrude: f32,
+    pub bevel_radius: f32,
+    /// `bevresol`, and the mode: `CU_BEV_MODE_*`.
+    pub bevel_resolution: usize,
+    pub bevel_mode: i8,
+    /// There is a bevel object (of any kind).
+    pub has_bevel_object: bool,
+    /// The places of the bevel's own profile (`bevel_profile->segments`), for `CU_BEV_MODE_CURVE_PROFILE`.
+    pub profile: Vec<[f32; 2]>,
+    /// `CU_TAPER_RADIUS_*`.
+    pub taper_radius_mode: i8,
+    /// Where the bevel starts and ends, and what that counts: `CU_BEVFAC_MAP_*`.
+    pub factors: [f32; 2],
+    pub factor_mappings: [i8; 2],
+    /// `CU_FILL_SOLVER_*`, `CU_FILL_RULE_*`.
+    pub fill_solver: i8,
+    pub fill_rule: i8,
+    /// The resolutions for rendering; nothing for the splines' own.
+    pub render_resolution: [usize; 2],
+}
+
+impl Default for CurveShape {
+    fn default() -> Self {
+        CurveShape {
+            widfac: 0.0,
+            extrude: 0.0,
+            bevel_radius: 0.0,
+            bevel_resolution: 0,
+            bevel_mode: CU_BEV_MODE_ROUND,
+            has_bevel_object: false,
+            profile: Vec::new(),
+            taper_radius_mode: CU_TAPER_RADIUS_OVERRIDE,
+            factors: [0.0, 1.0],
+            factor_mappings: [CU_BEVFAC_MAP_RESOLU; 2],
+            fill_solver: CU_FILL_SOLVER_SWEEP_LINE,
+            fill_rule: CU_FILL_RULE_EVEN_ODD,
+            render_resolution: [0; 2],
+        }
+    }
 }
 
 /// `Curve`: a legacy curve, as far as its splines go.
@@ -60,10 +114,7 @@ pub struct Curve {
     pub ctime: f32,
     pub twist_mode: i16,
     pub twist_smooth: f32,
-    /// It has a bevel, so that radiuses matter even when it is flat.
-    pub has_bevel: bool,
-    /// The start or end of the bevel is a length along the curve (`CU_BEVFAC_MAP_SEGMENT`, `SPLINE`).
-    pub bevel_by_length: bool,
+    pub shape: CurveShape,
     pub nurbs: Vec<Nurb>,
 }
 
@@ -88,24 +139,45 @@ impl Nurb {
         self.orderu + self.pntsu + if self.is_cyclic() { self.orderu.saturating_sub(1) } else { 0 }
     }
 
-    /// `BKE_nurb_check_valid_u`.
+    /// `KNOTSV`.
+    fn knot_count_v(&self) -> usize {
+        self.orderv + self.pntsv + if self.is_cyclic_v() { self.orderv.saturating_sub(1) } else { 0 }
+    }
+
     #[must_use]
-    pub fn is_valid_u(&self) -> bool {
-        if self.pntsu <= 1 {
+    pub fn is_cyclic_v(&self) -> bool {
+        self.flagv & CU_NURB_CYCLIC != 0
+    }
+
+    /// `nurb_check_valid`.
+    fn check_valid(&self, pnts: usize, order: usize, flag: i16) -> bool {
+        if pnts <= 1 {
             return false;
         }
         if self.kind == CU_NURBS {
-            if self.pntsu < self.orderu {
+            if pnts < order {
                 return false;
             }
-            if self.flagu & CU_NURB_BEZIER != 0 {
-                if self.is_cyclic() {
-                    return self.pntsu.checked_rem(self.orderu.saturating_sub(1)) == Some(0);
+            if flag & CU_NURB_BEZIER != 0 {
+                if flag & CU_NURB_CYCLIC != 0 {
+                    return pnts.checked_rem(order.saturating_sub(1)) == Some(0);
                 }
-                return self.flagu & CU_NURB_ENDPOINT != 0 || self.pntsu > self.orderu;
+                return flag & CU_NURB_ENDPOINT != 0 || pnts > order;
             }
         }
         true
+    }
+
+    /// `BKE_nurb_check_valid_u`.
+    #[must_use]
+    pub fn is_valid_u(&self) -> bool {
+        self.check_valid(self.pntsu, self.orderu, self.flagu)
+    }
+
+    /// `BKE_nurb_check_valid_uv`.
+    #[must_use]
+    pub fn is_valid_uv(&self) -> bool {
+        self.is_valid_u() && (self.pntsv <= 1 || self.check_valid(self.pntsv, self.orderv, self.flagv))
     }
 
     /// `calchandlesNurb_intern`: recalculates the handles of a Bézier spline that follow from the
@@ -123,32 +195,48 @@ impl Nurb {
         }
     }
 
-    /// `BKE_nurb_knot_calc_u`.
+    /// `BKE_nurb_knot_calc_u`, and for surfaces `BKE_nurb_knot_calc_v`.
     pub fn knots_calc(&mut self) {
         self.knotsu = calcknots(self.pntsu, self.orderu, self.flagu, self.knot_count());
+        if self.pntsv > 1 {
+            self.knotsv = calcknots(self.pntsv, self.orderv, self.flagv, self.knot_count_v());
+        }
     }
 
     fn read(r: &IdReader<'_>, nu: &dna::Nurb) -> Nurb {
         let n = nu.pntsu.saturating_mul(nu.pntsv);
         let mut nurb = Nurb {
             kind: nu.r#type,
+            is_smooth: nu.flag & CU_SMOOTH != 0,
+            mat_nr: nu.mat_nr,
             flagu: nu.flagu,
+            flagv: nu.flagv,
             pntsu: size(nu.pntsu),
             pntsv: size(nu.pntsv),
             resolu: size(i32::from(nu.resolu)),
+            resolv: size(i32::from(nu.resolv)),
             orderu: size(i32::from(nu.orderu)),
+            orderv: size(i32::from(nu.orderv)),
             tilt_interp: nu.tilt_interp,
             radius_interp: nu.radius_interp,
             charidx: nu.charidx,
             bezt: r.structs(nu.bezt, nu.pntsu),
             bp: r.structs(nu.bp, n),
             knotsu: Vec::new(),
+            knotsv: Vec::new(),
         };
         if nurb.kind == CU_NURBS && nurb.is_valid_u() {
             let count = nurb.knot_count();
             nurb.knotsu = r.array(nu.knotsu, i32::try_from(count).unwrap_or(0));
             if nurb.knotsu.len() != count {
                 nurb.knots_calc();
+            }
+        }
+        if nurb.kind == CU_NURBS && nurb.pntsv > 1 && nurb.is_valid_uv() {
+            let count = nurb.knot_count_v();
+            nurb.knotsv = r.array(nu.knotsv, i32::try_from(count).unwrap_or(0));
+            if nurb.knotsv.len() != count {
+                nurb.knotsv = calcknots(nurb.pntsv, nurb.orderv, nurb.flagv, count);
             }
         }
         // Never more points than there are.
@@ -161,21 +249,49 @@ impl Curve {
     /// Reads a legacy curve.
     #[must_use]
     pub fn read(r: &IdReader<'_>, cu: &dna::Curve) -> Curve {
+        let nurbs = r.list::<dna::Nurb>(cu.nurb).iter().map(|(_, nu)| Nurb::read(r, nu)).collect();
+        Curve { nurbs, ..Curve::settings(cu) }
+    }
+
+    /// A legacy curve without splines: for text, which makes its own.
+    #[must_use]
+    pub fn settings(cu: &dna::Curve) -> Curve {
         Curve {
             flag: cu.flag,
             pathlen: cu.pathlen,
             ctime: cu.ctime,
             twist_mode: cu.twist_mode,
             twist_smooth: cu.twist_smooth,
-            has_bevel: cu.bevobj != Ptr::NULL || cu.extrude != 0.0 || cu.bevel_radius != 0.0,
-            bevel_by_length: cu.bevfac1_mapping != CU_BEVFAC_MAP_RESOLU || cu.bevfac2_mapping != CU_BEVFAC_MAP_RESOLU,
-            nurbs: r.list::<dna::Nurb>(cu.nurb).iter().map(|(_, nu)| Nurb::read(r, nu)).collect(),
+            shape: CurveShape {
+                widfac: cu.offset - 1.0,
+                extrude: cu.extrude,
+                bevel_radius: cu.bevel_radius,
+                bevel_resolution: size(i32::from(cu.bevresol)),
+                bevel_mode: cu.bevel_mode,
+                has_bevel_object: cu.bevobj != Ptr::NULL,
+                profile: Vec::new(),
+                taper_radius_mode: cu.taper_radius_mode,
+                factors: [cu.bevfac1, cu.bevfac2],
+                factor_mappings: [cu.bevfac1_mapping, cu.bevfac2_mapping],
+                fill_solver: cu.fill_solver,
+                fill_rule: cu.fill_rule,
+                render_resolution: [size(i32::from(cu.resolu_ren)), size(i32::from(cu.resolv_ren))],
+            },
+            nurbs: Vec::new(),
         }
     }
 
     /// `CU_DO_RADIUS`.
     fn do_radius(&self) -> bool {
-        self.flag & (CU_PATH_RADIUS | CU_3D) != 0 || self.has_bevel
+        let shape = &self.shape;
+        let has_bevel = shape.has_bevel_object || shape.extrude != 0.0 || shape.bevel_radius != 0.0;
+        self.flag & (CU_PATH_RADIUS | CU_3D) != 0 || has_bevel
+    }
+
+    /// The resolutions of a spline, which rendering may have its own for.
+    pub(crate) fn resolution(&self, nu: &Nurb, for_render: bool) -> [usize; 2] {
+        let [u, v] = self.shape.render_resolution.map(|r| if for_render { r } else { 0 });
+        [if u != 0 { u } else { nu.resolu }, if v != 0 { v } else { nu.resolv }]
     }
 
     /// `BKE_curve_minmax` with the radius of the points.
@@ -293,6 +409,9 @@ pub struct BevPoint {
     pub dir: Float3,
     pub tan: Float3,
     pub quat: Quat,
+    /// Of flat curves: the sideways direction, longer in corners so that the sides stay as far out.
+    pub sina: f32,
+    pub cosa: f32,
     /// It is at the same place as the next one.
     dupe_tag: bool,
 }
@@ -305,11 +424,16 @@ pub struct BevList {
     pub is_cyclic: bool,
     /// The places it goes around count as a hole (an odd number of splines around it).
     pub hole: bool,
+    /// The points are in the opposite order of the spline's.
+    pub reversed: bool,
+    /// `seglen`, `segbevcount`: the length of the spline from one of its points to the next, and how many
+    /// points of the list that is. Only when the bevel's start or end counts lengths.
+    pub segments: Vec<(f32, i32)>,
     charidx: i32,
 }
 
 /// `BKE_nurb_makeCurve`: the points of a NURBS curve.
-fn make_nurbs_curve(nu: &Nurb, resolu: usize) -> Vec<BevPoint> {
+pub(crate) fn make_nurbs_curve(nu: &Nurb, resolu: usize) -> Vec<BevPoint> {
     let count = resolu * nu.segments();
     let cyclic = nu.is_cyclic();
     let mut points = vec![BevPoint::default(); count];
@@ -344,6 +468,69 @@ fn make_nurbs_curve(nu: &Nurb, resolu: usize) -> Vec<BevPoint> {
         }
         u += ustep;
     }
+    points
+}
+
+/// The places from the start to the end of a direction of a surface, and for each the first and last point
+/// that has a weight and the weights.
+fn surface_basis(knots: &[f32], order: usize, pnts: usize, cyclic: bool, total: usize) -> Vec<(usize, Vec<f32>)> {
+    let knot = |i: usize| knots.get(i).copied().unwrap_or(0.0);
+    let start = knot(order - 1);
+    let end = knot(if cyclic { pnts + order - 1 } else { pnts });
+    let step = (end - start) / (total as i32 - i32::from(!cyclic)) as f32;
+    let cycl = if cyclic { order - 1 } else { 0 };
+    let mut basis = vec![0.0; knots.len() + 1];
+    let mut place = start;
+    (0..total)
+        .map(|_| {
+            let used = basis_nurb(place, order, pnts + cycl, knots, &mut basis);
+            place += step;
+            let (first, last) = used.unwrap_or((1, 0));
+            (first, basis.get(first..=last).unwrap_or(&[]).to_vec())
+        })
+        .collect()
+}
+
+/// `BKE_nurb_makeFaces`: the points of a NURBS surface, `pntsv * resolv` in each of `pntsu * resolu` rows.
+#[must_use]
+pub fn make_nurbs_faces(nu: &Nurb, resolu: usize, resolv: usize) -> Vec<Float3> {
+    let (totu, totv) = (nu.pntsu * resolu, nu.pntsv * resolv);
+    let mut points = vec![[0.0; 3]; totu * totv];
+    let is_short = |order: usize, pnts: usize| order == 0 || order > pnts;
+    if nu.knotsu.is_empty()
+        || nu.knotsv.is_empty()
+        || is_short(nu.orderu, nu.pntsu)
+        || is_short(nu.orderv, nu.pntsv)
+        || points.is_empty()
+    {
+        return points;
+    }
+    let is_rational = nu.bp.iter().any(|p| p.vec[3] != 1.0);
+    let basis_u = surface_basis(&nu.knotsu, nu.orderu, nu.pntsu, nu.is_cyclic(), totu);
+    let basis_v = surface_basis(&nu.knotsv, nu.orderv, nu.pntsv, nu.is_cyclic_v(), totv);
+    let wrap = |i: usize, n: usize| if i >= n { i - n } else { i };
+    points.par_chunks_mut(totv).zip(&basis_u).with_min_len(64_usize.div_ceil(totv)).for_each(|(row, (istart, bu))| {
+        let mut weights = Vec::new();
+        for (point, (jstart, bv)) in row.iter_mut().zip(&basis_v) {
+            weights.clear();
+            let mut sumdiv = 0.0f32;
+            for (j, v) in (*jstart..).zip(bv) {
+                for (i, u) in (*istart..).zip(bu) {
+                    let Some(bp) = nu.bp.get(nu.pntsu * wrap(j, nu.pntsv) + wrap(i, nu.pntsu)) else { continue };
+                    let [x, y, z, w] = bp.vec;
+                    let weight = if is_rational { u * v * w } else { u * v };
+                    sumdiv += weight;
+                    weights.push((weight, [x, y, z]));
+                }
+            }
+            for &(weight, co) in &weights {
+                let weight = if is_rational { weight / sumdiv } else { weight };
+                if weight != 0.0 {
+                    *point = madd_v3_fl(*point, co, weight);
+                }
+            }
+        }
+    });
     points
 }
 
@@ -473,6 +660,32 @@ fn first_last_direction(nu: &Nurb, points: &mut [BevPoint]) {
 /// not valid has no points.
 #[must_use]
 pub fn bevel_lists_make(cu: &Curve) -> Vec<BevList> {
+    bevel_lists_make_ex(cu, false)
+}
+
+/// The lengths between a spline's points, from its list with the distances between all points.
+fn segments(nu: &Nurb, points: &[BevPoint], resolu: usize) -> Vec<(f32, i32)> {
+    let mut offsets = points.iter().skip(1).map(|p| p.offset);
+    let is_straight = |i: usize| {
+        nu.kind == CU_POLY
+            || matches!(nu.bezt.get(i..i + 2), Some([a, b]) if nu.kind == CU_BEZIER && a.h2 == HD_VECT && b.h1 == HD_VECT)
+    };
+    (0..nu.segments())
+        .map(|i| {
+            if is_straight(i) {
+                let len = offsets.next().unwrap_or(0.0);
+                return (len, i32::from(len > THRESHOLD));
+            }
+            let far = offsets.by_ref().take(resolu).filter(|&o| o > THRESHOLD);
+            far.fold((0.0, 0), |(len, count), o| (len + o, count + 1))
+        })
+        .collect()
+}
+
+/// [`bevel_lists_make`], with the resolution for rendering when that is asked for.
+#[must_use]
+pub fn bevel_lists_make_ex(cu: &Curve, for_render: bool) -> Vec<BevList> {
+    let by_length = cu.shape.factor_mappings.iter().any(|&m| m != CU_BEVFAC_MAP_RESOLU);
     let do_tilt = cu.flag & CU_3D != 0;
     let do_radius = cu.do_radius();
     let mut lists = Vec::with_capacity(cu.nurbs.len());
@@ -481,10 +694,10 @@ pub fn bevel_lists_make(cu: &Curve) -> Vec<BevList> {
     for nu in &cu.nurbs {
         let mut list = BevList { charidx: nu.charidx, ..Default::default() };
         if nu.is_valid_u() {
-            resolu = nu.resolu;
+            [resolu, _] = cu.resolution(nu, for_render);
             list.is_cyclic = nu.is_cyclic();
             // Lengths are only looked at in open splines, and then the last one decides.
-            by_offset = cu.bevel_by_length && !list.is_cyclic;
+            by_offset = by_length && !list.is_cyclic;
             match nu.kind {
                 CU_POLY => {
                     list.points = nu
@@ -525,6 +738,9 @@ pub fn bevel_lists_make(cu: &Curve) -> Vec<BevList> {
                     first_last_direction(nu, &mut list.points);
                 }
             }
+            if by_offset {
+                list.segments = segments(nu, &list.points, resolu);
+            }
         }
         lists.push(list);
     }
@@ -536,7 +752,14 @@ pub fn bevel_lists_make(cu: &Curve) -> Vec<BevList> {
         match list.points.as_mut_slice() {
             [] => {}
             [p] => p.quat = [1.0, 0.0, 0.0, 0.0],
-            [a, b] => make_segment_3d(a, b),
+            [a, b] => {
+                if cu.flag & CU_3D == 0 {
+                    let [x, y] = [b.vec[0] - a.vec[0], b.vec[1] - a.vec[1]];
+                    let side = calc_bevel_sin_cos([x, y], [-x, -y]);
+                    ([a.sina, a.cosa], [b.sina, b.cosa]) = (side, side);
+                }
+                make_segment_3d(a, b);
+            }
             _ if cu.flag & CU_3D == 0 => make_list_2d(list),
             _ => make_list_3d(list, (resolu as f32 * cu.twist_smooth) as i32, cu.twist_mode),
         }
@@ -550,7 +773,6 @@ fn remove_doubles(list: &mut BevList, resolu: usize, by_offset: bool) {
     if n == 0 {
         return;
     }
-    const THRESHOLD: f32 = 0.00001;
     let threshold = THRESHOLD / resolu as f32;
     let same = |a: &BevPoint, b: &BevPoint| {
         if by_offset { b.offset.abs() < THRESHOLD } else { compare(a.vec, b.vec, threshold) }
@@ -596,7 +818,7 @@ fn sort_polygons(lists: &mut [BevList], flat: bool) {
         let inp = (p1[0] - p0[0]) * (p0[1] - p2[1]) + (p0[1] - p1[1]) * (p0[0] - p2[0]);
         sort.push(Sort { list: i, left: p1[0], dir: inp > 0.0 });
     }
-    blenlib::sort::qsort_r(&mut sort, &mut |a, b| a.left.partial_cmp(&b.left).unwrap_or(std::cmp::Ordering::Equal));
+    blenlib::sort::qsort(&mut sort, &mut |a, b| a.left.partial_cmp(&b.left).unwrap_or(std::cmp::Ordering::Equal));
     for a in 1..sort.len() {
         let (before, rest) = sort.split_at(a);
         let Some(this) = rest.first().and_then(|s| lists.get(s.list)) else { continue };
@@ -614,6 +836,7 @@ fn sort_polygons(lists: &mut [BevList], flat: bool) {
         for s in &sort {
             if let Some(list) = lists.get_mut(s.list).filter(|l| l.hole == s.dir) {
                 list.points.reverse();
+                list.reversed = true;
             }
         }
     }
@@ -808,11 +1031,47 @@ fn make_list_3d(list: &mut BevList, smooth_iter: i32, twist_mode: i16) {
     }
 }
 
+/// `calc_bevel_sin_cos`: the sideways direction between those to a point from the ones beside it.
+fn calc_bevel_sin_cos([x1, y1]: [f32; 2], [x2, y2]: [f32; 2]) -> [f32; 2] {
+    let length = |x: f32, y: f32| {
+        let len = (x * x + y * y).sqrt();
+        if len == 0.0 { 1.0 } else { len }
+    };
+    let (t01, t02) = (length(x1, y1), length(x2, y2));
+    let (x1, y1, x2, y2) = (x1 / t01, y1 / t01, x2 / t02, y2 / t02);
+    let cos = x1 * x2 + y1 * y2;
+    let angle = if cos.abs() >= 1.0 { std::f32::consts::FRAC_PI_2 } else { safe_acosf(cos) / 2.0 };
+    let sin = angle.sin();
+    let sin = if sin == 0.0 { 1.0 } else { sin };
+    let (x3, y3) = (x1 - x2, y1 - y2);
+    let (x3, y3) = if x3 == 0.0 && y3 == 0.0 {
+        (y1, -x1)
+    } else {
+        let len = (x3 * x3 + y3 * y3).sqrt();
+        (x3 / len, y3 / len)
+    };
+    [-y3 / sin, x3 / sin]
+}
+
 /// `make_bevel_list_2D`.
 fn make_list_2d(list: &mut BevList) {
     for [a, b, c] in list.around() {
-        let dir = bisect_v3(list.at(a).vec, list.at(b).vec, list.at(c).vec);
-        list.set(b, |p| p.dir = dir);
+        let [before, at, after] = [a, b, c].map(|i| list.at(i).vec);
+        let to = |p: Float3| [at[0] - p[0], at[1] - p[1]];
+        let side = calc_bevel_sin_cos(to(before), to(after));
+        let dir = bisect_v3(before, at, after);
+        list.set(b, |p| {
+            [p.sina, p.cosa] = side;
+            p.dir = dir;
+        });
+    }
+    if !list.is_cyclic {
+        for i in [0, list.points.len().saturating_sub(1)] {
+            list.set(i, |p| {
+                let angle = p.dir[0].atan2(p.dir[1]) - std::f32::consts::FRAC_PI_2;
+                (p.sina, p.cosa) = (angle.sin(), angle.cos());
+            });
+        }
     }
     list.points.iter_mut().for_each(|p| p.quat = along(p.dir));
 }

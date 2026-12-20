@@ -630,6 +630,30 @@ pub const CU_FILL_CAPS: i32 = 1 << 14;
 /// map taper object to beveled area
 pub const CU_MAP_TAPER: i32 = 1 << 15;
 
+// `eCurveBevfacMapping`.
+pub const CU_BEVFAC_MAP_RESOLU: i8 = 0;
+pub const CU_BEVFAC_MAP_SEGMENT: i8 = 1;
+pub const CU_BEVFAC_MAP_SPLINE: i8 = 2;
+
+// `eCurveBevelMode`.
+pub const CU_BEV_MODE_ROUND: i8 = 0;
+pub const CU_BEV_MODE_OBJECT: i8 = 1;
+pub const CU_BEV_MODE_CURVE_PROFILE: i8 = 2;
+
+// `eCurveTaperRadiusMode`.
+pub const CU_TAPER_RADIUS_OVERRIDE: i8 = 0;
+pub const CU_TAPER_RADIUS_MULTIPLY: i8 = 1;
+pub const CU_TAPER_RADIUS_ADD: i8 = 2;
+
+// `CurveFillSolverType`, `CurveFillRuleType`.
+pub const CU_FILL_SOLVER_SWEEP_LINE: i8 = 0;
+pub const CU_FILL_SOLVER_CDT: i8 = 1;
+pub const CU_FILL_RULE_EVEN_ODD: i8 = 0;
+pub const CU_FILL_RULE_NONZERO: i8 = 1;
+
+/// `Nurb.flag`: shaded smoothly.
+pub const CU_SMOOTH: i16 = 1 << 0;
+
 // `eCurveTwistMode`.
 /// not used yet
 pub const CU_TWIST_Z_UP: i16 = 0;
