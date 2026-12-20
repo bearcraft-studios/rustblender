@@ -7,9 +7,11 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+mod common;
+
+use common::{DEPTH, ITEMS, MOST, context, esc, load, value};
 use rna::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::mem::offset_of;
 use std::time::Instant;
 
 /// A path from an ID to its data leads back to the same data.
@@ -88,24 +90,19 @@ fn values_are_written() {
 /// For each file: values that differ, and values behind callbacks that aren't ported with those
 /// inside of them. They only go down.
 ///
-/// In the first, what differs is what the original sets while it loads a file, not what is in the
-/// file: the users of IDs and whether they have an extra one (65), whether a collection of a view
-/// layer shows (2), and that updates of extensions were not looked for (1).
+/// In the first, what differs is what the original sets while it loads a file, or what lives in
+/// programs we don't have, not what is in the file: the users of IDs and whether they have an extra
+/// one (64), whether a collection of a view layer shows (2), that updates of extensions were not
+/// looked for (1), the editor of an area (7: the original clears `butspacetype` when it reads an
+/// area, our loader does not yet), the colour space of the sequencer by its interop ID (1), and
+/// the menus that hold the render engine of an add-on, the studio lights and the colour spaces
+/// found in the files of the program (7).
 const KNOWN: &[(&str, usize, usize)] =
-    &[("v503_scene", 0, 0), ("v503_everything", 0, 0), ("v500_scene", 0, 0), ("v405_scene", 0, 0)];
+    &[("v503_scene", 83, 4077), ("v503_everything", 276, 33120), ("v500_scene", 117, 4431), ("v405_scene", 104, 6049)];
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
-const UI_ANSWERS: usize = 0;
-
-const ITEMS: usize = 4;
-const DEPTH: usize = 8;
-/// How many items of a collection are looked through for types not seen among the first.
-const MOST: usize = 2000;
-
-fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
-}
+const UI_ANSWERS: usize = 3128;
 
 struct Walk<'a> {
     rna: &'a Rna<'a>,
@@ -130,33 +127,6 @@ impl Walk<'_> {
             && p.dna()
                 .and_then(|d| self.rna.main()?.dna::<dna::ID>(d))
                 .is_ok_and(|i| i.flag & ID_FLAG_EMBEDDED_DATA == 0)
-    }
-
-    fn value(&self, ptr: &PointerRna, id: PropId) -> Res<String> {
-        let p = self.rna.brna.prop(id);
-        fn all<T>(array: bool, v: Vec<T>, one: impl Fn(T) -> String) -> String {
-            if array && v.len() > 64 {
-                return format!("{} values", v.len());
-            }
-            v.into_iter().map(one).collect::<Vec<_>>().join(",")
-        }
-        Ok(match p.type_ {
-            PROP_BOOLEAN => all(p.is_array(), self.rna.boolean_get_array(ptr, id)?, |v| i32::from(v).to_string()),
-            PROP_INT => all(p.is_array(), self.rna.int_get_array(ptr, id)?, |v| v.to_string()),
-            PROP_FLOAT => all(p.is_array(), self.rna.float_get_array(ptr, id)?, |v| format!("{:08x}", v.to_bits())),
-            PROP_STRING => esc(&self.rna.string_get(ptr, id)?),
-            _ => {
-                let items = self.rna.enum_items(ptr, id)?;
-                let v = self.rna.enum_get(ptr, id)?;
-                if p.flag & PROP_ENUM_FLAG != 0 {
-                    let mut on = enum_bitflag_identifiers(&items, v);
-                    on.sort_unstable();
-                    on.join(",")
-                } else {
-                    enum_from_value(&items, v).map_or(String::new(), |i| items[i].identifier.to_string())
-                }
-            }
-        })
     }
 
     /// The items an enum has now, when they aren't those of its definition.
@@ -250,7 +220,7 @@ impl Walk<'_> {
                         }
                     }
                 }
-                _ => self.out.push((here, self.value(data, id), Some(id))),
+                _ => self.out.push((here, value(self.rna, data, id), Some(id))),
             }
         }
     }
@@ -278,40 +248,10 @@ struct Tally {
     seams: usize,
 }
 
-/// What is active in the first window, as in the original without a screen.
-fn context(rna: &Rna) -> ContextPointers {
-    let main = rna.main().unwrap();
-    let mut c = ContextPointers { window_manager: main.ids(*b"WM").first().copied(), ..ContextPointers::default() };
-    let at = |p: DataPtr, offset: usize| main.follow(p.offset(offset)).unwrap();
-    c.window = c.window_manager.and_then(|w| at(w, offset_of!(dna::wmWindowManager, windows)));
-    let Some(window) = c.window else { return c };
-    c.scene = at(window, offset_of!(dna::wmWindow, scene));
-    c.screen = at(window, offset_of!(dna::wmWindow, screen));
-    let wanted = dna::str_of(&main.dna::<dna::wmWindow>(window).unwrap().view_layer_name).into_owned();
-    let mut layer = c.scene.and_then(|s| at(s, offset_of!(dna::Scene, view_layers)));
-    c.view_layer = layer;
-    while let Some(l) = layer {
-        if dna::str_of(&main.dna::<dna::ViewLayer>(l).unwrap().name) == wanted {
-            c.view_layer = Some(l);
-        }
-        layer = at(l, 0);
-    }
-    let base = c.view_layer.and_then(|l| at(l, offset_of!(dna::ViewLayer, basact)));
-    c.object = base.and_then(|b| at(b, offset_of!(dna::Base, object)));
-    c
-}
-
 /// Reads everything in a file and compares it; the counts of what differs and what isn't read.
 fn compare(name: &str, tally: &mut HashMap<PropId, Tally>) -> (usize, usize, Vec<String>) {
     let of_crate = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let here = of_crate.join(format!("tests/data/{name}.blend"));
-    let blend = if here.exists() { here } else { of_crate.join(format!("../../tests/data/{name}.blend")) };
-    let file = blenloader::BlendFile::open(&blend).unwrap();
-    let (blocks, _) = blenloader::upgrade::upgraded_blocks(&file).unwrap();
-    let mut main = blenloader::bmain::Main::new(file.header.version, file.subversion(), blocks);
-    blenloader::versioning::read_legacy_data(&mut main);
-    blenloader::versioning::do_versions(&mut main);
-    let data = FileData::new(&main.into_blocks());
+    let data = load(name);
     let t = Instant::now();
     let mut rna = Rna::new(makesrna::blender_rna(), &data);
     rna.context = Some(context(&rna));
