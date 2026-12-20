@@ -369,6 +369,7 @@ pub fn run(path: &Path, args: &Args) -> Result<(), String> {
         let frame = frame_settings(&view, &scene, false, w, h);
         renderer.render(&gpu, &gpu_scene, &frame, &target.view, w, h);
         wait_idle(&gpu)?;
+        renderer.is_navigating = true;
         let mut frames = Vec::new();
         for _ in 0..30 {
             let t = Instant::now();

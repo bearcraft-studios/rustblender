@@ -6,6 +6,7 @@
 // overlay (line geometry in four levels); this draws the same plane procedurally per pixel with
 // the original's colours (theme grid, emphasis and axis colours) and its three fades (edge of
 // grid, steep viewing angles, towards the far clip).
+#include "gpu_shader_compat.wgsl"
 
 struct GridData {
     inv_view_proj: mat4x4<f32>,
@@ -21,21 +22,19 @@ struct GridData {
     params: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> g: GridData;
-
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) ndc: vec2<f32>,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
+fn grid_vert(@builtin(vertex_index) i: u32) -> VsOut {
     // One triangle covering the screen.
     let x = f32((i << 1u) & 2u);
     let y = f32(i & 2u);
     var out: VsOut;
     out.ndc = vec2<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0);
-    out.pos = vec4<f32>(out.ndc, 0.0, 1.0);
+    out.pos = clip_position(vec4<f32>(out.ndc, 0.0, 1.0));
     return out;
 }
 
@@ -51,8 +50,8 @@ struct FsOut {
 };
 
 @fragment
-fn fs_main(in: VsOut) -> FsOut {
-    let near = g.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
+fn grid_frag(in: VsOut) -> FsOut {
+    let near = g.inv_view_proj * vec4<f32>(in.ndc, -1.0, 1.0);
     let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let a = near.xyz / near.w;
     let b = far.xyz / far.w;
@@ -113,6 +112,6 @@ fn fs_main(in: VsOut) -> FsOut {
     }
     var out: FsOut;
     out.color = color;
-    out.depth = clamp(clip.z / clip.w, 0.0, 1.0);
+    out.depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
     return out;
 }

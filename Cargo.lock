@@ -238,11 +238,15 @@ dependencies = [
  "blendercraft-blenkernel",
  "blendercraft-blenlib",
  "blendercraft-blenloader",
+ "blendercraft-gpu",
  "bytemuck",
+ "env_logger",
+ "flate2",
  "log",
  "naga",
- "pollster",
+ "png",
  "rayon",
+ "serde_json",
  "wgpu",
 ]
 

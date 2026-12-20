@@ -2,143 +2,32 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The GPU side: the device, the scene's meshes on the GPU, and the three passes of a frame
-//! (solid shading, floor grid, outlines and output).
+//! What the program draws a 3D view with: a file's scene on the GPU ([`GpuScene`]) and a
+//! [`Renderer`] that runs the engines over it (the job of the original's `draw_context.cc`).
 
-use crate::extract::{MeshBatch, Vertex, extract};
-use crate::pipeline_cache::DiskPipelineCache;
-use crate::studiolight::{self, StudioLight};
+use crate::engines::overlay::{self, Overlays};
+use crate::engines::workbench::workbench_materials::{MaterialImage, MaterialTexture};
+use crate::engines::workbench::workbench_state::shading_flag;
+use crate::engines::workbench::{
+    self, CameraDof, ColorType, DrawInput, Instance, SceneDisplay, ViewShading, ViewportTextures, WorkbenchScene,
+};
+use crate::intern::draw_cache_extract::{self, MeshBatchCache, MeshBatchRequest, add_edges, mesh_caches};
+use crate::intern::draw_context::{ObjectRef, draw_type};
+use crate::intern::draw_curves::{CurveShape, CurvesData, CurvesEvalCache, OB_CURVES};
+use crate::intern::draw_pointcloud::{OB_POINTCLOUD, PointCloudBatchCache, PointCloudData};
 use crate::theme;
-use blenkernel::material::MaterialDisplay;
-use blenkernel::view3d::{Shading, color_type, lighting, shading_flag};
-use blenkernel::{DisplayScene, Mesh};
+use blenkernel::DisplayScene;
+use blenkernel::view3d::{Shading, find_view3d};
 use blenlib::Float4x4;
 use blenloader::BlendFile;
-use bytemuck::{Pod, Zeroable};
+use gpu::Context;
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
-use wgpu::util::DeviceExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-/// The GPU device.
-pub struct Gpu {
-    pub instance: wgpu::Instance,
-    pub adapter: wgpu::Adapter,
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    /// Compiled pipelines kept on disk between starts (Vulkan only), when a folder was given.
-    pub pipeline_cache: Option<DiskPipelineCache>,
-    /// How long bringing the device up took.
-    pub start: GpuStartTimings,
-}
-
-/// The steps of bringing a GPU device up.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct GpuStartTimings {
-    pub instance: Duration,
-    pub adapter: Duration,
-    pub device: Duration,
-    /// Loading the pipeline cache from disk.
-    pub cache: Duration,
-}
-
-impl Gpu {
-    /// A device with no window (tests, captures, benchmarks). `WGPU_BACKEND` picks backends;
-    /// otherwise one backend is brought up at a time, in order of preference, so start-up pays
-    /// for one driver, not every driver on the machine.
-    pub fn headless() -> Result<Gpu, String> {
-        Gpu::headless_cached(None)
-    }
-
-    /// As [`Gpu::headless`], with compiled pipelines cached in `cache_dir` between starts.
-    pub fn headless_cached(cache_dir: Option<&Path>) -> Result<Gpu, String> {
-        let t = Instant::now();
-        if std::env::var_os("WGPU_BACKEND").is_some() {
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-            return Gpu::create(instance, None, cache_dir, t.elapsed());
-        }
-        let mut last = String::from("no GPU backend");
-        for backends in [wgpu::Backends::VULKAN, wgpu::Backends::METAL, wgpu::Backends::DX12, wgpu::Backends::GL] {
-            let t = Instant::now();
-            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-            desc.backends = backends;
-            let instance = wgpu::Instance::new(desc);
-            match Gpu::create(instance, None, cache_dir, t.elapsed()) {
-                Ok(gpu) => return Ok(gpu),
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
-    }
-
-    /// A device that can draw into `surface`, made from `instance`.
-    pub fn for_surface(instance: wgpu::Instance, surface: &wgpu::Surface<'_>) -> Result<Gpu, String> {
-        Gpu::create(instance, Some(surface), None, Duration::ZERO)
-    }
-
-    /// As [`Gpu::for_surface`], with compiled pipelines cached in `cache_dir` between starts.
-    pub fn for_surface_cached(
-        instance: wgpu::Instance,
-        surface: &wgpu::Surface<'_>,
-        cache_dir: Option<&Path>,
-    ) -> Result<Gpu, String> {
-        Gpu::create(instance, Some(surface), cache_dir, Duration::ZERO)
-    }
-
-    fn create(
-        instance: wgpu::Instance,
-        surface: Option<&wgpu::Surface<'_>>,
-        cache_dir: Option<&Path>,
-        instance_time: Duration,
-    ) -> Result<Gpu, String> {
-        let t = Instant::now();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: surface,
-            apply_limit_buckets: false,
-        }))
-        .map_err(|e| format!("no GPU: {e}"))?;
-        let adapter_time = t.elapsed();
-        let info = adapter.get_info();
-        log::info!("GPU: {} ({:?}), driver {} {}", info.name, info.backend, info.driver, info.driver_info);
-        let t = Instant::now();
-        let wanted = if cache_dir.is_some() { wgpu::Features::PIPELINE_CACHE } else { wgpu::Features::empty() };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("blendercraft"),
-            required_features: adapter.features() & wanted,
-            required_limits: adapter.limits(),
-            memory_hints: wgpu::MemoryHints::Performance,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("the GPU's device: {e}"))?;
-        device.on_uncaptured_error(std::sync::Arc::new(|e| log::error!("GPU error: {e}")));
-        let device_time = t.elapsed();
-        let t = Instant::now();
-        let pipeline_cache = cache_dir.and_then(|dir| DiskPipelineCache::load(&device, &info, dir));
-        let start =
-            GpuStartTimings { instance: instance_time, adapter: adapter_time, device: device_time, cache: t.elapsed() };
-        Ok(Gpu { instance, adapter, device, queue, pipeline_cache, start })
-    }
-
-    #[must_use]
-    pub fn describe(&self) -> String {
-        let i = self.adapter.get_info();
-        format!("{} ({:?})", i.name, i.backend)
-    }
-
-    /// Saves newly compiled pipelines to the cache on disk (a no-op without a cache).
-    pub fn save_pipeline_cache(&self) {
-        if let Some(c) = &self.pipeline_cache
-            && let Err(e) = c.save()
-        {
-            log::warn!("could not save the pipeline cache: {e}");
-        }
-    }
-}
+pub use gpu::{Gpu, GpuStartTimings, Offscreen, wait_idle};
 
 /// A headless GPU device and renderer brought up on another thread, so the driver's start-up and
 /// the pipelines' compiling overlap with opening the file (the original starts its GPU context
@@ -164,18 +53,6 @@ impl GpuStart {
     }
 }
 
-struct GpuMesh {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    ranges: Vec<Range<u32>>,
-}
-
-struct DrawItem {
-    mesh: u32,
-    world: Float4x4,
-    materials: Vec<MaterialDisplay>,
-}
-
 /// Timings and sizes of putting a scene on the GPU.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SceneStats {
@@ -190,62 +67,42 @@ pub struct SceneStats {
     pub upload: Duration,
 }
 
-/// The scene's meshes and objects on the GPU.
+/// The scene's objects, with their meshes and images on the GPU.
+#[derive(Debug)]
 pub struct GpuScene {
-    meshes: HashMap<u32, GpuMesh>,
-    items: Vec<DrawItem>,
-    object_flags: wgpu::Buffer,
+    pub objects: Vec<ObjectRef>,
+    meshes: HashMap<u32, MeshBatchCache>,
+    pointclouds: HashMap<u32, PointCloudBatchCache>,
+    curves: HashMap<u32, CurvesEvalCache>,
+    /// What curves are drawn as (the render settings' "curves shape type").
+    pub curve_shape: CurveShape,
+    textures: HashMap<u32, MaterialTexture>,
+    /// The solid mode settings of the scene and of the file's 3D view.
+    pub display: SceneDisplay,
+    pub view_shading: ViewShading,
+    /// Depth of field of the scene's camera.
+    pub camera_dof: Option<CameraDof>,
+    pub film_transparent: bool,
+    /// Different for every state of every scene.
+    update: u64,
     pub stats: SceneStats,
 }
 
-impl GpuScene {
-    /// Reads, extracts (in parallel) and uploads every mesh the scene shows.
-    pub fn build(gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<GpuScene, String> {
-        let (batches, mut stats) = extract_scene(file, scene);
-        let t = Instant::now();
-        let mut meshes = HashMap::new();
-        for (block, batch) in batches {
-            if batch.indices.is_empty() {
-                continue;
-            }
-            let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh vertices"),
-                contents: bytemuck::cast_slice(&batch.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let indices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mesh indices"),
-                contents: bytemuck::cast_slice(&batch.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-            meshes.insert(block, GpuMesh { vertices, indices, ranges: batch.material_ranges });
-        }
-        let mut items = Vec::new();
-        let mut flags = Vec::new();
-        for o in scene.mesh_objects() {
-            let Some(mesh) = o.data.filter(|m| meshes.contains_key(m)) else { continue };
-            items.push(DrawItem { mesh, world: o.world, materials: o.materials.clone() });
-            flags.push(u32::from(o.selected) | (u32::from(o.active) << 1));
-        }
-        if flags.is_empty() {
-            flags.push(0);
-        }
-        let object_flags = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("object flags"),
-            contents: bytemuck::cast_slice(&flags),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        stats.objects = items.len();
-        stats.upload = t.elapsed();
-        Ok(GpuScene { meshes, items, object_flags, stats })
-    }
+static NEXT_UPDATE: AtomicU64 = AtomicU64::new(1);
+
+fn next_update() -> u64 {
+    NEXT_UPDATE.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Reads and extracts every distinct mesh of the scene, in parallel. CPU only.
-#[must_use]
-pub fn extract_scene(file: &BlendFile, scene: &DisplayScene) -> (Vec<(u32, MeshBatch)>, SceneStats) {
-    let blocks = scene.meshes();
-    // Slots per mesh: the largest slot count of the objects using it.
+/// What of their meshes the objects need, drawn with any of `shadings`.
+fn mesh_requests(scene: &DisplayScene, shadings: &[&ViewShading]) -> Vec<(u32, MeshBatchRequest)> {
+    let any = |f: &dyn Fn(&ViewShading) -> bool| shadings.iter().any(|s| f(s));
+    let request = MeshBatchRequest {
+        materials: 1,
+        color: any(&|s| s.color_type == ColorType::Vertex),
+        uv: any(&|s| s.color_type == ColorType::Texture),
+        edge_detection: any(&|s| s.flag & shading_flag::SHADOW != 0),
+    };
     let mut slots: HashMap<u32, usize> = HashMap::new();
     for o in scene.mesh_objects() {
         if let Some(m) = o.data {
@@ -253,35 +110,179 @@ pub fn extract_scene(file: &BlendFile, scene: &DisplayScene) -> (Vec<(u32, MeshB
             *s = (*s).max(o.materials.len());
         }
     }
-    let t0 = Instant::now();
-    let read: Vec<(u32, Mesh<'_>)> = blocks
-        .par_iter()
-        .filter_map(|&b| {
-            let block = file.block(b)?;
-            match Mesh::read(block) {
-                Ok(m) => Some((b, m)),
-                Err(e) => {
-                    log::warn!("{e}");
-                    None
-                }
+    scene
+        .meshes()
+        .into_iter()
+        .map(|m| (m, MeshBatchRequest { materials: slots.get(&m).copied().unwrap_or(1), ..request }))
+        .collect()
+}
+
+impl GpuScene {
+    /// Reads, extracts (in parallel) and uploads what the scene shows, for the shading of the
+    /// file's 3D view and of its renders.
+    pub fn build(gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<GpuScene, String> {
+        let scene_struct = scene.scene.and_then(|s| file.block(s)).and_then(|b| b.first());
+        let display =
+            scene_struct.as_ref().and_then(|s| s.sub("display")).map(|d| SceneDisplay::read(&d)).unwrap_or_default();
+        let view_shading = find_view3d(file)
+            .and_then(|(v3d, ..)| v3d.sub("shading"))
+            .map(|s| ViewShading::read(&s))
+            .unwrap_or_default();
+        // The render settings' "transparent film" (`R_ALPHAPREMUL`).
+        const ALPHA_PREMUL: i64 = 1;
+        let render = scene_struct.as_ref().and_then(|s| s.sub("r"));
+        let alphamode = render.as_ref().and_then(|r| r.int("alphamode"));
+        let hair_type = render.as_ref().and_then(|r| r.int("hair_type"));
+        let camera_dof = scene.camera.and_then(|(world, data)| {
+            CameraDof::read(file, data?, &world, &|ob| scene.object_world(Some(ob)).map(|(w, _)| w))
+        });
+        let mut s = GpuScene {
+            objects: scene.objects.par_iter().map(|o| ObjectRef::read(file, o)).collect(),
+            meshes: HashMap::new(),
+            pointclouds: HashMap::new(),
+            curves: HashMap::new(),
+            curve_shape: CurveShape::from_dna(hair_type.unwrap_or(0)),
+            textures: HashMap::new(),
+            display,
+            view_shading,
+            camera_dof,
+            film_transparent: alphamode == Some(ALPHA_PREMUL),
+            update: next_update(),
+            stats: SceneStats::default(),
+        };
+        for ob in &s.objects {
+            if let Some(data) = ob.data.filter(|d| ob.ob_type == OB_POINTCLOUD && !s.pointclouds.contains_key(d))
+                && let Some(points) = PointCloudData::read(file, data)
+            {
+                s.pointclouds.insert(data, points.upload(&gpu.device));
             }
-        })
-        .collect();
-    let read_time = t0.elapsed();
-    let t1 = Instant::now();
-    let batches: Vec<(u32, MeshBatch)> =
-        read.par_iter().map(|(b, m)| (*b, extract(m, slots.get(b).copied().unwrap_or(1)))).collect();
-    let extract_time = t1.elapsed();
+            if let Some(data) = ob.data.filter(|d| ob.ob_type == OB_CURVES && !s.curves.contains_key(d))
+                && let Some(curves) = CurvesData::read(file, data)
+            {
+                s.curves.insert(data, curves.upload(&gpu.device));
+            }
+        }
+        let shadings = [s.display.shading.clone(), s.view_shading.clone()];
+        s.ensure(gpu, file, scene, &shadings.each_ref())?;
+        Ok(s)
+    }
+
+    /// Extracts what drawing with `shadings` needs and is not there yet: colours, UVs and images,
+    /// the edges shadows are cast from. Call it when the shading of a view changes.
+    pub fn ensure(
+        &mut self,
+        gpu: &Gpu,
+        file: &BlendFile,
+        scene: &DisplayScene,
+        shadings: &[&ViewShading],
+    ) -> Result<(), String> {
+        let missing: Vec<(u32, MeshBatchRequest)> = mesh_requests(scene, shadings)
+            .into_iter()
+            .filter_map(|(m, r)| match self.meshes.get(&m) {
+                Some(c) if c.request.covers(r) => None,
+                Some(c) => Some((m, c.request.union(r))),
+                None => Some((m, r)),
+            })
+            .collect();
+        // Shadows turned on: meshes that only lack edges keep the buffers they have.
+        let (edges, missing): (Vec<_>, Vec<_>) = missing.into_iter().partition(|(m, r)| {
+            self.meshes.get(m).is_some_and(|c| MeshBatchRequest { edge_detection: true, ..c.request } == *r)
+        });
+        if !edges.is_empty() {
+            let mut caches: Vec<_> = edges.iter().filter_map(|(m, _)| self.meshes.remove_entry(m)).collect();
+            let stats = add_edges(&gpu.device, file, &mut caches)?;
+            self.meshes.extend(caches);
+            self.stats.extract += stats.extract;
+            self.stats.upload += stats.upload;
+            self.update = next_update();
+        }
+        if !missing.is_empty() {
+            let (caches, stats) = mesh_caches(&gpu.device, file, &missing)?;
+            self.meshes.extend(caches);
+            self.stats.read += stats.read;
+            self.stats.extract += stats.extract;
+            self.stats.upload += stats.upload;
+            self.update = next_update();
+        }
+        if shadings.iter().any(|s| s.color_type == ColorType::Texture) {
+            self.load_textures(gpu, file);
+        }
+        for ob in &mut self.objects {
+            ob.bounds = ob.data.and_then(|d| match self.meshes.get(&d) {
+                Some(m) => m.bounds,
+                None => match self.pointclouds.get(&d) {
+                    Some(p) => p.bounds,
+                    None => self.curves.get(&d).and_then(|c| c.bounds),
+                },
+            });
+        }
+        self.stats.meshes = self.meshes.len();
+        self.stats.objects =
+            self.objects.iter().filter(|o| o.data.is_some_and(|d| self.meshes.contains_key(&d))).count();
+        self.stats.vertices = self.meshes.values().map(|m| m.vertices).sum();
+        self.stats.triangles = self.meshes.values().map(|m| m.triangles).sum();
+        Ok(())
+    }
+
+    /// The images of all materials the objects use.
+    fn load_textures(&mut self, gpu: &Gpu, file: &BlendFile) {
+        let mut wanted: Vec<u32> =
+            self.objects.iter().flat_map(|o| o.material_blocks.iter().flatten().copied()).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        wanted.retain(|m| !self.textures.contains_key(m));
+        let images: Vec<(u32, MaterialImage)> =
+            wanted.par_iter().filter_map(|m| Some((*m, MaterialImage::read(file, *m)?))).collect();
+        if images.is_empty() {
+            return;
+        }
+        let mut uploaded: HashMap<u64, MaterialTexture> = HashMap::new();
+        for (material, image) in images {
+            let mut t = uploaded.entry(image.key()).or_insert_with(|| image.upload(&gpu.device, &gpu.queue)).clone();
+            t.sampler = image.sampler;
+            self.textures.insert(material, t);
+        }
+        self.update = next_update();
+    }
+
+    /// What the engines go through.
+    #[must_use]
+    pub fn workbench(&self) -> WorkbenchScene<'_> {
+        WorkbenchScene {
+            objects: &self.objects,
+            meshes: &self.meshes,
+            pointclouds: &self.pointclouds,
+            curves: &self.curves,
+            curve_shape: self.curve_shape,
+            textures: &self.textures,
+        }
+    }
+
+    /// Changes whenever the scene does.
+    #[must_use]
+    pub fn update(&self) -> u64 {
+        self.update
+    }
+}
+
+/// Reads and extracts every distinct mesh of the scene, in parallel, on the CPU only (for
+/// timings): each mesh's block and number of triangles.
+#[must_use]
+pub fn extract_scene(file: &BlendFile, scene: &DisplayScene) -> (Vec<(u32, usize)>, SceneStats) {
+    let t0 = std::time::Instant::now();
+    let read = draw_cache_extract::read_meshes(file, &mesh_requests(scene, &[]));
+    let t1 = std::time::Instant::now();
+    let batches = draw_cache_extract::extract_meshes(file, &read);
     let stats = SceneStats {
         meshes: batches.len(),
         objects: 0,
-        vertices: batches.iter().map(|(_, b)| b.vertices.len()).sum(),
-        triangles: batches.iter().map(|(_, b)| b.indices.len() / 3).sum(),
-        read: read_time,
-        extract: extract_time,
+        vertices: batches.iter().map(|(.., b)| b.pos.len()).sum(),
+        triangles: batches.iter().map(|(.., b)| b.tris.indices.len() / 3).sum(),
+        read: t1 - t0,
+        extract: t1.elapsed(),
         upload: Duration::ZERO,
     };
-    (batches, stats)
+    (batches.iter().map(|(b, _, d)| (*b, d.tris.indices.len() / 3)).collect(), stats)
 }
 
 /// What to draw a frame with.
@@ -294,7 +295,8 @@ pub struct FrameSettings {
     pub is_persp: bool,
     pub clip_end: f32,
     pub shading: Shading,
-    /// Grid and selection outline (the viewport); off for a render through the camera.
+    /// Grid and selection outline (the viewport); off for a render through the camera, which is
+    /// drawn with the scene's display settings and all its samples.
     pub overlays: bool,
     /// Background, linear RGB.
     pub background: [f32; 3],
@@ -309,140 +311,57 @@ impl FrameSettings {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct LightGpu {
-    direction: [f32; 4],
-    specular_color: [f32; 4],
-    diffuse_color_wrap: [f32; 4],
+/// The view's shading as the frame has it; what `Shading` does not carry comes from the file's
+/// view. Until there is EEVEE and the wireframe overlay, those modes are drawn solid.
+#[must_use]
+pub fn merged_shading(base: &ViewShading, s: &Shading) -> ViewShading {
+    ViewShading {
+        shading_type: draw_type::SOLID,
+        light: s.light,
+        color_type: ColorType::from_dna(s.color_type),
+        flag: s.flag,
+        single_color: s.single_color,
+        background_type: s.background_type,
+        background_color: s.background_color,
+        object_outline_color: s.object_outline_color,
+        studio_light: s.studio_light.clone(),
+        studiolight_rot_z: s.studiolight_rot_z,
+        ..base.clone()
+    }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct WorldGpu {
-    lights: [LightGpu; 4],
-    ambient_color: [f32; 4],
-    flags: [u32; 4],
+/// The state of one view: each keeps its engine, its textures and the samples it has gathered.
+#[derive(Debug)]
+struct Viewport {
+    workbench: Instance,
+    textures: ViewportTextures,
+    overlays: Overlays,
+    /// Frames since it was last drawn.
+    age: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct DrawGpu {
-    mvp: [[f32; 4]; 4],
-    model_view: [[f32; 4]; 4],
-    normal: [[f32; 4]; 3],
-    color: [f32; 4],
-    material: [f32; 4],
-    ids: [u32; 4],
-}
+/// Frames a view that is not drawn any more keeps its textures for.
+const VIEWPORT_KEEP: u32 = 240;
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct GridGpu {
-    inv_view_proj: [[f32; 4]; 4],
-    view_proj: [[f32; 4]; 4],
-    eye: [f32; 4],
-    grid: [f32; 4],
-    emphasis: [f32; 4],
-    axis_x: [f32; 4],
-    axis_y: [f32; 4],
-    params: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CompositeGpu {
-    outline: [f32; 4],
-    active: [f32; 4],
-    selected: [f32; 4],
-    flags: [u32; 4],
-}
-
-/// Uniforms for each draw sit this far apart (the dynamic offset alignment).
-const DRAW_STRIDE: u64 = 256;
-
-const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const ID_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-
-struct Targets {
-    size: (u32, u32),
-    color: wgpu::TextureView,
-    id: wgpu::TextureView,
-    depth: wgpu::TextureView,
-}
-
-/// The passes and their buffers.
+/// Draws scenes into views.
+#[derive(Debug)]
 pub struct Renderer {
-    solid: wgpu::RenderPipeline,
-    grid: wgpu::RenderPipeline,
-    composite: wgpu::RenderPipeline,
-    world_bgl: wgpu::BindGroupLayout,
-    draw_bgl: wgpu::BindGroupLayout,
-    grid_bgl: wgpu::BindGroupLayout,
-    composite_bgl: wgpu::BindGroupLayout,
-    draw_buffer: Option<(wgpu::Buffer, u64)>,
-    targets: Option<Targets>,
+    ctx: Context,
+    views: HashMap<u64, Viewport>,
     pub output_format: wgpu::TextureFormat,
+    /// The preferences' "viewport anti-aliasing" samples; 0 for none.
+    pub viewport_aa: i64,
+    /// Set while the view is being moved: one sample a frame.
+    pub is_navigating: bool,
+    /// Pixels per interface pixel.
+    pub pixelsize: f32,
+    needs_redraw: bool,
 }
 
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages, dynamic: bool, size: u64) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: dynamic,
-            min_binding_size: wgpu::BufferSize::new(size),
-        },
-        count: None,
-    }
-}
-
-fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    }
-}
-
-fn layout(device: &wgpu::Device, label: &str, bgls: &[&wgpu::BindGroupLayout]) -> wgpu::PipelineLayout {
-    let list: Vec<Option<&wgpu::BindGroupLayout>> = bgls.iter().map(|b| Some(*b)).collect();
-    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: &list,
-        immediate_size: 0,
-    })
-}
-
-fn mat(m: &Float4x4) -> [[f32; 4]; 4] {
-    m.0
-}
-
-fn quantize_unit(x: f32) -> f32 {
-    // `unit_float_to_uchar_clamp`, then back to 0..1 as the shader decodes it.
-    ((x.clamp(0.0, 1.0) * 255.0 + 0.5).floor()).min(255.0) / 255.0
-}
-
-/// The roughness and metallic the solid mode lights with. `Material::pack_data` stores
-/// sqrt(roughness) and metallic in 8 bits each; the opaque prepass then packs them into the
-/// alpha of a half-float buffer (`float_pair_encode`): roughness in 5 bits and metallic in 3,
-/// truncated. Reproduced here so highlights match.
-fn material_roughness_metallic(roughness: f32, metallic: f32) -> [f32; 2] {
-    let r8 = quantize_unit(roughness.max(0.0).sqrt());
-    let m8 = quantize_unit(metallic);
-    [(r8 * 31.0).trunc() / 31.0, (m8 * 7.0).trunc() / 7.0]
-}
-
-/// The pipeline compiled on a scoped thread (a panic there carries on here).
-fn join_pipeline(h: std::thread::ScopedJoinHandle<'_, wgpu::RenderPipeline>) -> wgpu::RenderPipeline {
-    h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+/// The shader sources of all engines.
+#[must_use]
+pub fn shader_source(name: &str) -> Option<&'static str> {
+    workbench::SOURCES.iter().chain(overlay::SOURCES).find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
 impl Renderer {
@@ -450,228 +369,28 @@ impl Renderer {
     /// transform's display encoding).
     #[must_use]
     pub fn new(gpu: &Gpu, output_format: wgpu::TextureFormat) -> Renderer {
-        let device = &gpu.device;
-        let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        let world_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("world"),
-            entries: &[uniform_entry(0, vf, false, size_of::<WorldGpu>() as u64)],
-        });
-        let draw_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("draw"),
-            entries: &[uniform_entry(0, vf, true, size_of::<DrawGpu>() as u64)],
-        });
-        let grid_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("grid"),
-            entries: &[uniform_entry(0, vf, false, size_of::<GridGpu>() as u64)],
-        });
-        let composite_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("composite"),
-            entries: &[
-                texture_entry(0, wgpu::TextureSampleType::Float { filterable: false }),
-                texture_entry(1, wgpu::TextureSampleType::Uint),
-                uniform_entry(2, wgpu::ShaderStages::FRAGMENT, false, size_of::<CompositeGpu>() as u64),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
-
-        let module = |label: &str, src: &str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            })
-        };
-        let vertex_layout = wgpu::VertexBufferLayout {
-            array_stride: size_of::<Vertex>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
-                wgpu::VertexAttribute { format: wgpu::VertexFormat::Snorm16x4, offset: 12, shader_location: 1 },
-            ],
-        };
-        let cache = gpu.pipeline_cache.as_ref().map(|c| &c.cache);
-        // The three pipelines compile on three threads: translating the shaders and the driver's
-        // compiler both take time at start-up.
-        let (solid, grid, composite) = std::thread::scope(|sc| {
-            let solid = sc.spawn(|| {
-                let solid_sm = module("workbench solid", include_str!("shaders/workbench_solid.wgsl"));
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("workbench solid"),
-                    layout: Some(&layout(device, "workbench solid", &[&world_bgl, &draw_bgl])),
-                    vertex: wgpu::VertexState {
-                        module: &solid_sm,
-                        entry_point: Some("vs_main"),
-                        compilation_options: Default::default(),
-                        buffers: &[Some(vertex_layout)],
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        front_face: wgpu::FrontFace::Ccw,
-                        cull_mode: None,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::Less),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &solid_sm,
-                        entry_point: Some("fs_main"),
-                        compilation_options: Default::default(),
-                        targets: &[
-                            Some(wgpu::ColorTargetState {
-                                format: COLOR_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            }),
-                            Some(wgpu::ColorTargetState {
-                                format: ID_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            }),
-                        ],
-                    }),
-                    multiview_mask: None,
-                    cache,
-                })
-            });
-            let grid = sc.spawn(|| {
-                let grid_sm = module("overlay grid", include_str!("shaders/overlay_grid.wgsl"));
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("overlay grid"),
-                    layout: Some(&layout(device, "overlay grid", &[&grid_bgl])),
-                    vertex: wgpu::VertexState {
-                        module: &grid_sm,
-                        entry_point: Some("vs_main"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(false),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &grid_sm,
-                        entry_point: Some("fs_main"),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: COLOR_FORMAT,
-                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::COLOR,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache,
-                })
-            });
-            let comp_sm = module("composite", include_str!("shaders/composite.wgsl"));
-            let composite = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("composite"),
-                layout: Some(&layout(device, "composite", &[&composite_bgl])),
-                vertex: wgpu::VertexState {
-                    module: &comp_sm,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &comp_sm,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: output_format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache,
-            });
-            (join_pipeline(solid), join_pipeline(grid), composite)
-        });
+        let ctx = Context::new(gpu, Box::new(shader_source));
+        Instance::warm(&ctx);
         Renderer {
-            solid,
-            grid,
-            composite,
-            world_bgl,
-            draw_bgl,
-            grid_bgl,
-            composite_bgl,
-            draw_buffer: None,
-            targets: None,
+            ctx,
+            views: HashMap::new(),
             output_format,
+            viewport_aa: 8,
+            is_navigating: false,
+            pixelsize: 1.0,
+            needs_redraw: false,
         }
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, w: u32, h: u32) {
-        if self.targets.as_ref().is_some_and(|t| t.size == (w, h)) {
-            return;
-        }
-        let make = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let rt = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let tb = wgpu::TextureUsages::TEXTURE_BINDING;
-        self.targets = Some(Targets {
-            size: (w, h),
-            color: make("color", COLOR_FORMAT, rt | tb),
-            id: make("object id", ID_FORMAT, rt | tb),
-            depth: make("depth", DEPTH_FORMAT, rt),
-        });
+    /// Whether the view drawn last gets better when drawn again: it still gathers samples.
+    #[must_use]
+    pub fn needs_redraw(&self) -> bool {
+        self.needs_redraw
     }
 
-    fn world_data(shading: &Shading) -> WorldGpu {
-        let sl: StudioLight = studiolight::DEFAULT;
-        let mut lights = [LightGpu::zeroed(); 4];
-        for (dst, l) in lights.iter_mut().zip(sl.lights.iter()) {
-            *dst = if l.flag {
-                LightGpu {
-                    direction: [l.vec[0], l.vec[1], l.vec[2], 0.0],
-                    specular_color: [l.spec[0], l.spec[1], l.spec[2], 0.0],
-                    diffuse_color_wrap: [l.col[0], l.col[1], l.col[2], l.smooth],
-                }
-            } else {
-                LightGpu { direction: [1.0, 0.0, 0.0, 0.0], specular_color: [0.0; 4], diffuse_color_wrap: [0.0; 4] }
-            };
-        }
-        let use_specular = shading.flag & shading_flag::SPECULAR_HIGHLIGHT != 0 && sl.specular_pass;
-        let mode = if shading.light == lighting::FLAT { 0 } else { 1 };
-        WorldGpu {
-            lights,
-            ambient_color: [sl.ambient[0], sl.ambient[1], sl.ambient[2], 0.0],
-            flags: [u32::from(use_specular), 0, mode, 0],
-        }
+    #[must_use]
+    pub fn context(&mut self) -> &mut Context {
+        &mut self.ctx
     }
 
     /// Draws a frame of `scene` into `output` (`w` x `h`, `self.output_format`).
@@ -684,329 +403,142 @@ impl Renderer {
         w: u32,
         h: u32,
     ) -> wgpu::SubmissionIndex {
-        let device = &gpu.device;
-        self.ensure_targets(device, w, h);
-        let proj = blenkernel::camera::gl_to_zero_one_depth(frame.winmat);
-        let view_proj = proj.mul(&frame.viewmat);
+        self.render_view(0, gpu, scene, frame, output, w, h)
+    }
 
-        // Per-draw data: one entry per (object, material slot).
-        let mut draws: Vec<(usize, usize)> = Vec::new();
-        let mut data: Vec<u8> = Vec::new();
-        for (oi, item) in scene.items.iter().enumerate() {
-            let Some(mesh) = scene.meshes.get(&item.mesh) else { continue };
-            let model_view = frame.viewmat.mul(&item.world);
-            let n = model_view.normal_matrix().0;
-            for (slot, range) in mesh.ranges.iter().enumerate() {
-                if range.is_empty() {
-                    continue;
-                }
-                let m = match frame.shading.color_type {
-                    color_type::SINGLE => {
-                        MaterialDisplay { color: frame.shading.single_color, alpha: 1.0, roughness: 0.4, metallic: 0.0 }
-                    }
-                    color_type::OBJECT => {
-                        MaterialDisplay { color: [1.0; 3], alpha: 1.0, roughness: 0.4, metallic: 0.0 }
-                    }
-                    _ => item.materials.get(slot).copied().unwrap_or(MaterialDisplay::DEFAULT),
-                };
-                let d = DrawGpu {
-                    mvp: mat(&view_proj.mul(&item.world)),
-                    model_view: mat(&model_view),
-                    normal: [
-                        [n[0][0], n[0][1], n[0][2], 0.0],
-                        [n[1][0], n[1][1], n[1][2], 0.0],
-                        [n[2][0], n[2][1], n[2][2], 0.0],
-                    ],
-                    color: [m.color[0], m.color[1], m.color[2], m.alpha],
-                    // Remapped to "Disney" roughness, as `Material::pack_data`.
-                    material: {
-                        let [r, mt] = material_roughness_metallic(m.roughness, m.metallic);
-                        [r, mt, 0.0, 0.0]
-                    },
-                    ids: [oi as u32 + 1, 0, 0, 0],
-                };
-                draws.push((oi, slot));
-                data.extend_from_slice(bytemuck::bytes_of(&d));
-                data.resize(draws.len() * DRAW_STRIDE as usize, 0);
+    /// As [`Renderer::render`], for a program with several views: `key` tells them apart, and each
+    /// gathers its own samples.
+    pub fn render_view(
+        &mut self,
+        key: u64,
+        _gpu: &Gpu,
+        scene: &GpuScene,
+        frame: &FrameSettings,
+        output: &wgpu::TextureView,
+        w: u32,
+        h: u32,
+    ) -> wgpu::SubmissionIndex {
+        let is_render = !frame.overlays;
+        let input = DrawInput {
+            viewmat: frame.viewmat,
+            winmat: frame.winmat,
+            size: (w.max(1), h.max(1)),
+            view_shading: (!is_render).then(|| merged_shading(&scene.view_shading, &frame.shading)),
+            display: scene.display.clone(),
+            world_color: Some(frame.background),
+            film_transparent: false,
+            is_scene_render: is_render,
+            camera: scene.camera_dof.filter(|_| is_render),
+            clip_planes: Vec::new(),
+            viewport_aa: self.viewport_aa,
+            is_navigating: self.is_navigating,
+            pixelsize: self.pixelsize,
+            scene_update: scene.update,
+        };
+        let ctx = &mut self.ctx;
+        let v = self.views.entry(key).or_insert_with(|| Viewport {
+            workbench: Instance::new(ctx),
+            textures: ViewportTextures::new(ctx, input.size),
+            overlays: Overlays::new(&ctx.device),
+            age: 0,
+        });
+        v.age = 0;
+        if v.textures.size != input.size {
+            v.textures = ViewportTextures::new(ctx, input.size);
+        }
+        if is_render {
+            v.workbench.render_image(ctx, &input, &scene.workbench(), &v.textures);
+            self.needs_redraw = false;
+        } else {
+            v.workbench.keep_object_id = true;
+            self.needs_redraw = v.workbench.draw_viewport(ctx, &input, &scene.workbench(), &v.textures);
+            v.overlays.draw_background(ctx, &v.textures, frame.background);
+            v.overlays.draw_grid(ctx, &v.textures, &frame.viewmat, &frame.winmat, frame.clip_end);
+            if let Some(id) = v.workbench.object_id().cloned() {
+                let (manager, view) = v.workbench.manager_and_view();
+                v.overlays.draw_outlines(ctx, &v.textures, &id, manager, view);
             }
         }
-        let needed = (draws.len().max(1) as u64) * DRAW_STRIDE;
-        if self.draw_buffer.as_ref().is_none_or(|(_, cap)| *cap < needed) {
-            let cap = needed.next_power_of_two();
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("draws"),
-                size: cap,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.draw_buffer = Some((buf, cap));
-        }
-        let Some((draw_buf, _)) = &self.draw_buffer else { return gpu.queue.submit([]) };
-        if !data.is_empty() {
-            gpu.queue.write_buffer(draw_buf, 0, &data);
-        }
-        let draw_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("draws"),
-            layout: &self.draw_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: draw_buf,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(size_of::<DrawGpu>() as u64),
-                }),
-            }],
+        overlay::draw_output(ctx, &v.textures, output, self.output_format);
+        ctx.textures.reset();
+        let index = ctx.flush();
+        self.views.retain(|_, v| {
+            v.age += 1;
+            v.age <= VIEWPORT_KEEP
         });
-        let mut world = Self::world_data(&frame.shading);
-        world.flags[1] = u32::from(frame.is_persp);
-        let world_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("world"),
-            contents: bytemuck::bytes_of(&world),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let world_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("world"),
-            layout: &self.world_bgl,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: world_buf.as_entire_binding() }],
-        });
+        index
+    }
 
-        let Some(t) = &self.targets else { return gpu.queue.submit([]) };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-        {
-            let bg = frame.background;
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("solid"),
-                color_attachments: &[
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: &t.color,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: f64::from(bg[0]),
-                                g: f64::from(bg[1]),
-                                b: f64::from(bg[2]),
-                                a: 1.0,
-                            }),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    }),
-                    Some(wgpu::RenderPassColorAttachment {
-                        view: &t.id,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    }),
-                ],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.solid);
-            pass.set_bind_group(0, &world_bg, &[]);
-            let mut bound_mesh = None;
-            for (di, (oi, slot)) in draws.iter().enumerate() {
-                let Some(item) = scene.items.get(*oi) else { continue };
-                let Some(mesh) = scene.meshes.get(&item.mesh) else { continue };
-                let Some(range) = mesh.ranges.get(*slot) else { continue };
-                if bound_mesh != Some(item.mesh) {
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    bound_mesh = Some(item.mesh);
-                }
-                pass.set_bind_group(1, &draw_bg, &[(di as u64 * DRAW_STRIDE) as u32]);
-                pass.draw_indexed(range.clone(), 0, 0..1);
+    /// Draws a render of the scene and reads its scene linear colours back, bottom row first. For
+    /// tests and tools that compare pictures without a display transform.
+    pub fn render_linear(&mut self, scene: &GpuScene, input: &DrawInput) -> Result<Vec<[f32; 4]>, String> {
+        let ctx = &mut self.ctx;
+        let textures = ViewportTextures::new(ctx, input.size);
+        Instance::new(ctx).render_image(ctx, input, &scene.workbench(), &textures);
+        read_rgba16f(ctx, &textures.color)
+    }
+}
+
+impl Renderer {
+    /// As [`Renderer::render_linear`], the way a viewport is drawn: one sample a redraw, until it
+    /// has all of them.
+    pub fn viewport_linear(&mut self, scene: &GpuScene, input: &DrawInput) -> Result<Vec<[f32; 4]>, String> {
+        let ctx = &mut self.ctx;
+        let textures = ViewportTextures::new(ctx, input.size);
+        let mut engine = Instance::new(ctx);
+        while engine.draw_viewport(ctx, input, &scene.workbench(), &textures) {
+            ctx.flush();
+        }
+        read_rgba16f(ctx, &textures.color)
+    }
+}
+
+/// Reads an RGBA half-float texture back, row 0 first.
+pub fn read_rgba16f(ctx: &mut Context, t: &gpu::Texture) -> Result<Vec<[f32; 4]>, String> {
+    let (w, h) = t.size;
+    let row = w as usize * 8;
+    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+    let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("readback"),
+        size: (padded * h as usize) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    ctx.encoder().copy_texture_to_buffer(
+        t.raw.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded as u32),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    ctx.flush();
+    let bytes = read_buffer(&ctx.device, &buffer)?;
+    let half = |b: &[u8; 2]| crate::until_imbuf::half::half_to_float(u16::from_le_bytes(*b));
+    let mut out = Vec::with_capacity(w as usize * h as usize);
+    for line in bytes.chunks(padded) {
+        for px in line.get(..row).unwrap_or(&[]).as_chunks::<8>().0 {
+            if let [r, g, b, a] = px.as_chunks::<2>().0 {
+                out.push([half(r), half(g), half(b), half(a)]);
             }
         }
-        if frame.overlays {
-            let (grid, emphasis, ax, ay) = theme::grid_colors();
-            let inv = view_proj.inverted().unwrap_or(Float4x4::IDENTITY);
-            let eye = blenkernel::view3d::view_location(&frame.viewmat);
-            let fwd_z = frame.viewmat.inverted().map_or(1.0, |m| m.0[2][2]);
-            let gd = GridGpu {
-                inv_view_proj: mat(&inv),
-                view_proj: mat(&view_proj),
-                eye: [eye[0], eye[1], eye[2], if frame.is_persp { 1.0 } else { 0.0 }],
-                grid: theme::linear_rgb(grid),
-                emphasis: theme::linear_rgb(emphasis),
-                axis_x: theme::linear_rgb(ax),
-                axis_y: theme::linear_rgb(ay),
-                params: [frame.clip_end, frame.clip_end, fwd_z, 0.0],
-            };
-            let grid_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("grid"),
-                contents: bytemuck::bytes_of(&gd),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let grid_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("grid"),
-                layout: &self.grid_bgl,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: grid_buf.as_entire_binding() }],
-            });
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("grid"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.color,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &t.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.grid);
-            pass.set_bind_group(0, &grid_bg, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        {
-            let lin = |c: theme::Rgba8| theme::linear_rgb(theme::shade(c, 0));
-            let o = frame.shading.object_outline_color;
-            let outline_on = frame.shading.flag & shading_flag::OBJECT_OUTLINE != 0;
-            let cd = CompositeGpu {
-                outline: [o[0], o[1], o[2], if outline_on { 1.0 } else { 0.0 }],
-                active: lin(theme::ACTIVE),
-                selected: lin(theme::SELECT),
-                flags: [u32::from(frame.overlays), 0, 0, 0],
-            };
-            let cbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("composite"),
-                contents: bytemuck::bytes_of(&cd),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("composite"),
-                layout: &self.composite_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&t.color) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&t.id) },
-                    wgpu::BindGroupEntry { binding: 2, resource: cbuf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: scene.object_flags.as_entire_binding() },
-                ],
-            });
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("composite"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.composite);
-            pass.set_bind_group(0, &bg, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        gpu.queue.submit([encoder.finish()])
     }
+    Ok(out)
 }
 
-/// An offscreen output texture for headless frames.
-pub struct Offscreen {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub size: (u32, u32),
-}
-
-impl Offscreen {
-    #[must_use]
-    pub fn new(gpu: &Gpu, w: u32, h: u32, format: wgpu::TextureFormat) -> Offscreen {
-        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen"),
-            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Offscreen { texture, view, size: (w.max(1), h.max(1)) }
-    }
-
-    /// Reads the texture back: 4 bytes a pixel, rows top to bottom.
-    pub fn read_rgba(&self, gpu: &Gpu) -> Result<Vec<u8>, String> {
-        let (width, height) = self.size;
-        let row = width as usize * 4;
-        let padded = row.div_ceil(256) * 256;
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size: (padded * height as usize) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder =
-            gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("readback") });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded as u32),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        );
-        gpu.queue.submit([encoder.finish()]);
-        let (tx, rx) = mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
-        rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        let view = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-        let mut out = Vec::with_capacity(row * height as usize);
-        for chunk in view.chunks(padded.max(1)) {
-            out.extend_from_slice(chunk.get(..row).unwrap_or(chunk));
-        }
-        drop(view);
-        buffer.unmap();
-        Ok(out)
-    }
-}
-
-/// Waits for all submitted GPU work.
-pub fn wait_idle(gpu: &Gpu) -> Result<(), String> {
-    gpu.device.poll(wgpu::PollType::wait_indefinitely()).map(|_| ()).map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roughness_and_metallic_quantize_as_the_gbuffer() {
-        // Roughness 0.2: sqrt 0.447 -> 114/255 -> 13 of 31.
-        assert_eq!(material_roughness_metallic(0.2, 1.0), [13.0 / 31.0, 1.0]);
-        // Roughness 0.3: sqrt 0.548 -> 140/255 -> 17 of 31; metallic 0.5 -> 128/255 -> 3 of 7.
-        assert_eq!(material_roughness_metallic(0.3, 0.5), [17.0 / 31.0, 3.0 / 7.0]);
-    }
+/// Maps a `MAP_READ` buffer and copies it.
+pub fn read_buffer(device: &wgpu::Device, buffer: &wgpu::Buffer) -> Result<Vec<u8>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let data = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?.to_vec();
+    buffer.unmap();
+    Ok(data)
 }

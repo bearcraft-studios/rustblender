@@ -145,7 +145,7 @@ pub fn active_scene(file: &BlendFile) -> Option<BlockRef<'_>> {
 
 /// The largest 3D view region of the first window's active screen layout, as
 /// `(View3D, RegionView3D, region width, region height)`.
-fn find_view3d(file: &BlendFile) -> Option<(StructRef<'_>, StructRef<'_>, u32, u32)> {
+pub fn find_view3d(file: &BlendFile) -> Option<(StructRef<'_>, StructRef<'_>, u32, u32)> {
     let wm = file.ids(*b"WM").next()?.first()?;
     let win = wm.list("windows").next()?;
     let hook = win.deref("workspace_hook")?.first()?;

@@ -1,6 +1,6 @@
 [package]
 name = "blendercraft-draw"
-description = "Drawing the viewport on the GPU with wgpu: the solid (workbench) engine and overlays (port of source/blender/draw)."
+description = "Drawing the viewport on the GPU: the draw manager, the solid (workbench) engine and overlays (port of source/blender/draw)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,14 +14,19 @@ name = "draw"
 blenlib.workspace = true
 blenloader.workspace = true
 blenkernel.workspace = true
+gpu.workspace = true
 wgpu.workspace = true
-pollster.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true
 log.workspace = true
+# Matcaps (OpenEXR) and packed images (PNG), until imbuf is ported.
+flate2.workspace = true
+png.workspace = true
 
 [dev-dependencies]
 naga = { version = "30", features = ["wgsl-in"] }
+env_logger.workspace = true
+serde_json = "1"
 
 [lints]
 workspace = true
