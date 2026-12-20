@@ -1,0 +1,24 @@
+[package]
+name = "blendercraft-editors"
+description = "The editors and their frame: area and region layout, splitting and joining, 2D views, themes (port of source/blender/editors)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "editors"
+
+[dependencies]
+dna.workspace = true
+windowmanager.workspace = true
+bytemuck.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+blenloader.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

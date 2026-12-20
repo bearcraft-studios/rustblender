@@ -8,6 +8,8 @@ members = [
     "crates/blenkernel",
     "crates/animrig",
     "crates/draw",
+    "crates/windowmanager",
+    "crates/editors",
     "app",
 ]
 
@@ -42,6 +44,8 @@ blenloader = { package = "blendercraft-blenloader", path = "crates/blenloader" }
 blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
 animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
 draw = { package = "blendercraft-draw", path = "crates/draw" }
+windowmanager = { package = "blendercraft-windowmanager", path = "crates/windowmanager" }
+editors = { package = "blendercraft-editors", path = "crates/editors" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"

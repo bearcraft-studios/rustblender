@@ -244,10 +244,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-editors"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "blendercraft-windowmanager",
+ "bytemuck",
+ "log",
+ "serde_json",
+]
+
+[[package]]
 name = "blendercraft-makesdna"
 version = "0.0.1"
 dependencies = [
  "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "blendercraft-windowmanager"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "bytemuck",
+ "log",
 ]
 
 [[package]]

@@ -39,5 +39,11 @@ The app icon (assets/app-icon/) is made from:
   of the Rust Foundation.
 Both foundations' trademark policies apply to the icon; check them before it ships in a release.
 
+From Blender's sources (GPL-2.0-or-later, Blender Authors), as data:
+- assets/startup.blend: the default start-up file (release/datafiles/startup.blend) as Blender 5.3.1
+  opens it and saves it again;
+- crates/editors/src/interface/theme_default.rs: the default theme
+  (release/datafiles/userdef/userdef_default_theme.c), turned into Rust by a script.
+
 No other Blender assets (icons, fonts, splash screens, studio lights, matcaps, HDRIs, brushes)
 are included yet. When one is added, its licence is recorded here and in LICENSES/.
