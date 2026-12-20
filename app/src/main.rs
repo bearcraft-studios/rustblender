@@ -78,7 +78,7 @@ fn use_own_driver_cache() {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  rustblender info FILE\n  rustblender render FILE --out PNG [--size WxH] [--camera]\n  rustblender view [FILE]\n  rustblender ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N] [--click X,Y;X,Y] [--events 'move X,Y;press KEY;type TEXT;show']\n  rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  rustblender check-files DIR|LIST [--out TSV]\n  rustblender compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  rustblender info FILE\n  rustblender render FILE --out PNG [--size WxH] [--camera] [--frame N]\n  rustblender view [FILE]\n  rustblender ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N] [--click X,Y;X,Y] [--events 'move X,Y;press KEY;type TEXT;show']\n  rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  rustblender check-files DIR|LIST [--out TSV]\n  rustblender compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)
@@ -124,7 +124,7 @@ fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut raw = std::env::args().skip(1);
     let Some(cmd) = raw.next() else { return usage() };
-    let args = Args::parse(raw, &["out", "size", "blender", "runs", "scale", "workspace", "click", "events"]);
+    let args = Args::parse(raw, &["out", "size", "blender", "runs", "scale", "workspace", "click", "events", "frame"]);
     let file = || args.positional.first().map(PathBuf::from);
     let result = match cmd.as_str() {
         "info" => match file() {
@@ -133,7 +133,8 @@ fn main() -> ExitCode {
         },
         "render" => match (file(), args.value("out")) {
             (Some(f), Some(out)) => {
-                scene_view::render(&f, &PathBuf::from(out), args.value("size"), args.flag("camera"))
+                let frame = args.value("frame").and_then(|f| f.parse().ok());
+                scene_view::render(&f, &PathBuf::from(out), args.value("size"), args.flag("camera"), frame)
             }
             _ => return usage(),
         },

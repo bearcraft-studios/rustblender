@@ -17,7 +17,7 @@ use editors::screen::query::{self, FrameCursor};
 use interface::window::PICTURE_LINEAR_FORMAT;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windowmanager::event_types::*;
 use windowmanager::screen::AzoneKind;
 use windowmanager::{AreaRef, read, userdef};
@@ -84,6 +84,8 @@ struct Viewer {
     mods: ModifiersState,
     /// When the window opened, for the events' times.
     opened: Instant,
+    /// When the next frame of playback is due; `None` while the timeline doesn't play.
+    playing: Option<Instant>,
 }
 
 struct App {
@@ -150,6 +152,7 @@ fn open(path: Option<&Path>, event_loop: &ActiveEventLoop) -> Result<Viewer, Str
         cursor: [-1; 2],
         mods: ModifiersState::empty(),
         opened: Instant::now(),
+        playing: None,
     })
 }
 
@@ -220,12 +223,31 @@ impl Viewer {
             ..Default::default()
         });
         let size = (self.config.width, self.config.height);
+        self.play();
         // Each picture of the window is put together anew: what was on the last but one isn't known.
         self.painter.draw(&mut self.program, &view, size, true);
         self.painter.gpu.queue.present(frame);
-        if self.program.is_tagged() {
+        if self.program.is_tagged() || self.playing.is_some() {
             self.window.request_redraw();
         }
+    }
+
+    /// Steps the timeline while it plays, a frame each `1 / fps` (frames aren't skipped).
+    fn play(&mut self) {
+        let Some(due) = self.playing else { return };
+        let now = Instant::now();
+        if now < due {
+            return;
+        }
+        if self.program.frame_step().is_none() {
+            self.playing = None;
+            return;
+        }
+        if let Err(e) = self.painter.frame_changed(&self.program) {
+            log::warn!("{e}");
+        }
+        let step = Duration::from_secs_f64(1.0 / self.program.fps().max(1e-3));
+        self.playing = Some(due.max(now - step) + step);
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
@@ -379,6 +401,16 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let y = v.config.height as i32 - 1 - position.y as i32;
                 v.moved([position.x as i32, y]);
+            }
+            // The default key map's Space: play or stop (`screen.animation_play`).
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state.is_pressed() && !event.repeat && event.logical_key == Key::Named(NamedKey::Space) =>
+            {
+                v.playing = match v.playing {
+                    Some(_) => None,
+                    None => Some(Instant::now()),
+                };
+                v.window.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 v.key(&event.logical_key, event.state.is_pressed(), event.text.as_deref());

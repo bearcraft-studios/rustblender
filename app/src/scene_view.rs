@@ -8,11 +8,14 @@ use crate::image::write_png;
 use blenkernel::view3d::{self, RV3D_CAMOB, RV3D_PERSP, ViewSetup};
 use blenkernel::{DisplayScene, Mesh};
 use blenloader::BlendFile;
+use depsgraph::EvalMode;
+use depsgraph::display::EvaluatedScene;
 use draw::engine::GpuStart;
 use draw::engine::Offscreen;
 use draw::{FrameSettings, GpuScene};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// A view when the file has no saved 3D view: the factory start-up's view.
@@ -63,13 +66,30 @@ fn parse_size(s: &str) -> Option<(u32, u32)> {
     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
 }
 
-pub fn render(path: &Path, out: &Path, size: Option<&str>, camera: bool) -> Result<(), String> {
+/// What the scene shows, as the depsgraph evaluates it at `frame` (the file's own frame when
+/// `None`): for a render through the camera as a final render does, else as the viewport does.
+pub fn evaluated_scene(
+    file: &Arc<BlendFile>,
+    for_render: bool,
+    frame: Option<f32>,
+) -> Result<(Option<EvaluatedScene>, DisplayScene), String> {
+    let mode = if for_render { EvalMode::Render } else { EvalMode::Viewport };
+    let mut evaluated = EvaluatedScene::new(file, mode)?;
+    if let (Some(e), Some(f)) = (evaluated.as_mut(), frame) {
+        e.frame_set(f);
+    }
+    // A file without a scene still shows what DisplayScene finds in it.
+    let scene = evaluated.as_ref().map_or_else(|| DisplayScene::read(file), |e| e.display_scene(file));
+    Ok((evaluated, scene))
+}
+
+pub fn render(path: &Path, out: &Path, size: Option<&str>, camera: bool, frame: Option<f32>) -> Result<(), String> {
     let t0 = Instant::now();
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     // The GPU comes up on another thread while the file opens.
     let start = GpuStart::headless(format, crate::cache_dir());
-    let file = BlendFile::open(path).map_err(|e| e.to_string())?;
-    let scene = DisplayScene::read(&file);
+    let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
+    let (_, scene) = evaluated_scene(&file, camera, frame)?;
     let view = choose_view(&file, &scene, camera);
     let (w, h) = size.and_then(parse_size).unwrap_or((view.size[0].max(1), view.size[1].max(1)));
     let opened = t0.elapsed();

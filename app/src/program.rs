@@ -16,6 +16,7 @@ use blenkernel::view3d::{self, RV3D_CAMOB, RV3D_ORTHO, RV3D_PERSP, Shading, View
 use blenloader::BlendFile;
 use bpy::layout::replay;
 use bpy::{PanelSteps, PanelsOf, Scripts, Shared};
+use depsgraph::display::EvaluatedScene;
 use draw::{Gpu, GpuScene, Renderer};
 use editors::context::Context as Place;
 use editors::interface::button::{Block, ButtonType, flag};
@@ -34,6 +35,7 @@ use rna::{Data, DataPtr, FileData, PointerRna, RnaData};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windowmanager::rct;
 use windowmanager::screen::{RegionData, region_draw, region_type};
@@ -80,7 +82,9 @@ type ButtonAt = (RegionKey, usize, usize);
 pub struct Program {
     pub ctx: Context,
     pub win: WindowId,
-    file: BlendFile,
+    file: Arc<BlendFile>,
+    /// The scene as the depsgraph evaluated it; `display` is what it shows.
+    evaluated: Option<EvaluatedScene>,
     display: DisplayScene,
     data: Rc<RefCell<FileData>>,
     scripts: Scripts,
@@ -335,7 +339,8 @@ impl Program {
     pub fn new(file: BlendFile, ctx: Context, win: WindowId, own_window: bool) -> Result<Program, String> {
         let startup =
             if own_window { None } else { Some(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?) };
-        let display = DisplayScene::read(&file);
+        let file = Arc::new(file);
+        let (evaluated, display) = crate::scene_view::evaluated_scene(&file, false, None)?;
         let mut data = visible_data(&file, startup.as_ref())?;
         let preferences = editors::context::after_reading(&mut data, &ctx.user);
         let data = Rc::new(RefCell::new(data));
@@ -347,6 +352,7 @@ impl Program {
             ctx,
             win,
             file,
+            evaluated,
             display,
             data,
             scripts,
@@ -835,6 +841,26 @@ impl Program {
         true
     }
 
+    /// Playback (`screen.animation_play`'s step): the scene's next frame, evaluated; `None` when
+    /// there is no scene. The painter draws it after [`Painter::frame_changed`].
+    pub fn frame_step(&mut self) -> Option<i32> {
+        let e = self.evaluated.as_mut()?;
+        let frame = e.frame_step();
+        self.display = e.display_scene(&self.file);
+        Some(frame)
+    }
+
+    /// Frames a second of the scene (`FPS`).
+    #[must_use]
+    pub fn fps(&self) -> f64 {
+        let r = self
+            .evaluated
+            .as_ref()
+            .and_then(|e| e.main.own::<dna::Scene>(e.graph.scene))
+            .map(|s| (s.r.frs_sec, s.r.frs_sec_base));
+        r.map_or(24.0, |(n, base)| f64::from(n) / f64::from(base).max(1e-6))
+    }
+
     /// Whether something has to be drawn.
     pub fn is_tagged(&self) -> bool {
         let region = |a: AreaRef| {
@@ -958,6 +984,11 @@ impl Painter {
         self.lists.draw(target(&self.gpu), &mut encoder, &picture.view, size, None, &p.list, &p.fonts);
         self.gpu.queue.submit([encoder.finish()]);
         Some(at)
+    }
+
+    /// Draws what the program shows after its frame changed.
+    pub fn frame_changed(&mut self, p: &Program) -> Result<(), String> {
+        self.scene.set_objects(&self.gpu, &p.file, &p.display)
     }
 
     /// While a view moves it is drawn with fewer samples.

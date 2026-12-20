@@ -15,6 +15,7 @@ path = "src/main.rs"
 blenlib.workspace = true
 blenloader.workspace = true
 blenkernel.workspace = true
+depsgraph.workspace = true
 blenfont.workspace = true
 bpy.workspace = true
 bytemuck.workspace = true

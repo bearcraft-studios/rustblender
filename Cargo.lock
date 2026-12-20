@@ -1578,6 +1578,7 @@ dependencies = [
  "rustblender-blenlib",
  "rustblender-blenloader",
  "rustblender-bpy",
+ "rustblender-depsgraph",
  "rustblender-dna",
  "rustblender-draw",
  "rustblender-editors",
@@ -1707,12 +1708,14 @@ dependencies = [
  "rustblender-blenloader",
  "rustblender-bmesh",
  "rustblender-dna",
+ "rustblender-draw",
  "rustblender-makesdna",
  "rustblender-makesrna",
  "rustblender-modifiers",
  "rustblender-rna",
  "rustc-hash 2.1.5",
  "serde_json",
+ "wgpu",
 ]
 
 [[package]]
