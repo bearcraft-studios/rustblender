@@ -14,6 +14,7 @@
 pub mod bits;
 pub mod bounds;
 pub mod eigen_inverse;
+pub mod hash;
 pub mod heap;
 pub mod heap_simple;
 pub mod index_mask;
@@ -25,9 +26,13 @@ pub mod math_matrix;
 pub mod math_rotation;
 pub mod math_vector;
 pub mod math_vector_types;
+pub mod noise;
 pub mod offset_indices;
+pub mod path_utils;
 pub mod polyfill;
+pub mod rand;
 pub mod stack;
+pub mod string_utils;
 pub mod threading;
 pub mod vector_set;
 
