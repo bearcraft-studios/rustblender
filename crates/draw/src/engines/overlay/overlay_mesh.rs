@@ -49,6 +49,7 @@ pub struct Meshes {
 struct NormalValues {
     alpha: f32,
     is_constant_screen_size: bool,
+    retopology_offset: f32,
     size: f32,
     screen_size: f32,
 }
@@ -166,6 +167,7 @@ impl Meshes {
         self.normal_values = NormalValues {
             alpha: backwire_opacity,
             is_constant_screen_size: has(overlay_edit::CONSTANT_SCREEN_SIZE_NORMALS),
+            retopology_offset,
             size: s.normals_length,
             screen_size: s.normals_constant_screen_size,
         };
@@ -195,7 +197,7 @@ impl Meshes {
             ps.push_constant(sub, "is_constant_screen_size_normals", v.is_constant_screen_size);
             ps.push_constant(sub, "normal_size", v.size);
             ps.push_constant(sub, "normal_screen_size", v.screen_size);
-            ps.push_constant(sub, "retopology_offset", 0.0f32);
+            ps.push_constant(sub, "retopology_offset", v.retopology_offset);
             ps.draw_expand(sub, batch, PrimType::Tris, 2, handle);
         }
         if let Some(lines) = &mesh.lines {
