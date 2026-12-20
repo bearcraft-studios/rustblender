@@ -10,6 +10,7 @@ members = [
     "crates/draw",
     "crates/windowmanager",
     "crates/editors",
+    "crates/interface",
     "app",
 ]
 
@@ -46,6 +47,7 @@ animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
 draw = { package = "blendercraft-draw", path = "crates/draw" }
 windowmanager = { package = "blendercraft-windowmanager", path = "crates/windowmanager" }
 editors = { package = "blendercraft-editors", path = "crates/editors" }
+interface = { package = "blendercraft-interface", path = "crates/interface" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"

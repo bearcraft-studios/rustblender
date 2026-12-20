@@ -9,6 +9,8 @@
 //! blendercraft render FILE --out PNG     draw its 3D view without a window
 //!              [--size WxH] [--camera]   (--camera: through the scene camera, as a render)
 //! blendercraft view FILE                 open it in a window
+//! blendercraft ui [FILE] --out PNG       draw the whole interface without a window
+//!              [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]
 //! blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]
 //!                                        time start-up, opening and saving against the original
 //! blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]
@@ -24,6 +26,7 @@ mod image;
 mod memory;
 mod save;
 mod scene_view;
+mod ui;
 mod viewer;
 
 use std::path::PathBuf;
@@ -52,7 +55,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)
@@ -96,7 +99,7 @@ fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut raw = std::env::args().skip(1);
     let Some(cmd) = raw.next() else { return usage() };
-    let args = Args::parse(raw, &["out", "size", "blender", "runs"]);
+    let args = Args::parse(raw, &["out", "size", "blender", "runs", "scale", "workspace"]);
     let file = || args.positional.first().map(PathBuf::from);
     let result = match cmd.as_str() {
         "info" => match file() {
@@ -113,6 +116,7 @@ fn main() -> ExitCode {
             Some(f) => viewer::run(&f),
             None => return usage(),
         },
+        "ui" => ui::run(file().as_deref(), &args, started),
         "bench" => match file() {
             Some(f) => bench::run(&f, &args),
             None => return usage(),

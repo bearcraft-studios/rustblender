@@ -162,6 +162,9 @@ dependencies = [
  "blendercraft-blenloader",
  "blendercraft-dna",
  "blendercraft-draw",
+ "blendercraft-editors",
+ "blendercraft-interface",
+ "blendercraft-windowmanager",
  "env_logger",
  "log",
  "png",
@@ -253,6 +256,15 @@ dependencies = [
  "bytemuck",
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "blendercraft-interface"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "wgpu",
 ]
 
 [[package]]
