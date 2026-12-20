@@ -10,15 +10,18 @@
 //! Cameras: their frame, which way is up, and how far they see. Pictures behind what a camera
 //! sees, its film's reconstructed points and the two eyes of stereo renders follow later.
 
-use super::overlay_object::{CameraData, OverlayData};
+use super::overlay_empty::{ImageDraw, images_end_sync};
+use super::overlay_object::{CameraData, CameraImage, OverlayData};
 use super::overlay_private::{ExtraInstanceBuf, Resources, ShapeInstanceBuf, State};
 use super::overlay_shader as shaders;
 use super::overlay_shader_shared::ExtraInstanceData;
+use crate::engines::workbench::workbench_materials::MaterialTexture;
 use crate::intern::draw_context::ObjectRef;
 use crate::intern::draw_pass::Pass;
 use crate::intern::draw_state::DrawState;
 use blenlib::Float4x4;
 use gpu::Context;
+use std::collections::HashMap;
 
 const CAM_SHOWLIMITS: i64 = 1 << 0;
 const CAM_SHOWMIST: i64 = 1 << 1;
@@ -42,6 +45,15 @@ impl Default for CameraScene {
 
 #[derive(Debug)]
 pub struct Cameras {
+    /// Pictures behind everything, behind what is rendered, and in front.
+    pub background_ps: Pass,
+    pub background_scene_ps: Pass,
+    pub foreground_ps: Pass,
+    background: Vec<ImageDraw>,
+    background_scene: Vec<ImageDraw>,
+    foreground: Vec<ImageDraw>,
+    /// By object.
+    textures: HashMap<u32, Vec<MaterialTexture>>,
     pub ps: Pass,
     enabled: bool,
     distances: ExtraInstanceBuf,
@@ -57,6 +69,13 @@ impl Default for Cameras {
             enabled: false,
             distances: ShapeInstanceBuf::new("camera_distances_buf"),
             frame: ShapeInstanceBuf::new("camera_frame_buf"),
+            background_ps: Pass::simple("background_ps"),
+            background_scene_ps: Pass::simple("background_scene_ps"),
+            foreground_ps: Pass::simple("foreground_ps"),
+            background: Vec::new(),
+            background_scene: Vec::new(),
+            foreground: Vec::new(),
+            textures: HashMap::new(),
             tria: ShapeInstanceBuf::new("camera_tria_buf"),
             tria_wire: ShapeInstanceBuf::new("camera_tria_wire_buf"),
         }
@@ -110,10 +129,85 @@ fn set_frame(data: &mut ExtraInstanceData, corner: [f32; 2], center: [f32; 2], d
     data.color[3] = depth;
 }
 
+/// `CameraBGImage.flag`
+mod bg_flag {
+    pub const FOREGROUND: i64 = 1 << 4;
+    pub const CAMERA_ASPECT: i64 = 1 << 5;
+    pub const CAMERA_CROP: i64 = 1 << 6;
+    pub const FLIP_X: i64 = 1 << 7;
+    pub const FLIP_Y: i64 = 1 << 8;
+}
+
+/// `image_camera_background_matrix_get`: where in a camera's view one of its pictures is.
+fn background_matrix(cam: &CameraData, im: &CameraImage, aspect: [f32; 2]) -> Float4x4 {
+    let has = |flag: i64| im.flag & flag != 0;
+    let ([c0, c1, c2, c3], _) = view_frame(&CameraData { drawsize: 1.0, ..cam.clone() }, aspect, false, [1.0; 3]);
+    let (width, height) = ((c0[0] - c3[0]).abs(), (c0[1] - c1[1]).abs());
+    let cam_aspect = width / height;
+    let is_wider = im.aspect > cam_aspect;
+    let [mut sx, mut sy] = if !has(bg_flag::CAMERA_CROP | bg_flag::CAMERA_ASPECT) {
+        [width, height]
+    } else if has(bg_flag::CAMERA_CROP) == is_wider {
+        // As high as the frame, else as wide.
+        [height * im.aspect, height]
+    } else {
+        [width, width / im.aspect]
+    };
+    let [mut x, mut y] = im.offset.map(|o| if cam.is_ortho { o * cam.ortho_scale } else { o });
+    // As it was in version 2.80.
+    x *= cam_aspect.min(1.0);
+    y /= cam_aspect.max(1.0) * (im.aspect / cam_aspect);
+    // The quad goes from -1 to 1.
+    sx *= 0.5 * im.scale * if has(bg_flag::FLIP_X) { -1.0 } else { 1.0 };
+    sy *= 0.5 * im.scale * if has(bg_flag::FLIP_Y) { -1.0 } else { 1.0 };
+    x += (c0[0] + c2[0]) * 0.5;
+    y += (c0[1] + c2[1]) * 0.5;
+    let (sin, cos) = (-im.rotation).sin_cos();
+    let (right, up) = ([cos * sx, sin * sx, 0.0, 0.0], [-sin * sy, cos * sy, 0.0, 0.0]);
+    Float4x4([right, up, [0.0, 0.0, 1.0, 0.0], [x, y, c0[2], 1.0]])
+}
+
 impl Cameras {
+    /// Forgets the pictures of a scene that is gone.
+    pub fn forget_images(&mut self) {
+        self.textures.clear();
+    }
+
+    /// `object_sync_images`: the pictures of the camera the view looks through.
+    fn images_sync(&mut self, ctx: &Context, ob: &ObjectRef, cam: &CameraData, aspect: [f32; 2]) {
+        if cam.images.is_empty() {
+            return;
+        }
+        let upload = || cam.images.iter().map(|i| i.image.upload(&ctx.device, &ctx.queue)).collect::<Vec<_>>();
+        let textures = self.textures.entry(ob.object).or_insert_with(upload);
+        for (im, texture) in cam.images.iter().zip(textures) {
+            let draw = ImageDraw {
+                texture: texture.clone(),
+                matrix: background_matrix(cam, im, aspect),
+                // Not quite opaque, so that pictures in front and behind are blended alike.
+                color: [1.0, 1.0, 1.0, im.alpha.min(0.999_999)],
+                use_alpha_blend: true,
+                depth_set: true,
+                is_camera_background: true,
+                // In their own order.
+                distance: 0.0,
+            };
+            match (im.flag & bg_flag::FOREGROUND != 0, im.view_as_render) {
+                (true, _) => self.foreground.push(draw),
+                (false, true) => self.background_scene.push(draw),
+                (false, false) => self.background.push(draw),
+            }
+        }
+    }
+
     pub fn begin_sync(&mut self, state: &State) {
         self.enabled = state.show_extras();
-        self.ps.init();
+        for ps in [&mut self.ps, &mut self.background_ps, &mut self.background_scene_ps, &mut self.foreground_ps] {
+            ps.init();
+        }
+        for list in [&mut self.background, &mut self.background_scene, &mut self.foreground] {
+            list.clear();
+        }
         self.distances.clear();
         self.frame.clear();
         self.tria.clear();
@@ -121,8 +215,12 @@ impl Cameras {
     }
 
     /// `object_sync_extras`
-    pub fn object_sync(&mut self, ob: &ObjectRef, res: &Resources, state: &State, scene: &CameraScene) {
+    pub fn object_sync(&mut self, ctx: &Context, ob: &ObjectRef, res: &Resources, state: &State, scene: &CameraScene) {
         let OverlayData::Camera(cam) = &ob.overlay.data else { return };
+        // These do not depend on the extras being shown.
+        if state.settings.camera == Some(ob.object) && state.settings.through_camera {
+            self.images_sync(ctx, ob, cam, scene.aspect);
+        }
         if !self.enabled {
             return;
         }
@@ -183,6 +281,11 @@ impl Cameras {
     }
 
     pub fn end_sync(&mut self, ctx: &Context, res: &Resources, state: &State) {
+        let over = DrawState::WRITE_COLOR | DrawState::BLEND_ALPHA_PREMUL;
+        let under = DrawState::WRITE_COLOR | DrawState::BLEND_ALPHA_UNDER_PREMUL;
+        images_end_sync(ctx, res, state, &mut self.background, &mut self.background_ps, over, true);
+        images_end_sync(ctx, res, state, &mut self.background_scene, &mut self.background_scene_ps, under, true);
+        images_end_sync(ctx, res, state, &mut self.foreground, &mut self.foreground_ps, over, true);
         if !self.enabled {
             return;
         }

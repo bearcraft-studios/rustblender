@@ -11,6 +11,7 @@
 //! targets only where they are whole objects.
 
 use super::overlay_bone::ArmatureData;
+use super::overlay_lattice::LatticeData;
 use crate::engines::workbench::workbench_materials::MaterialImage;
 use blenkernel::DisplayScene;
 use blenkernel::scene::DisplayObject;
@@ -66,6 +67,21 @@ pub struct LightProbeData {
     pub grid_surfel_density: i64,
 }
 
+/// A picture behind or in front of what a camera sees (`CameraBGImage`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CameraImage {
+    pub image: MaterialImage,
+    /// Width by height, with the shape of a pixel.
+    pub aspect: f32,
+    /// `IMA_VIEW_AS_RENDER`
+    pub view_as_render: bool,
+    pub offset: [f32; 2],
+    pub scale: f32,
+    pub rotation: f32,
+    pub alpha: f32,
+    pub flag: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CameraData {
     pub is_ortho: bool,
@@ -80,6 +96,8 @@ pub struct CameraData {
     pub sensor_fit: i64,
     /// `BKE_camera_object_dof_distance`.
     pub focus_distance: f32,
+    /// Those that are shown.
+    pub images: Vec<CameraImage>,
 }
 
 /// An empty that shows an image.
@@ -116,6 +134,7 @@ pub enum OverlayData {
     LightProbe(LightProbeData),
     Camera(CameraData),
     EmptyImage(Box<EmptyImage>),
+    Lattice(Box<LatticeData>),
 }
 
 /// What an object has for the overlays besides what every engine uses.
@@ -135,6 +154,8 @@ pub struct OverlayObject {
     pub rigidbody_shape: Option<i64>,
     pub data: OverlayData,
     pub armature: Option<Box<ArmatureData>>,
+    /// Whether modifiers that are not shown on the cage change the mesh in edit mode.
+    pub has_edit_cage: bool,
 }
 
 fn f(s: &StructRef<'_>, name: &str) -> f32 {
@@ -183,6 +204,50 @@ fn read_probe(prb: &StructRef<'_>) -> LightProbeData {
     }
 }
 
+/// The images of a camera. Movie clips wait for their reader.
+fn read_camera_images(cam: &StructRef<'_>) -> Vec<CameraImage> {
+    const SHOW_BG_IMAGE: i64 = 1 << 10;
+    const DISABLED: i64 = 1 << 3;
+    const SOURCE_IMAGE: i64 = 0;
+    const VIEW_AS_RENDER: i64 = 1 << 11;
+    if i(cam, "flag") & SHOW_BG_IMAGE == 0 {
+        return Vec::new();
+    }
+    let read = |bg: StructRef<'_>| {
+        let flag = i(&bg, "flag");
+        if flag & DISABLED != 0 || i(&bg, "source") != SOURCE_IMAGE {
+            return None;
+        }
+        let ima = bg.deref("ima")?.first()?;
+        let image = MaterialImage::read_image(&ima)?;
+        let pixel = |name: &str| ima.float(name).filter(|a| *a > 0.0).unwrap_or(1.0);
+        let aspect = (image.width.max(1) as f32 * pixel("aspx")) / (image.height.max(1) as f32 * pixel("aspy"));
+        Some(CameraImage {
+            image,
+            aspect,
+            view_as_render: i(&ima, "flag") & VIEW_AS_RENDER != 0,
+            offset: bg.floats::<2>("offset").unwrap_or_default(),
+            scale: f(&bg, "scale"),
+            rotation: f(&bg, "rotation"),
+            alpha: f(&bg, "alpha"),
+            flag,
+        })
+    };
+    cam.list("bg_images").filter_map(read).collect()
+}
+
+/// Whether the mesh that is edited differs from the one that is shown (`mesh_has_edit_cage`): when a
+/// modifier works in edit mode after the last one that is shown on the cage. **Until modifiers are
+/// evaluated here** every modifier is taken for one that can do both.
+fn has_edit_cage(ob: &StructRef<'_>) -> bool {
+    const REALTIME: i64 = 1 << 0;
+    const EDIT_MODE: i64 = 1 << 2;
+    const ON_CAGE: i64 = 1 << 3;
+    let mode = |md: StructRef<'_>| md.sub("modifier").map_or_else(|| i(&md, "mode"), |m| i(&m, "mode"));
+    let last = ob.list("modifiers").map(mode).filter(|m| m & (REALTIME | EDIT_MODE) == REALTIME | EDIT_MODE).last();
+    last.is_some_and(|m| m & ON_CAGE == 0)
+}
+
 fn read_camera(cam: &StructRef<'_>, scene: &DisplayScene, o: &DisplayObject) -> CameraData {
     const CAM_ORTHO: i64 = 1;
     let dof = cam.sub("dof");
@@ -207,6 +272,7 @@ fn read_camera(cam: &StructRef<'_>, scene: &DisplayScene, o: &DisplayObject) -> 
         shift: [f(cam, "shiftx"), f(cam, "shifty")],
         sensor_fit: i(cam, "sensor_fit"),
         focus_distance: focus_distance.max(1e-5),
+        images: read_camera_images(cam),
     }
 }
 
@@ -251,6 +317,7 @@ impl OverlayObject {
         const EMPTY: i64 = 0;
         const LAMP: i64 = 10;
         const CAMERA: i64 = 11;
+        const LATTICE: i64 = 22;
         const LIGHTPROBE: i64 = 13;
         const OB_TEXSPACE: i64 = 1 << 2;
         let empty_drawtype = i(&ob, "empty_drawtype");
@@ -279,6 +346,7 @@ impl OverlayObject {
         let armature =
             armature.map(|arm| Box::new(ArmatureData::read(file, &ob, arm, i(&ob, "mode") & OB_MODE_EDIT != 0)));
         Self {
+            has_edit_cage: has_edit_cage(&ob),
             armature,
             empty_drawtype,
             empty_drawsize: f(&ob, "empty_drawsize"),
@@ -292,6 +360,7 @@ impl OverlayObject {
                 (LAMP, Some(la)) => OverlayData::Light(read_light(&la)),
                 (LIGHTPROBE, Some(prb)) => OverlayData::LightProbe(read_probe(&prb)),
                 (CAMERA, Some(cam)) => OverlayData::Camera(read_camera(&cam, scene, o)),
+                (LATTICE, Some(lt)) => OverlayData::Lattice(Box::new(LatticeData::read(&lt))),
                 (EMPTY, _) if empty_drawtype == empty_type::IMAGE => {
                     OverlayData::EmptyImage(Box::new(read_empty_image(&ob)))
                 }

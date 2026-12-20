@@ -19,5 +19,6 @@ pub mod extract_mesh_vbo_attributes;
 pub mod extract_mesh_vbo_edit_data;
 pub mod extract_mesh_vbo_lnor;
 pub mod extract_mesh_vbo_pos;
+pub mod extract_mesh_vbo_weights;
 
 pub use extract_mesh::{MeshRenderData, VertexLayout};

@@ -24,13 +24,16 @@ pub mod overlay_fade;
 pub mod overlay_force_field;
 pub mod overlay_grid;
 pub mod overlay_instance;
+pub mod overlay_lattice;
 pub mod overlay_light;
 pub mod overlay_lightprobe;
 pub mod overlay_mesh;
+pub mod overlay_mode_transfer;
 pub mod overlay_name;
 pub mod overlay_object;
 pub mod overlay_origin;
 pub mod overlay_outline;
+pub mod overlay_pointcloud;
 pub mod overlay_private;
 pub mod overlay_relation;
 pub mod overlay_shader;
@@ -54,11 +57,13 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("overlay_armature.wgsl", include_str!("shaders/overlay_armature.wgsl")),
     ("overlay_common.wgsl", include_str!("shaders/overlay_common.wgsl")),
     ("overlay_edit_mesh.wgsl", include_str!("shaders/overlay_edit_mesh.wgsl")),
+    ("overlay_edit_object.wgsl", include_str!("shaders/overlay_edit_object.wgsl")),
     ("overlay_extra.wgsl", include_str!("shaders/overlay_extra.wgsl")),
     ("overlay_grid.wgsl", include_str!("shaders/overlay_grid.wgsl")),
     ("overlay_image.wgsl", include_str!("shaders/overlay_image.wgsl")),
     ("overlay_mesh.wgsl", include_str!("shaders/overlay_mesh.wgsl")),
     ("overlay_outline.wgsl", include_str!("shaders/overlay_outline.wgsl")),
+    ("overlay_paint.wgsl", include_str!("shaders/overlay_paint.wgsl")),
     ("overlay_screen.wgsl", include_str!("shaders/overlay_screen.wgsl")),
     ("overlay_shader_shared.wgsl", include_str!("shaders/overlay_shader_shared.wgsl")),
     ("overlay_viewport_merge.wgsl", include_str!("shaders/overlay_viewport_merge.wgsl")),

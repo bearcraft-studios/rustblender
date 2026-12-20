@@ -45,7 +45,8 @@ fn compare_all(gpu: &Gpu) {
     for name in names() {
         let png = png_image::read(&std::fs::read(data().join(format!("{name}.png"))).unwrap()).unwrap();
         let size = (png.width, png.height);
-        let ours = overlay_view::draw(gpu, &mut renderer, &data().join(format!("{name}.blend")), size, true).unwrap();
+        let ours =
+            overlay_view::draw(gpu, &mut renderer, &data().join(format!("{name}.blend")), size, true, &[]).unwrap();
         // The file's rows come bottom row first.
         let pixels: Vec<[f32; 4]> =
             png.rgba.as_chunks::<4>().0.iter().map(|p| p.map(|v| f32::from(v) / 255.0)).collect();
@@ -88,6 +89,29 @@ fn overlays_look_the_same_on_a_plain_device() {
     gpu.caps.clamp_to_border = false;
     gpu.caps.depth_copies = false;
     compare_all(&gpu);
+}
+
+/// The original's flash fades with the clock, so there is no picture of it to compare with.
+#[test]
+fn an_object_flashes_when_a_mode_is_handed_over_to_it() {
+    let _turn = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(gpu) = Gpu::headless() else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let path = data().join("cameras.extras.blend");
+    let mut draw = |name: &str, factor: f32| {
+        let flash = [(name.to_owned(), factor)];
+        overlay_view::draw(&gpu, &mut renderer, &path, (320, 180), true, &flash).unwrap()
+    };
+    let plain = draw("OBnone", 1.0);
+    let changed = |other: &[[f32; 4]]| overlay_view::compare(&plain, other);
+    assert_eq!(changed(&draw("OBcube", 0.0)).over[1], 0, "a flash that is over still shows");
+    let (half, full) = (changed(&draw("OBcube", 0.5)), changed(&draw("OBcube", 1.0)));
+    // Some of the picture, not all of it, and less as it fades.
+    assert!(full.over[1] > 100 && full.over[1] < plain.len() / 4, "{:?}", full.over);
+    assert!(half.mean > 0.0 && half.mean < full.mean, "{} and {}", half.mean, full.mean);
 }
 
 /// The files are public: they must not name a user's folders.

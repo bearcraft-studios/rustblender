@@ -147,6 +147,7 @@ fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[Obj
             wires: shown && Wireframe::show_surface_wire(show_wire, ob),
             loose: shown,
             edit_mode: if ob.is_in_edit_mode() && !hidden { overlay.select_mode } else { 0 },
+            weights: (overlay.edit_flag & overlay_private::overlay_edit::WEIGHT != 0).then_some(overlay.weight_user),
             ..MeshBatchRequest::default()
         };
         let w = wanted.entry(data).or_default();
@@ -575,6 +576,7 @@ impl Renderer {
                     camera_scene: scene.camera_scene,
                     is_viewport_image_render: false,
                     draw_background: true,
+                    mode_transfer: Vec::new(),
                     scene_update: scene.update,
                 };
                 o.draw(ctx, &overlays, &scene.workbench(), &v.textures);

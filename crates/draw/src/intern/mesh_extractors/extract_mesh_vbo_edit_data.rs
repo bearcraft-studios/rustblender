@@ -13,6 +13,7 @@
 
 use super::extract_mesh::{MeshRenderData, VertexLayout};
 use super::extract_mesh_vbo_lnor::extract_normals;
+use super::extract_mesh_vbo_weights::SkinRoot;
 use crate::intern::draw_attributes::{AttributeValues, attribute_values};
 use blenkernel::Mesh;
 use blenkernel::customdata::cd;
@@ -223,6 +224,9 @@ pub struct EditMeshData {
     pub points: Vec<u32>,
     /// In the middle of each face that is shown.
     pub fdots: Vec<([f32; 3], NormalAndFlag)>,
+    /// A weight for each of `pos`, when they are shown.
+    pub weights: Vec<f32>,
+    pub skin_roots: Vec<SkinRoot>,
 }
 
 /// `extract_edit_data`, `extract_lines`, `extract_points` and `extract_face_dots`. `mr` has a vertex

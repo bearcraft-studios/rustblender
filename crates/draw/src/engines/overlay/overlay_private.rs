@@ -49,6 +49,7 @@ pub mod overlay_edit {
     pub const LOOP_NORMALS: i64 = 1 << 1;
     pub const FACE_NORMALS: i64 = 1 << 2;
     pub const RETOPOLOGY: i64 = 1 << 3;
+    pub const WEIGHT: i64 = 1 << 4;
     pub const FACES: i64 = 1 << 6;
     pub const FACE_DOT: i64 = 1 << 7;
     pub const SEAMS: i64 = 1 << 8;
@@ -114,6 +115,9 @@ pub struct OverlaySettings {
     pub normals_length: f32,
     pub normals_constant_screen_size: f32,
     pub retopology_offset: f32,
+    pub weight_opacity: f32,
+    /// Which vertices without a weight are marked (`ToolSettings.weightuser`).
+    pub weight_user: i64,
     pub v3d_flag: i64,
     pub v3d_flag2: i64,
     pub gridflag: i64,
@@ -167,6 +171,8 @@ impl Default for OverlaySettings {
             normals_length: 0.1,
             normals_constant_screen_size: 7.0,
             retopology_offset: 0.01,
+            weight_opacity: 1.0,
+            weight_user: 0,
             v3d_flag: view_flag::SELECT_OUTLINE,
             v3d_flag2: 0,
             gridflag: grid_flag::FLOOR | grid_flag::X | grid_flag::Y | grid_flag::ORTHO_GRID,
@@ -215,6 +221,7 @@ impl OverlaySettings {
             s.normals_length = float(&o, "normals_length", d.normals_length);
             s.normals_constant_screen_size = float(&o, "normals_constant_screen_size", d.normals_constant_screen_size);
             s.retopology_offset = float(&o, "retopology_offset", d.retopology_offset);
+            s.weight_opacity = float(&o, "weight_paint_mode_opacity", d.weight_opacity);
             s.wireframe_threshold = float(&o, "wireframe_threshold", d.wireframe_threshold);
             s.wireframe_opacity = float(&o, "wireframe_opacity", d.wireframe_opacity);
             s.fade_alpha = float(&o, "fade_alpha", d.fade_alpha);
@@ -262,6 +269,7 @@ impl OverlaySettings {
             }
             if let Some(t) = scene.deref("toolsettings").and_then(|b| b.first()) {
                 s.select_mode = int(&t, "selectmode", d.select_mode);
+                s.weight_user = int(&t, "weightuser", d.weight_user);
             }
             if let Some(c) = scene.sub("cursor") {
                 s.cursor_location = c.floats::<3>("location").unwrap_or_default();
@@ -482,6 +490,8 @@ pub struct Resources {
     pub shapes: ShapeCache,
     /// A depth that hides nothing, for shaders that may have to read none.
     pub dummy_depth_tx: Texture,
+    /// The colours of weights from 0 to 1.
+    pub weight_ramp_tx: Texture,
     /// The theme's colours and sizes before the view's are added.
     theme_base: UniformData,
     /// For mixes that are made from display values.
@@ -531,6 +541,12 @@ impl FrameTextures {
         }
     }
 
+    /// The engines' picture, for what goes below all of it.
+    #[must_use]
+    pub fn render_fb(&self) -> FrameBuffer {
+        FrameBuffer::new("render_fb", self.size).color(&self.color_render)
+    }
+
     /// Colour and lines, with depth.
     #[must_use]
     pub fn overlay_line_fb(&self) -> FrameBuffer {
@@ -571,6 +587,21 @@ impl FrameTextures {
     }
 }
 
+const WEIGHT_RAMP_LEN: u32 = 256;
+
+/// The colours of weights (`Instance::ensure_weight_ramp_texture`), without a ramp of the user's.
+fn weight_ramp() -> Vec<u8> {
+    let color = |i: u32| {
+        let weight = i as f32 / 255.0;
+        const GAMMA: f32 = 1.5;
+        let hsv = [(2.0 / 3.0) * (1.0 - weight), 1.0, (0.5 + 0.5 * weight).powf(GAMMA)];
+        let [r, g, b] =
+            blenlib::math_color::hsv_to_rgb(hsv).map(|c| (c.powf(1.0 / GAMMA).clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        [r, g, b, 255]
+    };
+    (0..WEIGHT_RAMP_LEN).flat_map(color).collect()
+}
+
 impl Resources {
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, theme: &bTheme, prefs: &OverlayPreferences) -> Option<Self> {
@@ -578,11 +609,15 @@ impl Resources {
         let usage = gpu::texture::USAGE_SHADER_READ | wgpu::TextureUsages::COPY_DST;
         let dummy_depth_tx = Texture::new_2d(device, "dummy_depth", wgpu::TextureFormat::R32Float, (1, 1), usage, 1);
         dummy_depth_tx.update(queue, 0, &1.0f32.to_le_bytes());
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let weight_ramp_tx = Texture::new_2d(device, "weight_ramp", format, (WEIGHT_RAMP_LEN, 1), usage, 1);
+        weight_ramp_tx.update(queue, 0, &weight_ramp());
         Some(Self {
             globals_buf: UniformBuffer::new(device, "overlay globals"),
             clip_planes_buf: UniformBuffer::new(device, "overlay clip planes"),
             shapes: ShapeCache::new(device, &colors)?,
             dummy_depth_tx,
+            weight_ramp_tx,
             theme_base: UniformData::from_theme(theme, prefs),
             theme: Theme(Box::new(*theme)),
             prefs: *prefs,
@@ -858,6 +893,11 @@ impl PrimitiveBuf {
     pub fn line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 4]) {
         self.push(start, color);
         self.push(end, color);
+    }
+
+    pub fn line_with_colors(&mut self, start: [f32; 3], color_a: [f32; 4], end: [f32; 3], color_b: [f32; 4]) {
+        self.push(start, color_a);
+        self.push(end, color_b);
     }
 
     pub fn point(&mut self, position: [f32; 3], color: [f32; 4]) {

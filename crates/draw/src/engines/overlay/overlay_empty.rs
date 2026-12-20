@@ -17,7 +17,7 @@ use crate::intern::draw_context::ObjectRef;
 use crate::intern::draw_pass::Pass;
 use crate::intern::draw_state::DrawState;
 use blenlib::Float4x4;
-use gpu::{Context, PrimType, SamplerState};
+use gpu::{Context, ExtendMode, PrimType, SamplerState};
 use std::collections::HashMap;
 
 mod image {
@@ -32,14 +32,16 @@ mod image {
 
 /// A picture to be drawn.
 #[derive(Debug, Clone)]
-struct ImageDraw {
-    texture: MaterialTexture,
-    matrix: Float4x4,
-    color: [f32; 4],
-    use_alpha_blend: bool,
-    depth_set: bool,
+pub(super) struct ImageDraw {
+    pub(super) texture: MaterialTexture,
+    pub(super) matrix: Float4x4,
+    pub(super) color: [f32; 4],
+    pub(super) use_alpha_blend: bool,
+    pub(super) depth_set: bool,
+    /// In the view of a camera, not in the world.
+    pub(super) is_camera_background: bool,
     /// How far from the view, for drawing the farthest first.
-    distance: f32,
+    pub(super) distance: f32,
 }
 
 #[derive(Debug)]
@@ -213,6 +215,7 @@ impl Empties {
             color: ob.color,
             use_alpha_blend: im.use_alpha_blend,
             depth_set: im.depth_mode != 0,
+            is_camera_background: false,
             distance: -blenlib::dot_v3(forward, blenlib::sub_v3(camera, [x, y, z])),
         };
         match im.depth_mode {
@@ -252,7 +255,7 @@ impl Empties {
 }
 
 /// Draws pictures, the farthest first; `depth_bias` brings them a little nearer.
-fn images_end_sync(
+pub(super) fn images_end_sync(
     ctx: &Context,
     res: &Resources,
     state: &State,
@@ -272,7 +275,9 @@ fn images_end_sync(
         ps.state_set(sub, pass_state | state.clip_state());
         ps.shader_set(sub, &shader);
         res.bind(ps, sub);
-        let sampler = SamplerState { linear: true, ..SamplerState::DEFAULT };
+        // Images repeat, as every texture made of one does: their edges have some of the other side.
+        let repeat = ExtendMode::Repeat;
+        let sampler = SamplerState { linear: true, extend_x: repeat, extend_yz: repeat, ..SamplerState::DEFAULT };
         ps.bind_texture(sub, 0, &im.texture.texture.sampled, sampler);
         ps.push_constant(sub, "model_matrix", im.matrix.0);
         ps.push_constant(sub, "image_winmat", winmat.0);
@@ -280,6 +285,7 @@ fn images_end_sync(
         ps.push_constant(sub, "depth_set", im.depth_set);
         ps.push_constant(sub, "img_premultiplied", im.texture.premultiplied);
         ps.push_constant(sub, "img_alpha_blend", im.use_alpha_blend);
+        ps.push_constant(sub, "is_camera_background", im.is_camera_background);
         ps.draw_procedural(sub, PrimType::Tris, 1, 6);
     }
 }

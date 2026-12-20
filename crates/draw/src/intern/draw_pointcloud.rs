@@ -27,6 +27,8 @@ pub const TRIS_PER_POINT: u32 = 5;
 pub struct PointCloudData {
     pub pos_rad: Vec<[f32; 4]>,
     pub bounds: Option<([f32; 3], [f32; 3])>,
+    /// The points selected in edit mode; `None` without a selection, which means all.
+    pub selected: Option<Vec<u32>>,
 }
 
 impl PointCloudData {
@@ -45,6 +47,14 @@ impl PointCloudData {
         const POINT: i64 = 0;
         let positions = attribute_values(&pt, "position", POINT, member, cd::PROP_FLOAT3)?;
         let radii = attribute_values(&pt, "radius", POINT, member, cd::PROP_FLOAT);
+        let chosen = |is_chosen: &dyn Fn(usize) -> bool| (0..n).filter(|i| is_chosen(*i)).map(|i| i as u32).collect();
+        let bools = attribute_values(&pt, ".selection", POINT, member, cd::PROP_BOOL);
+        let floats = attribute_values(&pt, ".selection", POINT, member, cd::PROP_FLOAT);
+        let selected = match (&bools, &floats) {
+            (Some(b), _) => Some(chosen(&|i| b.get::<u8>(i).is_some_and(|v| v != 0))),
+            (_, Some(f)) => Some(chosen(&|i| f.get::<f32>(i).is_some_and(|v| v > 0.0))),
+            _ => None,
+        };
         let pos_rad: Vec<[f32; 4]> = (0..n)
             .map_while(|i| {
                 let [x, y, z] = positions.get::<[f32; 3]>(i)?;
@@ -58,7 +68,7 @@ impl PointCloudData {
             let join = |x: [f32; 3], y: [f32; 3], f: fn(f32, f32) -> f32| [f(x[0], y[0]), f(x[1], y[1]), f(x[2], y[2])];
             Some((join(a, lo, f32::min), join(z, hi, f32::max)))
         });
-        Some(Self { pos_rad, bounds })
+        Some(Self { pos_rad, bounds, selected })
     }
 
     /// `pointcloud_surface_get`.
@@ -74,7 +84,21 @@ impl PointCloudData {
             let buffers = BatchBuffers::new(vec![VertexBuffer { buffer, attribute }], None);
             Batch::new(PrimType::Points, buffers, 0, self.pos_rad.len() as u32)
         });
-        PointCloudBatchCache { surface, bounds: self.bounds }
+        let edit_selection = surface.as_ref().and_then(|surface: &Batch| {
+            let points = &surface.buffers;
+            let index = self.selected.clone().unwrap_or_else(|| (0..self.pos_rad.len() as u32).collect());
+            if index.is_empty() {
+                return None;
+            }
+            let elem = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("point cloud selection"),
+                contents: bytemuck::cast_slice(&index),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
+            });
+            let buffers = BatchBuffers::new(points.verts.clone(), Some(elem));
+            Some(Batch::new(PrimType::Points, buffers, 0, index.len() as u32))
+        });
+        PointCloudBatchCache { surface, edit_selection, bounds: self.bounds }
     }
 }
 
@@ -82,5 +106,7 @@ impl PointCloudData {
 #[derive(Debug, Clone)]
 pub struct PointCloudBatchCache {
     pub surface: Option<Batch>,
+    /// The selected points, for edit mode.
+    pub edit_selection: Option<Batch>,
     pub bounds: Option<([f32; 3], [f32; 3])>,
 }

@@ -21,6 +21,8 @@ const EXTRA: &str = "overlay_extra.wgsl";
 const SCREEN: &str = "overlay_screen.wgsl";
 const MESH: &str = "overlay_mesh.wgsl";
 const EDIT_MESH: &str = "overlay_edit_mesh.wgsl";
+const EDIT_OBJECT: &str = "overlay_edit_object.wgsl";
+const PAINT: &str = "overlay_paint.wgsl";
 const OUTLINE: &str = "overlay_outline.wgsl";
 const WIREFRAME: &str = "overlay_wireframe.wgsl";
 
@@ -211,7 +213,8 @@ pub fn image_plane() -> ShaderCreateInfo {
         .push_constant("ucolor", PushType::Vec4, 0)
         .push_constant("depth_set", PushType::I32, 0)
         .push_constant("img_premultiplied", PushType::I32, 0)
-        .push_constant("img_alpha_blend", PushType::I32, 0);
+        .push_constant("img_alpha_blend", PushType::I32, 0)
+        .push_constant("is_camera_background", PushType::I32, 0);
     view(globals(info))
 }
 
@@ -557,6 +560,52 @@ pub fn mesh_normal(name: &'static str) -> ShaderCreateInfo {
     models(view(globals(info)))
 }
 
+/// Lattices, points of point clouds in edit mode and the roots of skins, by the original's name.
+#[must_use]
+pub fn edit_object(name: &'static str) -> ShaderCreateInfo {
+    let lines = |define: &'static str| {
+        let info = ShaderCreateInfo::new(name).vertex(EDIT_OBJECT, "vert_lines").fragment(EDIT_OBJECT, "frag_lines", 2);
+        info.define("EDIT_LINES").define(define)
+    };
+    let points = |define: &'static str| {
+        let info =
+            ShaderCreateInfo::new(name).vertex(EDIT_OBJECT, "vert_points").fragment(EDIT_OBJECT, "frag_points", 2);
+        info.define("EDIT_OBJECT_POINTS").define(define)
+    };
+    let data = |info: ShaderCreateInfo| {
+        info.storage(DATA_SLOT, "data_buf", "array<VertexData>", Pass).push_constant("colorid", PushType::I32, 0)
+    };
+    let pulled =
+        |info: ShaderCreateInfo| models(info.storage(EXPAND_POS_SLOT, "edit_pos_buf", "array<vec4<f32>>", Batch));
+    let info = match name {
+        "overlay_edit_lattice_wire" => data(lines("LATTICE_WIRE")).sampler(0, "weight_tx", TextureType::Float2D, Pass),
+        "overlay_edit_lattice_point" => data(points("LATTICE_POINT")),
+        "overlay_edit_pointcloud" => {
+            pulled(points("POINTCLOUD")).storage(EXPAND_INDEX_SLOT, "edit_index", "array<u32>", Batch)
+        }
+        "overlay_edit_mesh_skin_root" => pulled(lines("SKIN_ROOT")),
+        _ => data(lines("OBJECT_WIRE")),
+    };
+    view(globals(info))
+}
+
+/// Surfaces in the colours of weights.
+#[must_use]
+pub fn paint_weight() -> ShaderCreateInfo {
+    let info = ShaderCreateInfo::new("overlay_paint_weight")
+        .vertex(PAINT, "vert_weight")
+        .fragment(PAINT, "frag_weight", 2)
+        .vertex_in(0, "pos", "vec3<f32>")
+        .vertex_in(1, "nor", "u32")
+        .vertex_in(2, "weight", "f32")
+        .sampler(0, "weight_tx", TextureType::Float2D, Pass)
+        .push_constant("light_dir", PushType::Vec4, 0)
+        .push_constant("opacity", PushType::F32, 0)
+        .push_constant("fake_shading", PushType::I32, 0)
+        .push_constant("draw_contours", PushType::I32, 0);
+    models(view(globals(info)))
+}
+
 #[must_use]
 pub fn outline_detect() -> ShaderCreateInfo {
     let info = ShaderCreateInfo::new("overlay_outline_detect")
@@ -609,6 +658,12 @@ pub fn all() -> Vec<ShaderCreateInfo> {
         mesh_normal("overlay_mesh_face_normal"),
         mesh_normal("overlay_mesh_loop_normal"),
         mesh_normal("overlay_mesh_vert_normal"),
+        paint_weight(),
+        edit_object("overlay_edit_lattice_wire"),
+        edit_object("overlay_edit_lattice_point"),
+        edit_object("overlay_edit_pointcloud"),
+        edit_object("overlay_edit_mesh_skin_root"),
+        edit_object("overlay_extra_wire_object"),
     ];
     use CurveShape::{Cylinder, Strand, StrandQuads, Strip};
     all.extend([Strand, StrandQuads, Strip, Cylinder].map(outline_prepass_curves));

@@ -47,6 +47,7 @@ pub fn draw(
     path: &Path,
     size: (u32, u32),
     is_image_render: bool,
+    mode_transfer: &[(String, f32)],
 ) -> Result<Vec<[f32; 4]>, String> {
     let file = BlendFile::open(path).map_err(|e| e.to_string())?;
     let scene = DisplayScene::read(&file);
@@ -79,6 +80,7 @@ pub fn draw(
         camera_scene: gpu_scene.camera_scene,
         is_viewport_image_render: is_image_render,
         draw_background: true,
+        mode_transfer: mode_transfer.to_vec(),
         scene_update: gpu_scene.update(),
     };
     renderer.viewport_display(&gpu_scene, &input, &overlays)

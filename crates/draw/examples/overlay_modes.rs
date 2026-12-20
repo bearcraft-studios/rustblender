@@ -34,7 +34,7 @@ fn main() -> Result<(), String> {
     println!("{}; {}x{}", gpu.describe(), size.0, size.1);
     println!("{:<28} {:>9} {:>9} {:>9} {:>9} {:>8} {:>5}", "mode", ">0", ">1", ">8", ">32", "mean", "max");
     for mode in &modes {
-        let ours = overlay_view::draw(&gpu, &mut renderer, &dir.join(format!("{mode}.blend")), size, true)?;
+        let ours = overlay_view::draw(&gpu, &mut renderer, &dir.join(format!("{mode}.blend")), size, true, &[])?;
         let bytes: Vec<u8> = ours.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(dir.join(format!("{mode}.ours.f32")), bytes).map_err(|e| e.to_string())?;
         let theirs = std::fs::read(dir.join(format!("{mode}.f32"))).map_err(|e| format!("{mode}: {e}"))?;

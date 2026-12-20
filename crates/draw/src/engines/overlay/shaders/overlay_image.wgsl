@@ -19,7 +19,9 @@ fn vert_main(@builtin(vertex_index) vert_id: u32) -> VertOut {
         select(-1.0, 1.0, vert_id == 1u || vert_id == 2u || vert_id == 4u),
         select(-1.0, 1.0, vert_id == 2u || vert_id == 4u || vert_id == 5u));
     let world_pos = push.model_matrix * vec4<f32>(pos, 0.0, 1.0);
-    var p = push.image_winmat * (view_buf[0].viewmat * world_pos);
+    // A camera's pictures are placed in its view.
+    let is_camera = push.is_camera_background != 0;
+    var p = push.image_winmat * select(view_buf[0].viewmat * world_pos, world_pos, is_camera);
     if (push.depth_set != 0) {
         // On the far plane, nearly.
         p.z = p.w - 2.4e-7;

@@ -8,7 +8,7 @@
 //! The overlay engine: goes through the objects once for all overlays, and draws them in the
 //! original's order into pictures of its own, which are merged with the view's in the end.
 //!
-//! Not here yet: what is shown in sculpt and paint modes, lattices, metaballs,
+//! Not here yet: what is shown in sculpt and paint modes, metaballs,
 //! curves, Grease Pencil, particles, fluids, motion paths, attribute values and picking.
 
 use super::overlay_antialiasing::AntiAliasing;
@@ -23,13 +23,16 @@ use super::overlay_facing::Facing;
 use super::overlay_fade::Fade;
 use super::overlay_force_field::ForceFields;
 use super::overlay_grid::Grid;
+use super::overlay_lattice::Lattices;
 use super::overlay_light::Lights;
 use super::overlay_lightprobe::LightProbes;
 use super::overlay_mesh::Meshes;
+use super::overlay_mode_transfer::{ModeTransfer, factor};
 use super::overlay_name::{bone_names, object_name};
 use super::overlay_object::OverlayData;
 use super::overlay_origin::Origins;
 use super::overlay_outline::Outline;
+use super::overlay_pointcloud::PointClouds;
 use super::overlay_private::{FrameTextures, OverlaySettings, Resources, State, ob_kind, overlay_flag};
 use super::overlay_relation::Relations;
 use super::overlay_shader_shared::OverlayPreferences;
@@ -59,6 +62,9 @@ struct OverlayLayer {
     facing: Facing,
     fade: Fade,
     force_fields: ForceFields,
+    lattices: Lattices,
+    mode_transfer: ModeTransfer,
+    pointclouds: PointClouds,
     lights: Lights,
     meshes: Meshes,
     light_probes: LightProbes,
@@ -83,6 +89,9 @@ pub struct OverlayInput {
     pub is_viewport_image_render: bool,
     /// Off to leave what nothing covers transparent.
     pub draw_background: bool,
+    /// The objects a mode was just handed over to, by name with the "OB", and how strong their flash
+    /// is: from 1 down to 0 (`mode_transfer_overlay_current_state`).
+    pub mode_transfer: Vec<(String, f32)>,
     /// Changes whenever the scene does.
     pub scene_update: u64,
 }
@@ -98,6 +107,7 @@ struct SyncKey {
     is_viewport_image_render: bool,
     camera_scene: CameraScene,
     curve_shape: CurveShape,
+    mode_transfer: Vec<(String, f32)>,
     /// The view, where something in the scene is sorted by it.
     viewmat: Option<Float4x4>,
 }
@@ -199,6 +209,7 @@ impl Instance {
             is_viewport_image_render: state.is_viewport_image_render,
             camera_scene: input.camera_scene,
             curve_shape: scene.curve_shape,
+            mode_transfer: input.mode_transfer.clone(),
             viewmat: sorted_by_view.then_some(input.viewmat),
         };
         if self.synced.as_ref() == Some(&key) {
@@ -209,6 +220,8 @@ impl Instance {
         if self.synced.as_ref().is_none_or(|k| k.scene_update != key.scene_update) {
             self.regular.empties.forget_images();
             self.infront.empties.forget_images();
+            self.regular.cameras.forget_images();
+            self.infront.cameras.forget_images();
         }
         let res = &self.resources;
         self.manager.begin_sync();
@@ -219,9 +232,10 @@ impl Instance {
         let native_lines = lines > scene.quad_lines_max;
         for layer in [&mut self.regular, &mut self.infront] {
             layer.begin_sync(ctx, res, tx, state, native_lines);
+            layer.mode_transfer.begin_sync(ctx, res, state, !input.mode_transfer.is_empty());
         }
         for ob in scene.objects {
-            self.object_sync(ctx, ob, scene, state, &input.camera_scene);
+            self.object_sync(ctx, ob, scene, state, input);
         }
         let res = &self.resources;
         for layer in [&mut self.regular, &mut self.infront] {
@@ -240,7 +254,7 @@ impl Instance {
         ob: &ObjectRef,
         scene: &WorkbenchScene<'_>,
         state: &State,
-        camera_scene: &CameraScene,
+        input: &OverlayInput,
     ) {
         let res = &self.resources;
         let in_front = ob.is_in_front();
@@ -268,13 +282,17 @@ impl Instance {
         if ob.is_in_edit_mode()
             && let Some(edit) = mesh.and_then(|m| m.edit.as_ref())
         {
-            layer.meshes.edit_object_sync(ctx, edit, handle());
+            layer.meshes.edit_object_sync(ctx, edit, ob.overlay.has_edit_cage, handle());
+        }
+        if let Some(points) = points.filter(|_| ob.is_in_edit_mode()) {
+            layer.pointclouds.edit_object_sync(points, handle());
         }
         match ob.ob_type {
             ob_kind::EMPTY => layer.empties.object_sync(ctx, ob, res, state),
-            ob_kind::CAMERA => layer.cameras.object_sync(ob, res, state, camera_scene),
+            ob_kind::CAMERA => layer.cameras.object_sync(ctx, ob, res, state, &input.camera_scene),
             ob_kind::LAMP => layer.lights.object_sync(ob, res, state),
             ob_kind::LIGHTPROBE => layer.light_probes.object_sync(ob, res),
+            ob_kind::LATTICE => layer.lattices.object_sync(ob, res),
             ob_kind::SPEAKER => layer.speakers.object_sync(ob, res),
             ob_kind::ARMATURE => layer.armatures.object_sync(ob, res, state, scene),
             _ => {}
@@ -289,6 +307,9 @@ impl Instance {
         if let Some(surface) = surface(ob, scene).filter(|_| !is_hidden) {
             if layer.facing.wants(ob) {
                 layer.facing.object_sync(surface, handle());
+            }
+            if let Some(factor) = factor(&input.mode_transfer, ob) {
+                layer.mode_transfer.object_sync(ob, surface, factor, handle());
             }
             if layer.fade.wants(ob, state) {
                 layer.fade.object_sync(surface, handle());
@@ -334,6 +355,8 @@ impl Instance {
         // With X-ray the overlays have a depth of their own, still empty.
         let clear = if state.xray_enabled { clear.clear_depth_stencil(Some(1.0), None) } else { clear };
         ctx.render_pass(&clear, |_| {});
+        let mut below = [&mut regular.cameras.background_scene_ps, &mut infront.cameras.background_scene_ps];
+        manager.submit_all(ctx, &mut below, view, &tx.render_fb());
         manager.submit(ctx, &mut regular.empties.images_ps, view, &tx.overlay_fb());
         if state.xray_enabled || state.settings.shading_type > draw_type::SOLID {
             let fb = gpu::FrameBuffer::new("overlay_in_front_clear", tx.size).depth(&tx.depth_target_in_front);
@@ -350,11 +373,13 @@ impl Instance {
         self.outline.draw(ctx, manager, view, res, &tx, &state);
 
         manager.submit(ctx, &mut regular.fade.ps, view, &tx.overlay_fb());
+        manager.submit(ctx, &mut regular.mode_transfer.ps, view, &tx.overlay_fb());
         let mut lines = regular.lines();
         lines.push(&mut self.grid.ps);
         manager.submit_all(ctx, &mut lines, view, &tx.overlay_line_fb());
         manager.submit(ctx, &mut infront.facing.ps, view, &tx.overlay_fb());
         manager.submit(ctx, &mut infront.fade.ps, view, &tx.overlay_in_front_fb());
+        manager.submit(ctx, &mut infront.mode_transfer.ps, view, &tx.overlay_in_front_fb());
         manager.submit_all(ctx, &mut infront.lines(), view, &tx.overlay_line_in_front_fb());
         regular.wireframe.post_draw(ctx);
         infront.wireframe.post_draw(ctx);
@@ -367,11 +392,18 @@ impl Instance {
         let mut line_only = regular.meshes.line_only_passes();
         line_only.extend(infront.meshes.line_only_passes());
         manager.submit_all(ctx, &mut line_only, view, &tx.overlay_line_only_fb());
-        let mut color_only =
-            [&mut regular.empties.images_front_ps, &mut infront.empties.images_front_ps, &mut self.origins.ps];
+        let mut color_only = [
+            &mut regular.empties.images_front_ps,
+            &mut infront.empties.images_front_ps,
+            &mut regular.cameras.foreground_ps,
+            &mut infront.cameras.foreground_ps,
+            &mut self.origins.ps,
+        ];
         manager.submit_all(ctx, &mut color_only, view, &tx.overlay_color_only_fb());
 
         let mut output = [
+            &mut regular.cameras.background_ps,
+            &mut infront.cameras.background_ps,
             &mut regular.empties.images_back_ps,
             &mut self.background.ps,
             &mut self.anti_aliasing.ps,
@@ -406,6 +438,8 @@ impl OverlayLayer {
         self.facing.begin_sync(ctx, res, state);
         self.fade.begin_sync(ctx, res, state);
         self.force_fields.begin_sync();
+        self.lattices.begin_sync(state);
+        self.pointclouds.begin_sync(ctx, res, state);
         self.lights.begin_sync(state);
         self.meshes.begin_sync(ctx, res, tx, state);
         self.light_probes.begin_sync(ctx, res, tx, state);
@@ -421,6 +455,7 @@ impl OverlayLayer {
         self.cameras.end_sync(ctx, res, state);
         self.empties.end_sync(ctx, res, state);
         self.force_fields.end_sync(ctx, res, state);
+        self.lattices.end_sync(ctx, res, state);
         self.lights.end_sync(ctx, res, state);
         self.light_probes.end_sync(ctx, res, state);
         self.relations.end_sync(ctx, res, state);
@@ -439,6 +474,8 @@ impl OverlayLayer {
             &mut self.lights.ps,
             &mut self.light_probes.ps,
             &mut self.speakers.ps,
+            &mut self.lattices.ps,
+            &mut self.pointclouds.ps,
             &mut self.relations.ps,
             &mut self.armatures.ps,
         ]

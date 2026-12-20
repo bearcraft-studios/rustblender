@@ -20,6 +20,7 @@ use crate::intern::mesh_extractors::extract_mesh_vbo_edit_data::{
 };
 use crate::intern::mesh_extractors::extract_mesh_vbo_lnor::extract_normals;
 use crate::intern::mesh_extractors::extract_mesh_vbo_pos::extract_positions;
+use crate::intern::mesh_extractors::extract_mesh_vbo_weights::{extract_skin_roots, extract_weights};
 use blenkernel::Mesh;
 use blenkernel::mesh_geometry::mesh_geometry;
 use blenloader::{BlendFile, StructRef};
@@ -54,6 +55,8 @@ pub struct MeshBatchRequest {
     /// What the edit mode shows, for this kind of selection (`ToolSettings.selectmode`); 0 for a
     /// mesh that is not being edited.
     pub edit_mode: i64,
+    /// Weights of the active vertex group in edit mode, and which vertices without one are marked.
+    pub weights: Option<i64>,
 }
 
 impl MeshBatchRequest {
@@ -69,6 +72,7 @@ impl MeshBatchRequest {
             loose: self.loose || o.loose,
             visible_only: self.visible_only || o.visible_only,
             edit_mode: if o.edit_mode != 0 { o.edit_mode } else { self.edit_mode },
+            weights: o.weights.or(self.weights),
         }
     }
 
@@ -214,7 +218,7 @@ pub fn upload_meshes(
             let all = range(&(0..m.tris.indices.len() as u32));
             MeshBatchCache {
                 // Lines for overlays are added later (`add_lines`).
-                request: MeshBatchRequest { wires: false, loose: false, edit_mode: 0, ..*request },
+                request: MeshBatchRequest { wires: false, loose: false, edit_mode: 0, weights: None, ..*request },
                 wires: None,
                 loose_edges: None,
                 loose_points: None,
@@ -273,14 +277,21 @@ pub fn add_lines(
             }
             lines.loose = (want.loose && !has.loose).then(|| extract_loose(&mesh));
             if want.edit_mode != 0
-                && want.edit_mode != has.edit_mode
-                && let Some(me) = file.block(*b).and_then(|b| b.first())
+                && (want.edit_mode != has.edit_mode || (want.weights.is_some() && want.weights != has.weights))
+                && let Some(block) = file.block(*b)
+                && let Some(me) = block.first()
             {
                 let mut mr = MeshRenderData::new(&mesh, 1, true);
                 if mr.vert_normals.is_empty() {
                     mr.vert_normals = mesh_geometry(&mesh, false).vert_normals;
                 }
-                lines.edit = Some(extract_edit_mesh(&mr, &mut EditState::read(&me), want.edit_mode));
+                let mut edit = extract_edit_mesh(&mr, &mut EditState::read(&me), want.edit_mode);
+                if let Some(alert) = want.weights {
+                    edit.weights = extract_weights(block, &me, &mesh, alert);
+                    edit.weights.resize(edit.pos.len(), 0.0);
+                }
+                edit.skin_roots = extract_skin_roots(&me, &mesh);
+                lines.edit = Some(edit);
             }
             lines
         })
@@ -305,6 +316,7 @@ pub fn add_lines(
     {
         if let Some(edit) = &m.edit {
             c.request.edit_mode = want.edit_mode;
+            c.request.weights = want.weights;
             c.edit = Some(EditMeshBatches::upload(device, edit));
         }
         if let Some((lines, is_manifold)) = &m.edge_detection {
@@ -343,6 +355,9 @@ pub struct EditMeshBatches {
     pub vert_normals: Option<Batch>,
     /// The middles of faces: their normals are four floats, the last one saying what is selected.
     pub fdots: Option<Batch>,
+    /// The triangles with a weight for each corner, when weights are shown.
+    pub weights: Option<Batch>,
+    pub skin_roots: Option<Batch>,
 }
 
 impl EditMeshBatches {
@@ -373,7 +388,14 @@ impl EditMeshBatches {
             vertex("pos", wgpu::VertexFormat::Float32x3, bytemuck::cast_slice(&dots)),
             vertex("nor", wgpu::VertexFormat::Float32x4, bytemuck::cast_slice(&dot_normals)),
         ];
+        let weight = vertex("weight", wgpu::VertexFormat::Float32, bytemuck::cast_slice(&m.weights));
+        let roots = vec![vertex("pos", wgpu::VertexFormat::Float32x4, bytemuck::cast_slice(&m.skin_roots))];
         Self {
+            weights: (!m.weights.is_empty())
+                .then(|| batch(PrimType::Tris, &[&pos, &nor, &weight], m.tris.as_flattened()))
+                .flatten(),
+            skin_roots: (!m.skin_roots.is_empty())
+                .then(|| Batch::new(PrimType::Points, BatchBuffers::new(roots, None), 0, m.skin_roots.len() as u32)),
             tris: batch(PrimType::Tris, &with_corners, m.tris.as_flattened()),
             lines: batch(PrimType::Lines, &with_corners, m.lines.as_flattened()),
             points: batch(PrimType::Points, &with_corners, &m.points),

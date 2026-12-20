@@ -7,8 +7,7 @@
 
 //! Meshes in edit mode: their faces, edges, vertices and normals, with what is selected.
 //!
-//! Waiting: colours by weight and by mesh analysis, the roots of skins, measurements as text, and
-//! the cages of modifiers. The UV editor's meshes (`MeshUVs`) come with that editor.
+//! Waiting: colours by mesh analysis and measurements as text. The UV editor's meshes (`MeshUVs`) come with that editor.
 
 use super::overlay_private::{FrameTextures, Resources, State, overlay_edit};
 use super::overlay_shader as shaders;
@@ -22,6 +21,7 @@ use gpu::{Context, PrimType, SamplerState, Shader};
 use std::sync::Arc;
 
 // How far each part is moved towards the viewer, so that none hides in another.
+const CAGE_NDC_OFFSET: f32 = 0.5;
 const EDGE_NDC_OFFSET: f32 = 1.0;
 const VERT_NDC_OFFSET: f32 = 1.5;
 
@@ -29,7 +29,11 @@ const VERT_NDC_OFFSET: f32 = 1.5;
 pub struct Meshes {
     /// Depth of what faces are compared with, for the "retopology" overlay.
     prepass_ps: Pass,
+    weight_ps: Pass,
     faces_ps: Pass,
+    /// Faces of meshes that modifiers change, moved off the surface.
+    cages_ps: Pass,
+    skin_roots_ps: Pass,
     normals_ps: Pass,
     edges_ps: Pass,
     verts_ps: Pass,
@@ -37,6 +41,7 @@ pub struct Meshes {
     xray_enabled: bool,
     xray_flag_enabled: bool,
     show_retopology: bool,
+    show_weight: bool,
     /// Faces, corners and vertices.
     show_normals: [bool; 3],
     select_vert: bool,
@@ -58,7 +63,10 @@ impl Default for Meshes {
     fn default() -> Self {
         Self {
             prepass_ps: Pass::main("Prepass"),
+            weight_ps: Pass::simple("Edit Weight"),
             faces_ps: Pass::main("Faces"),
+            cages_ps: Pass::main("Cages"),
+            skin_roots_ps: Pass::main("SkinRoots"),
             normals_ps: Pass::main("Normals"),
             edges_ps: Pass::main("Edges"),
             verts_ps: Pass::main("Verts"),
@@ -66,6 +74,7 @@ impl Default for Meshes {
             xray_enabled: false,
             xray_flag_enabled: false,
             show_retopology: false,
+            show_weight: false,
             show_normals: [false; 3],
             select_vert: false,
             select_face_dots: false,
@@ -94,6 +103,7 @@ impl Meshes {
         let select_face = s.select_mode & select_mode::FACE != 0;
         self.select_face_dots = (has(overlay_edit::FACE_DOT) || state.xray_flag_enabled) && select_face;
         self.show_retopology = has(overlay_edit::RETOPOLOGY) && !state.xray_enabled;
+        self.show_weight = has(overlay_edit::WEIGHT);
         self.show_normals =
             [overlay_edit::FACE_NORMALS, overlay_edit::LOOP_NORMALS, overlay_edit::VERT_NORMALS].map(has);
         let retopology_offset = if self.show_retopology { s.retopology_offset.max(f32::EPSILON) } else { 0.0 };
@@ -105,7 +115,10 @@ impl Meshes {
 
         for ps in [
             &mut self.prepass_ps,
+            &mut self.weight_ps,
             &mut self.faces_ps,
+            &mut self.cages_ps,
+            &mut self.skin_roots_ps,
             &mut self.normals_ps,
             &mut self.edges_ps,
             &mut self.verts_ps,
@@ -144,6 +157,31 @@ impl Meshes {
             ctx.shaders.get("overlay_edit_mesh_face", shaders::mesh_edit_face),
         );
         common(&mut self.faces_ps, face_alpha, 0.0);
+        start(&mut self.cages_ps, blended, ctx.shaders.get("overlay_edit_mesh_face", shaders::mesh_edit_face));
+        common(&mut self.cages_ps, face_alpha, CAGE_NDC_OFFSET);
+        if self.show_weight
+            && let Some(shader) = ctx.shaders.get("overlay_paint_weight", shaders::paint_weight)
+        {
+            let (ps, root) = (&mut self.weight_ps, Pass::ROOT);
+            ps.state_set(root, DrawState::WRITE_COLOR | DrawState::WRITE_DEPTH | depth | clip);
+            ps.shader_set(root, &shader);
+            res.bind(ps, root);
+            let sampler = SamplerState { linear: true, ..SamplerState::DEFAULT };
+            ps.bind_texture(root, 0, &res.weight_ramp_tx.sampled, sampler);
+            // An arbitrary light, to hint at the shape behind the weights.
+            let ([x, y, z], _) = blenlib::normalize_v3([0.0, 0.5, 0.86602]);
+            ps.push_constant(root, "light_dir", [x, y, z, 0.0]);
+            ps.push_constant(root, "opacity", s.weight_opacity);
+            ps.push_constant(root, "fake_shading", s.shading_type != draw_type::WIRE);
+            ps.push_constant(root, "draw_contours", false);
+        }
+        let root_name = "overlay_edit_mesh_skin_root";
+        if let Some(shader) = ctx.shaders.get(root_name, || shaders::edit_object(root_name)) {
+            let (ps, root) = (&mut self.skin_roots_ps, Pass::ROOT);
+            ps.state_set(root, blended | DrawState::WRITE_DEPTH | clip);
+            ps.shader_set(root, &shader);
+            res.bind(ps, root);
+        }
         start(&mut self.edges_ps, blended, ctx.shaders.get("overlay_edit_mesh_edge", shaders::mesh_edit_edge));
         common(&mut self.edges_ps, backwire_opacity, EDGE_NDC_OFFSET);
         self.edges_ps.push_constant(Pass::ROOT, "do_smooth_wire", state.prefs.smooth_edit_wire);
@@ -174,12 +212,15 @@ impl Meshes {
     }
 
     /// `edit_object_sync`
-    pub fn edit_object_sync(&mut self, ctx: &Context, mesh: &EditMeshBatches, handle: ResourceHandle) {
+    pub fn edit_object_sync(&mut self, ctx: &Context, mesh: &EditMeshBatches, has_cage: bool, handle: ResourceHandle) {
         let root = Pass::ROOT;
         if self.show_retopology
             && let Some(tris) = &mesh.tris
         {
             self.prepass_ps.draw(root, tris, handle, 0);
+        }
+        if let Some(weights) = mesh.weights.as_ref().filter(|_| self.show_weight) {
+            self.weight_ps.draw(root, weights, handle, 0);
         }
         let kinds = [
             ("overlay_mesh_face_normal", &mesh.fdots),
@@ -204,7 +245,8 @@ impl Meshes {
             self.edges_ps.draw_expand(root, lines, PrimType::Tris, 2, handle);
         }
         if let Some(tris) = &mesh.tris {
-            self.faces_ps.draw(root, tris, handle, 0);
+            let ps = if has_cage { &mut self.cages_ps } else { &mut self.faces_ps };
+            ps.draw(root, tris, handle, 0);
         }
         if let Some(points) = mesh.points.as_ref().filter(|_| self.select_vert) {
             self.verts_ps.draw_expand(root, points, PrimType::Tris, 2, handle);
@@ -212,23 +254,30 @@ impl Meshes {
         if let Some(dots) = mesh.fdots.as_ref().filter(|_| self.select_face_dots) {
             self.facedots_ps.draw_expand(root, dots, PrimType::Tris, 2, handle);
         }
+        if let Some(roots) = &mesh.skin_roots {
+            // Fifteen lines, each of two triangles.
+            self.skin_roots_ps.draw_expand(root, roots, PrimType::Tris, 30, handle);
+        }
     }
 
     /// What depends on the view.
     pub fn pre_draw(&mut self, ndc_offset_factor: f32) {
-        for ps in [&mut self.faces_ps, &mut self.edges_ps, &mut self.verts_ps, &mut self.facedots_ps] {
+        for ps in
+            [&mut self.faces_ps, &mut self.cages_ps, &mut self.edges_ps, &mut self.verts_ps, &mut self.facedots_ps]
+        {
             ps.push_constant_update(Pass::ROOT, "ndc_offset_factor", ndc_offset_factor);
         }
     }
 
     /// `draw_line`: what is tested against depth.
     pub fn line_passes(&mut self) -> Vec<&mut Pass> {
-        let mut passes = vec![&mut self.prepass_ps];
+        let mut passes = vec![&mut self.prepass_ps, &mut self.weight_ps];
         if !self.xray_enabled {
-            passes.push(&mut self.faces_ps);
+            passes.extend([&mut self.faces_ps, &mut self.cages_ps]);
         }
         if !self.xray_flag_enabled {
-            passes.extend([&mut self.normals_ps, &mut self.edges_ps, &mut self.verts_ps, &mut self.facedots_ps]);
+            passes.extend([&mut self.normals_ps, &mut self.edges_ps, &mut self.verts_ps]);
+            passes.extend([&mut self.skin_roots_ps, &mut self.facedots_ps]);
         }
         passes
     }
@@ -237,10 +286,11 @@ impl Meshes {
     pub fn line_only_passes(&mut self) -> Vec<&mut Pass> {
         let mut passes = Vec::new();
         if self.xray_enabled {
-            passes.push(&mut self.faces_ps);
+            passes.extend([&mut self.faces_ps, &mut self.cages_ps]);
         }
         if self.xray_flag_enabled {
-            passes.extend([&mut self.normals_ps, &mut self.edges_ps, &mut self.verts_ps, &mut self.facedots_ps]);
+            passes.extend([&mut self.normals_ps, &mut self.edges_ps, &mut self.verts_ps]);
+            passes.extend([&mut self.skin_roots_ps, &mut self.facedots_ps]);
         }
         passes
     }
