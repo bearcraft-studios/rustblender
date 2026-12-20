@@ -143,13 +143,7 @@ fn graph_of_objects_is_blenders() {
 
 /// Relations that can't be made yet: their paths lead through callbacks of RNA that aren't ported, with
 /// how often each is missing. Whoever ports one takes its line out: the test fails until then.
-const WAIT_FOR_RNA: [(&str, usize); 2] = [
-    // `rna_Armature_bones_next`.
-    (
-        "relations: missing ARArmature|Parameters Component||DRIVER(bones[\"Bone.2\"].bbone_easein) -> \
-         OBRig|Bone Component|Bone.2|BONE_SEGMENTS(): Arm Bone -> Driver -> Bone",
-        4,
-    ),
+const WAIT_FOR_RNA: [(&str, usize); 1] = [
     // `rna_SequenceEditor_strips_all_begin`.
     (
         "relations: missing SCScene|Parameters Component||DRIVER(sequence_editor.strips_all[\"Color\"].blend_alpha) -> \
