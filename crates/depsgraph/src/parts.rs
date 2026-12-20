@@ -8,6 +8,7 @@
 use crate::anim::DnaAnimation;
 use crate::depsgraph::{Depsgraph, EvalId};
 use crate::node::EvalOp;
+use crate::rig::{DnaRig, EvalCurveData};
 use blenkernel::bmain::{IdData, IdRef, Main};
 use blenkernel::object_runtime::EvalData;
 use blenlib::Float3;
@@ -86,10 +87,7 @@ pub trait Animation: Send + Sync {
     fn write_back(&self, _eval: &EvalId, _main: &mut Main, _id: IdRef) {}
 }
 
-/// Constraints and poses.
-///
-/// **Waits for** `blenkernel`'s `constraint`, `armature_update` and `ikplugin`: until then
-/// constraints change nothing and poses are as they were saved.
+/// Constraints and poses: [`DnaRig`].
 pub trait Rig: Send + Sync {
     /// `BKE_object_eval_constraints`: solves the constraints of an object, whose matrix is in
     /// `object.object_to_world`.
@@ -123,14 +121,25 @@ pub struct Parts {
 
 impl Default for Parts {
     fn default() -> Parts {
-        Parts { animation: Arc::new(DnaAnimation::default()), rig: Arc::new(NoRig), geometry: Arc::new(NoModifiers) }
+        let animation = Arc::new(DnaAnimation::default());
+        let rig = DnaRig { animation: Arc::clone(&animation) };
+        Parts { animation, rig: Arc::new(rig), geometry: Arc::new(NoModifiers) }
     }
 }
 
-struct NoRig;
-impl Rig for NoRig {}
 struct NoModifiers;
-impl Geometry for NoModifiers {}
+
+impl Geometry for NoModifiers {
+    fn object_geometry(&self, cx: &EvalContext<'_>, ob: &EvalId, data: Option<&EvalId>) -> Option<Arc<dyn EvalData>> {
+        let data = data?.data.clone();
+        if &data.code == b"CU"
+            && let Some(curve) = ob.data.own::<dna::Object>().and_then(|ob| EvalCurveData::new(cx, ob, &data))
+        {
+            return Some(Arc::new(curve));
+        }
+        Some(Arc::new(OriginalGeometry { data }))
+    }
+}
 
 /// Geometry without modifiers: the data as it is, shared.
 pub struct OriginalGeometry {

@@ -38,6 +38,7 @@ impl Depsgraph {
         let Some(mut eval) = self.eval_mut(id_node) else { return };
         eval.data = orig.data.clone();
         eval.is_expanded = true;
+        eval.copied_at = self.update_count;
         eval.anim = None;
         match &node.code {
             b"SC" => {

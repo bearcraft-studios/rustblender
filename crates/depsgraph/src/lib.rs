@@ -31,6 +31,7 @@ pub mod object_dupli;
 pub mod parts;
 pub mod query;
 pub mod query_iter;
+pub mod rig;
 mod rna_data;
 mod scene_update;
 

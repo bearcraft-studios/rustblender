@@ -74,6 +74,8 @@ pub struct EvalId {
     pub data: IdData,
     /// Made from the original at all (`deg_eval_copy_is_expanded`).
     pub is_expanded: bool,
+    /// The count of the evaluation that copied it from the original last.
+    pub copied_at: u64,
     /// Of objects.
     pub object: ObjectRuntime,
     /// What another part of the program keeps for an ID of its kind, until it is copied again.
@@ -84,7 +86,7 @@ pub struct EvalId {
 
 impl EvalId {
     pub(crate) fn new(data: IdData) -> EvalId {
-        EvalId { data, is_expanded: false, object: ObjectRuntime::default(), runtime: None, anim: None }
+        EvalId { data, is_expanded: false, copied_at: 0, object: ObjectRuntime::default(), runtime: None, anim: None }
     }
 }
 

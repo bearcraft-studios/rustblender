@@ -16,15 +16,18 @@ use crate::builder::rna::context_pointer;
 use crate::builder::rna_paths::{pointer_rna, rna_id_pointer};
 use crate::depsgraph::EvalId;
 use crate::parts::{Animation, EvalContext, RnaPointer};
+use crate::rig::rig_object;
 use crate::rna_data::MainData;
 use blenkernel::action::{Action, Actions};
 use blenkernel::anim_data::AnimData;
 use blenkernel::anim_enums::*;
 use blenkernel::anim_sys::{AnimCache, evaluate_animdata, resolve_path, write_to_prop};
 use blenkernel::bmain::{IdData, IdRef, Main, Place};
+use blenkernel::constraint::world_to_local;
 use blenkernel::fcurve::calculate_fcurve;
 use blenkernel::fcurve_driver::{BoneTransform, DriverContext, DriverSource, ObjectTransform, PropertyValue};
 use blenkernel::id_read::IdReader;
+use blenkernel::object_eval::EvalObjects;
 use blenkernel::object_update::object_to_mat4;
 use blenlib::Float4x4;
 use dna::{Object, Ptr};
@@ -104,7 +107,7 @@ pub struct DnaAnimation {
 
 impl DnaAnimation {
     /// The Actions as they are now.
-    fn actions(&self, cx: &EvalContext<'_>) -> Arc<Actions> {
+    pub(crate) fn actions(&self, cx: &EvalContext<'_>) -> Arc<Actions> {
         let mut p = self.parsed.lock().unwrap_or_else(PoisonError::into_inner);
         if p.checked != cx.graph.update_count {
             p.checked = cx.graph.update_count;
@@ -324,8 +327,19 @@ impl DriverSource for GraphSource<'_> {
         })
     }
 
-    fn bone(&self, _: Ptr, _: &str) -> Option<BoneTransform> {
-        // **Waits for** poses ([`crate::parts::Rig`]).
-        None
+    fn bone(&self, id: Ptr, name: &str) -> Option<BoneTransform> {
+        let shared = rig_object(self.cx, self.cx.main.find(id)?, false)?;
+        let (arm, pose) = shared.posed()?;
+        let i = arm.find(name)?;
+        let c = pose.at(i);
+        Some(BoneTransform {
+            pose_mat: c.pose_mat,
+            pose_head: c.pose_head,
+            loc: c.loc,
+            eul: c.eul,
+            rotmode: c.rotmode,
+            local: c.to_mat4(arm.bone(i)),
+            local_with_constraints: world_to_local(&EvalObjects::default(), &shared, Some(i)),
+        })
     }
 }

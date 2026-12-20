@@ -1,0 +1,367 @@
+// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// After source/blender/blenkernel/intern/armature_update.cc, constraint.cc and object_update.cc (v5.3.1).
+
+//! Poses and constraints as operations of the graph, each bone and each chain one of its own.
+//!
+//! A step takes the poses and transforms it reads from as they are ([`Arc`]s), lets go of every lock,
+//! solves, and publishes what it found.
+
+use crate::anim::DnaAnimation;
+use crate::depsgraph::EvalId;
+use crate::node::EvalOp;
+use crate::parts::{EvalContext, OriginalGeometry, Rig};
+use blenkernel::action::Actions;
+use blenkernel::armature::{Armature, Pose};
+use blenkernel::armature_shared::SharedPose;
+use blenkernel::armature_update as update;
+use blenkernel::bmain::{IdData, IdRef};
+use blenkernel::constraint::{Constraint, ConstraintData, ConstraintOb, constraints_read, constraints_store};
+use blenkernel::id_read::IdReader;
+use blenkernel::key::Key;
+use blenkernel::object_eval::{EvalCurve, EvalMesh, EvalObject, EvalObjects, bone_parent_matrix};
+use blenkernel::object_runtime::EvalData;
+
+use blenlib::{Float3, Float4x4};
+use dna::{Object, Ptr, str_of};
+use std::any::Any;
+use std::sync::{Arc, LazyLock};
+
+/// The evaluated data of an armature object: its pose.
+pub struct EvalPose {
+    pub pose: Arc<SharedPose>,
+    /// The evaluation it was made in, and the copies of the object and the armature it was read from.
+    made: u64,
+    copies: [u64; 2],
+}
+
+impl EvalPose {
+    /// The pose of an evaluated object.
+    #[must_use]
+    pub fn of(data: Option<&Arc<dyn EvalData>>) -> Option<&EvalPose> {
+        data?.as_any().downcast_ref()
+    }
+}
+
+impl EvalData for EvalPose {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn parent_bone(&self, child: &Object) -> Option<Float4x4> {
+        let name = str_of(&child.parsubstr);
+        let factor = child.parent_bone_head_tail_factor;
+        Some(bone_parent_matrix(&self.pose.armature, &self.pose.view(), &name, factor))
+    }
+}
+
+/// The evaluated data of a legacy curve object: the curve with its path.
+/// **Waits for** modifiers on curves, and bevels as meshes.
+pub struct EvalCurveData {
+    pub curve: EvalCurve,
+    original: OriginalGeometry,
+}
+
+impl EvalCurveData {
+    /// `BKE_displist_make_curveTypes` as far as paths need it.
+    #[must_use]
+    pub fn new(cx: &EvalContext<'_>, ob: &Object, data: &IdData) -> Option<EvalCurveData> {
+        let key = data.own::<dna::Curve>()?.key;
+        let key = cx.main.find(key).and_then(|id| cx.graph.evaluated(id)).map(|e| e.data.clone());
+        let key = key.and_then(|k| Some(Key::read(&IdReader::of(&k), k.own::<dna::Key>()?)));
+        let only = EvalObject::of(ob, &Default::default()).shape_only;
+        Some(EvalCurveData {
+            curve: EvalCurve::of(data, key.as_ref(), only)?,
+            original: OriginalGeometry { data: data.clone() },
+        })
+    }
+}
+
+impl EvalData for EvalCurveData {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn parent_curve(&self, child: &Object) -> Option<Float4x4> {
+        self.curve.parent_matrix(child.trackflag, child.upflag)
+    }
+
+    fn parent_vertex(&self, nr: i32, use_evaluated_indices: bool) -> Option<Float3> {
+        self.original.parent_vertex(nr, use_evaluated_indices)
+    }
+}
+
+/// An evaluated object as constraints read it, kept until it changes.
+struct RigObject {
+    key: [u64; 5],
+    ob: Arc<EvalObject<'static>>,
+}
+
+/// An armature read from its evaluated data.
+struct RigArmature(Arc<Armature>);
+
+static NO_ACTIONS: LazyLock<Actions> = LazyLock::new(Actions::default);
+
+/// `BKE_pose_eval_*` and `BKE_object_eval_constraints`.
+pub struct DnaRig {
+    pub(crate) animation: Arc<DnaAnimation>,
+}
+
+impl Rig for DnaRig {
+    fn object_constraints(&self, cx: &EvalContext<'_>, id_node: u32) {
+        let Some((data, runtime)) = cx.graph.eval(id_node).map(|e| (e.data.clone(), e.object.clone())) else { return };
+        let Some(d) = data.own::<Object>().filter(|d| !d.constraints.first_.is_null()) else { return };
+        let mut constraints = constraints_read(&IdReader::of(&data), d.constraints);
+        // Not as a target of others, but as it is right now.
+        let mut ob = EvalObject::of(d, &runtime);
+        ob.constraints.clone_from(&constraints);
+        let mut objects = EvalObjects::default();
+        gather(cx, &mut objects, data.addr, d.parent, &constraints);
+        objects.map.insert(data.addr, ob);
+        let actions = self.actions_for(cx, &constraints);
+        let Some(ob) = objects.get(data.addr) else { return };
+        let mut cob = ConstraintOb::new(&objects, &actions, ob, None);
+        cob.solve(&mut constraints);
+        let solved = cob.finish();
+        if let Some(mut e) = cx.graph.eval_mut(id_node) {
+            e.object.object_to_world = solved.matrix;
+            e.object.constinv = solved.constinv;
+            constraints_store(&constraints, &mut e.data, d.constraints);
+        }
+    }
+
+    fn pose(&self, cx: &EvalContext<'_>, id_node: u32, op: EvalOp) {
+        if op == EvalOp::PoseInit {
+            init_pose(cx, id_node);
+            return;
+        }
+        // A bone is published as it is when it is done.
+        if matches!(op, EvalOp::PoseCleanup | EvalOp::PoseDone | EvalOp::PoseBoneDone(_)) {
+            return;
+        }
+        let found = cx.graph.eval(id_node).and_then(|e| {
+            let pose = Arc::clone(&EvalPose::of(e.object.data_eval.as_ref())?.pose);
+            Some((e.data.clone(), pose))
+        });
+        let Some((data, shared)) = found else { return };
+        match op {
+            EvalOp::PoseInitIk => shared.init_chains(&data, |p| object_kind(cx, p)),
+            EvalOp::PoseBone(i) => {
+                // Those with constraints have a step for that; at rest there are no chains either.
+                let has_other_step = |i: &usize| shared.has_constraints(*i) || shared.is_chain_root(*i);
+                let Some(i) = shared.bone_of(i).filter(|i| shared.is_at_rest() || !has_other_step(i)) else { return };
+                let mut pose = shared.view_of_bone(&data, i);
+                update::pose_bone_without_constraints(&mut pose, &shared.armature, i);
+                shared.publish(pose);
+            }
+            EvalOp::PoseBoneConstraints(i) => {
+                let is_here = |i: &usize| !shared.is_at_rest() && !shared.is_chain_root(*i);
+                let Some(i) = shared.bone_of(i).filter(is_here) else { return };
+                let pose = shared.view_of_bone(&data, i);
+                self.solve(cx, id_node, &data, &shared, pose, &[i], |o, a, p| update::pose_eval_bone(o, a, p, i));
+            }
+            EvalOp::PoseIk(root) => {
+                let Some(i) = shared.bone_of(root) else { return };
+                let (pose, bones) = (shared.view_of_chains(&data, i), shared.chain_channels(i));
+                self.solve(cx, id_node, &data, &shared, pose, &bones, |o, a, p| {
+                    update::pose_iktree_evaluate(o, a, p, i);
+                });
+            }
+            EvalOp::PoseSplineIk(root) => {
+                let Some(i) = shared.bone_of(root) else { return };
+                let (pose, bones) = (shared.view_of_chains(&data, i), shared.chain_channels(i));
+                self.solve(cx, id_node, &data, &shared, pose, &bones, |o, a, p| {
+                    update::pose_splineik_evaluate(o, a, p, i);
+                });
+            }
+            EvalOp::PoseBoneSegments(i) => {
+                let Some(i) = shared.bone_of(i) else { return };
+                let mut pose = shared.view();
+                if shared.armature.bone(i).segments() > 1 {
+                    pose.bbone_segments_compute(&shared.armature, i);
+                }
+                shared.publish(pose);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl DnaRig {
+    fn actions_for(&self, cx: &EvalContext<'_>, constraints: &[Constraint]) -> Arc<Actions> {
+        static NONE: LazyLock<Arc<Actions>> = LazyLock::new(|| Arc::new(Actions::default()));
+        let wants = |c: &Constraint| matches!(c.data, ConstraintData::Action(_));
+        if constraints.iter().any(wants) { self.animation.actions(cx) } else { Arc::clone(&NONE) }
+    }
+
+    /// A step that reads other objects: `bones` are those whose constraints it solves.
+    #[allow(clippy::too_many_arguments)]
+    fn solve(
+        &self,
+        cx: &EvalContext<'_>,
+        id_node: u32,
+        data: &IdData,
+        shared: &Arc<SharedPose>,
+        pose: Pose,
+        bones: &[usize],
+        run: impl FnOnce(&mut EvalObjects<'_>, &Actions, Ptr),
+    ) {
+        let Some(d) = data.own::<Object>() else { return };
+        let Some(runtime) = cx.graph.eval(id_node).map(|e| e.object.clone()) else { return };
+        let mut objects = EvalObjects::default();
+        let mut actions = None;
+        for i in bones {
+            let constraints = shared.constraints(*i);
+            gather(cx, &mut objects, data.addr, d.parent, constraints);
+            if actions.is_none() && constraints.iter().any(|c| matches!(c.data, ConstraintData::Action(_))) {
+                actions = Some(self.animation.actions(cx));
+            }
+        }
+        let mut ob = EvalObject::of(d, &runtime);
+        (ob.armature, ob.pose) = (Some(Arc::clone(&shared.armature)), Some(pose));
+        objects.map.insert(data.addr, ob);
+        run(&mut objects, actions.as_deref().unwrap_or(&NO_ACTIONS), data.addr);
+        let Some(pose) = objects.map.remove(&data.addr).and_then(|o| o.pose) else { return };
+        self.store(cx, id_node, data, &pose, bones);
+        shared.publish(pose);
+    }
+
+    /// What constraints found at their first use stays in the evaluated object.
+    fn store(&self, cx: &EvalContext<'_>, id_node: u32, data: &IdData, pose: &Pose, bones: &[usize]) {
+        use ConstraintData as C;
+        let keeps = |c: &Constraint| matches!(c.data, C::ChildOf(_) | C::DistLimit(_) | C::StretchTo(_));
+        for c in bones.iter().map(|i| pose.at(*i)).filter(|c| c.constraints.iter().any(keeps)) {
+            let mut new = data.clone();
+            constraints_store(&c.constraints, &mut new, c.dna_constraints());
+            if !new.is_shared_with(data)
+                && let Some(mut e) = cx.graph.eval_mut(id_node)
+            {
+                constraints_store(&c.constraints, &mut e.data, c.dna_constraints());
+            }
+        }
+    }
+}
+
+/// `ObjectType` of an original.
+fn object_kind(cx: &EvalContext<'_>, ob: Ptr) -> Option<i16> {
+    cx.main.own::<Object>(cx.main.find(ob)?).map(|ob| ob.r#type)
+}
+
+/// `BKE_pose_eval_init`.
+fn init_pose(cx: &EvalContext<'_>, id_node: u32) {
+    let Some((data, last, copied)) =
+        cx.graph.eval(id_node).map(|e| (e.data.clone(), e.object.data_eval.clone(), e.copied_at))
+    else {
+        return;
+    };
+    let Some(arm) = data.own::<Object>().and_then(|ob| cx.main.find(ob.data)) else { return };
+    let Some((armature, arm_copied)) = armature(cx, arm) else { return };
+    let copies = [copied, arm_copied];
+
+    let last = EvalPose::of(last.as_ref()).filter(|l| l.copies == copies).map(|l| &*l.pose);
+
+    let Some(pose) = SharedPose::new(&data, &armature, |p| object_kind(cx, p), last) else { return };
+    let pose = EvalPose { pose: Arc::new(pose), made: cx.graph.update_count, copies };
+    if let Some(mut e) = cx.graph.eval_mut(id_node) {
+        e.object.data_eval = Some(Arc::new(pose));
+        e.object.last_update_geometry = cx.graph.update_count;
+    }
+}
+
+/// The bones of an armature at rest, and when its copy was made. Read once for each copy, or every time
+/// when it is animated.
+fn armature(cx: &EvalContext<'_>, id: IdRef) -> Option<(Arc<Armature>, u64)> {
+    let node = cx.graph.find_id_node(id)?;
+    let (data, copied) = {
+        let e = cx.graph.eval(node)?;
+        if let Some(a) = kept_armature(&e) {
+            return Some((a, e.copied_at));
+        }
+        (e.data.clone(), e.copied_at)
+    };
+    let name = data.id().map(|id| str_of(&id.name).into_owned()).unwrap_or_default();
+    let read = Arc::new(Armature::read(&IdReader::of(&data), &name, data.own::<dna::bArmature>()?));
+    let mut e = cx.graph.eval_mut(node)?;
+    // Another object with the same armature can have been quicker.
+    if let Some(a) = kept_armature(&e) {
+        return Some((a, e.copied_at));
+    }
+    e.runtime = Some(Box::new(RigArmature(Arc::clone(&read))));
+    Some((read, copied))
+}
+
+fn kept_armature(e: &EvalId) -> Option<Arc<Armature>> {
+    let kept = e.runtime.as_ref().filter(|_| e.anim.is_none())?.downcast_ref::<RigArmature>()?;
+    Some(Arc::clone(&kept.0))
+}
+
+/// What the targets of constraints are, with the parents whose space they can be in.
+fn gather(cx: &EvalContext<'_>, objects: &mut EvalObjects<'_>, own: Ptr, parent: Ptr, constraints: &[Constraint]) {
+    let mut add = |ptr: Ptr, needs_mesh: bool| -> Option<Ptr> {
+        if ptr.is_null() || ptr == own {
+            return None;
+        }
+        if let Some((_, ob)) = objects.shared.iter().find(|(p, ob)| *p == ptr && (!needs_mesh || ob.mesh.is_some())) {
+            return Some(ob.parent);
+        }
+        let ob = rig_object(cx, cx.main.find(ptr)?, needs_mesh)?;
+        let parent = ob.parent;
+        // In front of one without a mesh.
+        objects.shared.insert(0, (ptr, ob));
+        Some(parent)
+    };
+    if !constraints.is_empty() {
+        add(parent, false);
+    }
+    for con in constraints {
+        let on_mesh = matches!(con.data, ConstraintData::Shrinkwrap(_) | ConstraintData::GeometryAttribute(_));
+        for t in con.targets() {
+            if let Some(parent) = add(t.tar, on_mesh || !t.subtarget.is_empty()) {
+                add(parent, false);
+            }
+        }
+        if let Some(parent) = add(con.space_object, !con.space_subtarget.is_empty()) {
+            add(parent, false);
+        }
+    }
+}
+
+/// An evaluated object for those who only read it.
+pub(crate) fn rig_object(cx: &EvalContext<'_>, id: IdRef, needs_mesh: bool) -> Option<Arc<EvalObject<'static>>> {
+    let node = cx.graph.find_id_node(id)?;
+    let key_of = |e: &EvalId| {
+        let made = EvalPose::of(e.object.data_eval.as_ref()).map_or(0, |p| p.made);
+        let (r, mesh) = (&e.object, u64::from(needs_mesh));
+        [e.copied_at, r.last_update_transform, r.last_update_geometry, made, mesh]
+    };
+    let (key, data, runtime) = {
+        let e = cx.graph.eval(node)?;
+        let key = key_of(&e);
+        if let Some(r) = e.runtime.as_ref().and_then(|r| r.downcast_ref::<RigObject>()).filter(|r| r.key == key) {
+            return Some(Arc::clone(&r.ob));
+        }
+        (key, e.data.clone(), e.object.clone())
+    };
+    let d = data.own::<Object>()?;
+    let mut ob = EvalObject::of(d, &runtime);
+    if let Some(eval) = &runtime.data_eval {
+        if let Some(p) = EvalPose::of(Some(eval)) {
+            (ob.armature, ob.pose) = (Some(Arc::clone(&p.pose.armature)), Some(p.pose.view()));
+        } else if let Some(c) = eval.as_any().downcast_ref::<EvalCurveData>() {
+            ob.curve = Some(c.curve.clone());
+        } else if needs_mesh && let Some(mesh) = eval.mesh() {
+            let original = cx.main.find(d.data).and_then(|m| cx.graph.evaluated(m)).map(|m| m.data.clone())?;
+            ob.mesh = Some(Arc::new(EvalMesh::of(mesh.into_owned(), &original)));
+        }
+    }
+    let ob = Arc::new(ob);
+    if let Some(mut e) = cx.graph.eval_mut(node)
+        && key_of(&e) == key
+    {
+        e.runtime = Some(Box::new(RigObject { key, ob: Arc::clone(&ob) }));
+    }
+    Some(ob)
+}
