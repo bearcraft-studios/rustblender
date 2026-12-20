@@ -79,6 +79,8 @@ pub enum SpaceData {
 /// `SpaceLink`: an editor an area shows or showed.
 #[derive(Clone)]
 pub struct SpaceLink {
+    /// Where its DNA struct is among the program's data, null until it has one.
+    pub address: dna::Ptr,
     pub spacetype: i8,
     /// [`link_flag`].
     pub link_flag: i8,
@@ -90,7 +92,7 @@ pub struct SpaceLink {
 impl SpaceLink {
     #[must_use]
     pub fn new(spacetype: i8, data: SpaceData) -> SpaceLink {
-        SpaceLink { spacetype, link_flag: 0, regionbase: RegionList::new(), data }
+        SpaceLink { address: dna::Ptr::NULL, spacetype, link_flag: 0, regionbase: RegionList::new(), data }
     }
 
     /// `SpaceType::duplicate` and `region_copylist`.

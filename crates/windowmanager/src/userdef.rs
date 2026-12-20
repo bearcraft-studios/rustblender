@@ -21,8 +21,18 @@ pub mod uiflag {
 
 /// `eUserpref_UI_Flag2`.
 pub mod uiflag2 {
+    pub const ALWAYS_SHOW_NUMBER_ARROWS: i8 = 1 << 0;
     pub const REGION_OVERLAP: i8 = 1 << 1;
     pub const PANEL_TABS_COMPACT: i8 = 1 << 5;
+}
+
+/// `eText_Draw_Options`.
+pub mod text_render {
+    pub const DISABLE_AA: i8 = 1 << 0;
+    pub const HINTING_NONE: i8 = 1 << 1;
+    pub const HINTING_SLIGHT: i8 = 1 << 2;
+    pub const HINTING_FULL: i8 = 1 << 3;
+    pub const RENDER_SUBPIXELAA: i8 = 1 << 4;
 }
 
 /// `eUserpref_APP_Flag`.

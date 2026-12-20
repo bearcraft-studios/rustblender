@@ -31,6 +31,8 @@ pub struct WorkSpaceLayout {
 /// `WorkSpace`.
 #[derive(Clone, Debug, Default)]
 pub struct WorkSpace {
+    /// Where its DNA struct is among the program's data, null until it has one.
+    pub address: dna::Ptr,
     pub name: String,
     pub layouts: IdList<WorkSpaceLayout>,
     /// `hook_layout_relations`: the layout each window last showed, the latest first.
@@ -67,6 +69,8 @@ pub struct SceneState {
 /// `wmWindow`.
 #[derive(Clone)]
 pub struct Window {
+    /// Where its DNA struct is among the program's data, null until it has one.
+    pub address: dna::Ptr,
     /// The window this one belongs to (a file browser's, the preferences').
     pub parent: Option<WindowId>,
     pub winid: i32,
@@ -90,6 +94,7 @@ pub struct Window {
 impl Default for Window {
     fn default() -> Self {
         Window {
+            address: dna::Ptr::NULL,
             parent: None,
             winid: 1,
             posx: 0,

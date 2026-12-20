@@ -7,12 +7,24 @@
 // sizes from source/blender/editors/interface/interface.cc and the category tabs' test from
 // interface_panel.cc (v5.3.1).
 
-//! The interface toolkit (`source/blender/editors/interface`): so far its sizes, 2D views and
-//! theme colours.
+//! The interface toolkit (`source/blender/editors/interface`): its sizes, 2D views, theme
+//! colours, buttons and how they look.
 
+pub mod align;
+pub mod button;
+pub mod items;
+pub mod layout;
+pub mod panel;
+pub mod popup;
+pub mod property;
+pub mod style;
+pub mod templates;
 pub mod theme;
 pub mod theme_default;
+pub mod units;
+mod units_table;
 pub mod view2d;
+pub mod widgets;
 
 use windowmanager::context::round_fl_to_int;
 use windowmanager::screen::ARegion;

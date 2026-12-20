@@ -29,6 +29,8 @@ pub enum ThemeColor {
     EditorBorder,
     EditorOutline,
     EditorOutlineActive,
+    /// What text and bodies turn to when something is wrong.
+    RedAlert,
 }
 
 /// The editor's own colours.
@@ -83,6 +85,7 @@ pub fn color(u: &UserDef, theme: &bTheme, spacetype: i8, regiontype: i16, id: Th
         ThemeColor::EditorBorder => theme.tui.editor_border,
         ThemeColor::EditorOutline => theme.tui.editor_outline,
         ThemeColor::EditorOutlineActive => theme.tui.editor_outline_active,
+        ThemeColor::RedAlert => theme.tui.wcol_state.error,
     }
 }
 

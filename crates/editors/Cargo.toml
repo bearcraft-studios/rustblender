@@ -11,7 +11,11 @@ license.workspace = true
 name = "editors"
 
 [dependencies]
+blenfont.workspace = true
+blenlib.workspace = true
 dna.workspace = true
+rna.workspace = true
+interface = { workspace = true, default-features = false }
 windowmanager.workspace = true
 bytemuck.workspace = true
 log.workspace = true

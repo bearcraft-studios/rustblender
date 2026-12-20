@@ -309,6 +309,9 @@ pub enum RegionData {
 /// `ARegion`.
 #[derive(Clone)]
 pub struct ARegion {
+    /// Where its DNA struct is among the program's data, null until it has one. A copy names the one
+    /// it was copied from.
+    pub address: dna::Ptr,
     pub v2d: View2D,
     /// Where the region is, in window pixels, y up.
     pub winrct: rcti,
@@ -341,6 +344,7 @@ impl ARegion {
     #[must_use]
     pub fn new(regiontype: i16, alignment: i16) -> ARegion {
         ARegion {
+            address: dna::Ptr::NULL,
             v2d: View2D::zeroed(),
             winrct: rct::ZERO,
             winx: 0,
@@ -398,6 +402,8 @@ pub fn copy_regions(src: &RegionList) -> RegionList {
 /// `ScrArea`.
 #[derive(Clone)]
 pub struct ScrArea {
+    /// Where its DNA struct is among the program's data, null until it has one.
+    pub address: dna::Ptr,
     /// Bottom left, top left, top right, bottom right.
     pub v1: VertId,
     pub v2: VertId,
@@ -427,6 +433,7 @@ impl ScrArea {
     #[must_use]
     pub fn new(v1: VertId, v2: VertId, v3: VertId, v4: VertId, spacetype: i8) -> ScrArea {
         ScrArea {
+            address: dna::Ptr::NULL,
             v1,
             v2,
             v3,
@@ -468,6 +475,7 @@ impl ScrArea {
     /// `BKE_area_copy`: takes over another area's editors and regions.
     pub fn copy_from(&mut self, src: &ScrArea) {
         self.spacetype = src.spacetype;
+        self.address = src.address;
         self.full = None;
         self.flag = (self.flag & !area_flag::HEADER_NO_PULLDOWN) | (src.flag & area_flag::HEADER_NO_PULLDOWN);
         self.spacedata = IdList::new();
@@ -606,6 +614,8 @@ pub enum AreaRef {
 /// `bScreen`.
 #[derive(Clone, Default)]
 pub struct Screen {
+    /// Where its DNA struct is among the program's data, null until it has one.
+    pub address: dna::Ptr,
     pub name: String,
     pub map: AreaMap,
     /// [`screen_flag`].

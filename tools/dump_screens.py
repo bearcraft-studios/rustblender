@@ -41,7 +41,7 @@ SIZES = [(1920, 1080, 1.0), (1280, 720, 1.0), (2560, 1600, 1.5), (3840, 2160, 2.
 class Blender:
     def __init__(self):
         i = self.i = Internals()
-        self.d = Dna("wmWindow", "WorkSpaceInstanceHook", "WorkSpace", "WorkSpaceLayout", "bScreen", "ScrArea", "ScrVert",
+        self.d = Dna("View2D", "wmWindow", "WorkSpaceInstanceHook", "WorkSpace", "WorkSpaceLayout", "bScreen", "ScrArea", "ScrVert",
                      "ScrEdge", "ARegion", "View2D", "ScrGlobalAreaData", "UserDef")
         f = i.function
         self.global_refresh = f("ED_screen_global_areas_refresh", None, P)
@@ -380,4 +380,5 @@ def main():
                 run(path, steps(), rng, False)
 
 
-main()
+if __name__ == "__main__":
+    main()

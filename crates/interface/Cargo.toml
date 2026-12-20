@@ -10,12 +10,25 @@ license.workspace = true
 [lib]
 name = "interface"
 
+[features]
+default = ["gpu"]
+# The part that needs a GPU; without it only the lists of what to draw are there.
+gpu = ["dep:wgpu"]
+
 [dependencies]
-wgpu.workspace = true
+blenfont.workspace = true
 bytemuck.workspace = true
+wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
+dna.workspace = true
+editors.workspace = true
+gpu.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }
+png.workspace = true
+serde_json = "1"
+wgpu.workspace = true
+windowmanager.workspace = true
 
 [lints]
 workspace = true

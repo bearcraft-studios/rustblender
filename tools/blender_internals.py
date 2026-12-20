@@ -83,9 +83,11 @@ class Internals:
         base = k32.GetModuleHandleW(None)
         self.address = {}
         for name, (section, offset) in publics.items():
-            m = re.match(r"\?(\w+)@blender@@", name)
+            # `?name@inner@outer@blender@@...` is "outer::inner::name" here.
+            m = re.match(r"\?(\w+)@((?:\w+@)*)blender@@", name)
             if m and 0 < section <= len(sections):
-                self.address.setdefault(m.group(1), base + sections[section - 1] + offset)
+                path = m.group(2).split("@")[-2::-1] + [m.group(1)] if m.group(2) else [m.group(1)]
+                self.address.setdefault("::".join(path), base + sections[section - 1] + offset)
         # `U` is the preferences: a check that the addresses belong to this very program.
         if self.address.get("U") != bpy.context.preferences.as_pointer():
             raise SystemExit("blender.pdb does not belong to this blender.exe")

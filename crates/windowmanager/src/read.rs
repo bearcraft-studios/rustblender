@@ -114,6 +114,7 @@ fn spaces(file: &BlendFile, scope: u32, first: Ptr, types: &SpaceTypes) -> IdLis
         at = head.next;
         let spacetype = if types.space(head.spacetype).is_some() { head.spacetype } else { space_type::EMPTY };
         let mut sl = SpaceLink::new(spacetype, data);
+        sl.address = Ptr(b.bhead().old);
         sl.link_flag = head.link_flag;
         sl.regionbase = regions(file, scope, head.regionbase.first_, spacetype, types);
         out.push(sl);
@@ -149,12 +150,13 @@ fn asset_shelf(file: &BlendFile, scope: u32, ptr: Ptr) -> AssetShelfRegion {
 /// (`regions_remove_invalid`).
 fn regions(file: &BlendFile, scope: u32, first: Ptr, spacetype: i8, types: &SpaceTypes) -> RegionList {
     let mut out = RegionList::new();
-    for (_, r) in list::<dna::ARegion>(file, scope, first) {
+    for (b, r) in list::<dna::ARegion>(file, scope, first) {
         if types.region(spacetype, r.regiontype).is_none() {
             log::warn!("region type {} missing in editor type {spacetype}: removing it", r.regiontype);
             continue;
         }
         let mut region = ARegion::new(r.regiontype, r.alignment);
+        region.address = Ptr(b.bhead().old);
         region.v2d = r.v2d;
         region.v2d.sms = Ptr::NULL;
         region.v2d.smooth_timer = Ptr::NULL;
@@ -240,8 +242,10 @@ fn area_map(
         map.edges.push(ScrEdge { v1: vert(e.v1)?, v2: vert(e.v2)? });
     }
     let mut full = Vec::new();
-    for (_, a) in list::<dna::ScrArea>(file, scope, areabase.first_) {
-        map.areas.push(area(file, scope, &a, &vert, types)?);
+    for (b, a) in list::<dna::ScrArea>(file, scope, areabase.first_) {
+        let mut new = area(file, scope, &a, &vert, types)?;
+        new.address = Ptr(b.bhead().old);
+        map.areas.push(new);
         full.push(a.full);
     }
     Some((map, full))
@@ -280,6 +284,7 @@ impl Context {
                 continue;
             };
             let id = screens.push(Screen {
+                address: Ptr(b.bhead().old),
                 name: id_name(&s.id),
                 map,
                 flag: s.flag,
@@ -312,6 +317,7 @@ impl Context {
         for b in file.ids(*b"WS") {
             let Some(ws) = b.typed_first::<dna::WorkSpace>() else { continue };
             let mut out = WorkSpace {
+                address: Ptr(b.bhead().old),
                 name: id_name(&ws.id),
                 order: ws.order,
                 object_mode: ws.object_mode,
@@ -350,6 +356,7 @@ impl Context {
                         .map(|(map, _)| map)
                         .unwrap_or_default();
                 let id = windows.push(Window {
+                    address: Ptr(wb.bhead().old),
                     parent: None,
                     winid: w.winid,
                     posx: i32::from(w.posx),

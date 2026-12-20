@@ -84,7 +84,8 @@ pub enum CommonView {
 }
 
 /// `V2D_SCROLL_WIDTH` and `V2D_SCROLL_HEIGHT`.
-fn scroll_width(u: &UserDef) -> f32 {
+#[must_use]
+pub fn scroll_width(u: &UserDef) -> f32 {
     0.45 * unit(u) as f32 + 2.0 * u.pixelsize
 }
 

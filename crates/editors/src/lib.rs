@@ -8,7 +8,10 @@
 //! ([`screen::draw`]), which the `draw` crate puts on the GPU.
 
 pub mod asset_shelf;
+pub mod context;
 pub mod interface;
+pub mod outliner;
+pub mod regions;
 pub mod screen;
 pub mod space_api;
 
