@@ -15,7 +15,11 @@ Licences in this repository (texts in LICENSES/):
 - GPL-2.0-or-later: files ported from Blender's source.
 - Apache-2.0, MIT: kept for parts that come under them later (e.g. code ported from Cycles,
   Apache-2.0) and for Rust crates the program links (their own licence files ship with them).
-- BSD-3-Clause: libzstd (below).
+- BSD-3-Clause: libzstd (below), and the hashes of the noise textures (crates/blenlib/src/noise.rs),
+  which Blender has from Open Shading Language, Copyright (c) 2009-2010 Sony Pictures Imageworks
+  Inc., et al. (text in BSD-3-Clause-Imageworks.txt).
+- MPL-2.0: the inverse of a 4x4 matrix (crates/blenlib/src/eigen_inverse.rs), written after Eigen's
+  (https://eigen.tuxfamily.org), the library Blender calls for it, so that results are the same.
 
 The program is written in Rust; none of Blender's C or C++ is compiled or linked into it. Other C
 code comes in only where nothing in Rust does the job as well, and is named here with the reason:
