@@ -189,9 +189,42 @@ pub fn qsort<T>(mut a: &mut [T], cmp: &mut impl FnMut(&T, &T) -> Ordering) {
     }
 }
 
+/// `bsearch` as the C library of Windows has it: the place of a value that `cmp` finds the key equal to. Of several
+/// equal ones it finds another than Rust's own search. `cmp` has the key on its left side.
+pub fn bsearch<T>(a: &[T], mut cmp: impl FnMut(&T) -> Ordering) -> Option<usize> {
+    let (mut low, mut count) = (0, a.len());
+    while count > 1 {
+        let half = count / 2;
+        // The middle one, or the one before the middle.
+        let before = if count % 2 == 1 { half } else { half - 1 };
+        match cmp(a.get(low + before)?) {
+            Ordering::Equal => return Some(low + before),
+            Ordering::Less => count = before,
+            Ordering::Greater => (low, count) = (low + before + 1, half),
+        }
+    }
+    a.get(low).filter(|v| count == 1 && cmp(v) == Ordering::Equal).map(|_| low)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_values_are_found_like_in_the_c_library() {
+        // The middle one of an odd number, the one before the middle of an even number.
+        for (n, want) in [(1, 0), (2, 0), (3, 1), (4, 1), (7, 3), (8, 3)] {
+            assert_eq!(bsearch(&vec![5; n], |v| 5.cmp(v)), Some(want), "{n}");
+        }
+        assert_eq!(bsearch(&[1, 2, 2, 2, 3, 4], |v| 2.cmp(v)), Some(2));
+        for n in 0..40 {
+            let values: Vec<i32> = (0..n).map(|i| 2 * i).collect();
+            for key in -1..=2 * n {
+                let want = values.iter().position(|&v| v == key);
+                assert_eq!(bsearch(&values, |v| key.cmp(v)), want, "{n} {key}");
+            }
+        }
+    }
 
     #[test]
     fn equal_values_move_like_in_the_c_library() {

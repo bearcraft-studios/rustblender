@@ -14,7 +14,7 @@ use crate::math_geom::{
     add_newell_cross, axis_dominant_v3_to_m3_negate, dist_squared_to_line_v2, isect_seg_seg_v2_point,
 };
 use crate::math_vector::{compare, cos_v2v2v2, len_squared_v2v2, normalize_v3};
-use crate::sort::qsort;
+use crate::sort::{bsearch, qsort};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -342,7 +342,7 @@ impl ScanFillContext {
             self.change_edge(e, |e| (e.v1, e.v2) = (v2, v1));
         }
         let top = self.xy(if turn { v2 } else { v1 });
-        let at = scdata.binary_search_by(|sc| scan_order(sc.xy, top)).ok()?;
+        let at = bsearch(scdata, |sc| scan_order(top, sc.xy))?;
         let sc = scdata.get_mut(at)?;
         (!self.add_edge_to_scan_vert(&mut sc.edges, e)).then_some(at)
     }
