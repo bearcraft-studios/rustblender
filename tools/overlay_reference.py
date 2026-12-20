@@ -61,6 +61,8 @@ def mesh(kind, name, size=1.0, smooth=False):
         bmesh.ops.create_monkey(bm)
     elif kind == "plane":
         bmesh.ops.create_grid(bm, x_segments=3, y_segments=3, size=size / 2)
+    else:
+        raise ValueError(kind)
     m = bpy.data.meshes.new(name)
     bm.to_mesh(m)
     bm.free()
@@ -251,6 +253,90 @@ def scene_edit():
     }
 
 
+def scene_backgrounds():
+    """A camera with pictures behind and in front of what it sees."""
+    link("cube", mesh("cube", "cube", 1.6), (0.2, 0, 0.6), (0, 0, 0.5))
+    cam = bpy.data.cameras.new("camera")
+    link("camera", cam, (2.2, -6.0, 2.6), (1.2, 0, 0.35))
+    bpy.context.scene.camera = bpy.data.objects["camera"]
+    cam.show_background_images = True
+    for i, (w, h) in enumerate(((64, 32), (24, 40))):
+        image = bpy.data.images.new(f"picture{i}", w, h, alpha=True)
+        x, y = np.meshgrid(np.arange(w), np.arange(h))
+        checks = ((x // 8 + y // 8) % 2).astype(np.float32)
+        rgba = np.stack([x / w, y / h, checks, np.where(x > 4, 1.0, 0.4)], -1).astype(np.float32)
+        image.pixels.foreach_set(rgba.ravel())
+        image.pack()
+        bg = cam.background_images.new()
+        bg.image, bg.display_depth, bg.alpha = image, ("BACK", "FRONT")[i], (0.8, 0.5)[i]
+        bg.frame_method = ("FIT", "CROP")[i]
+        bg.scale, bg.rotation, bg.offset = (1.0, 0.4)[i], (0.0, 0.3)[i], ((0.0, 0.0), (0.2, -0.15))[i]
+        bg.use_flip_x = i == 1
+    return {"pictures": {"view": "CAMERA"}, "with_extras": {**EXTRAS, "view": "CAMERA"}}
+
+
+def scene_lattice():
+    """A lattice in edit mode with weights, and one beside it that shows only its outside."""
+    def lattice(name, size, outside, loc, select=False):
+        lt = bpy.data.lattices.new(name)
+        lt.points_u, lt.points_v, lt.points_w = size
+        lt.use_outside = outside
+        return link(name, lt, loc, (0.1, 0.2, 0.3), (1.8, 1.8, 1.8), select=select)
+
+    ob = lattice("edited", (3, 4, 3), False, (-1.6, 0, 0.8), select=True)
+    lattice("outside", (4, 4, 4), True, (1.6, 0.6, 0.8))
+    for i, weight in enumerate((0.9, 0.4)):
+        ob.vertex_groups.new(name=f"group{i}").add(list(range(i * 6, 24 + i * 6)), weight, "REPLACE")
+    ob.vertex_groups.active_index = 1
+    for i, p in enumerate(ob.data.points):
+        p.select = i % 3 == 0
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    return {"edit": EXTRAS, "no_extras": {}}
+
+
+def scene_pointcloud():
+    """The points of a point cloud in edit mode."""
+    data = bpy.data.pointclouds.new("points")
+    data.resize(60)
+    rng = np.random.default_rng(4)
+    data.attributes["position"].data.foreach_set("vector", (rng.random(180) * 3.0 - 1.5).astype(np.float32))
+    radius = data.attributes.get("radius") or data.attributes.new("radius", "FLOAT", "POINT")
+    radius.data.foreach_set("value", (0.05 + rng.random(60) * 0.15).astype(np.float32))
+    chosen = data.attributes.new(".selection", "BOOLEAN", "POINT")
+    chosen.data.foreach_set("value", np.arange(60) % 3 == 0)
+    ob = link("points", data, (0, 0, 0.9), (0.2, 0.1, 0.4), select=True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    return {"edit": EXTRAS}
+
+
+def scene_weights():
+    """Meshes in edit mode: one with weights and a modifier that is not on the cage, and a skin."""
+    ob = link("weighted", mesh("sphere", "weighted", 2.2), (-1.4, 0, 0.8), select=True)
+    for i in range(2):
+        ob.vertex_groups.new(name=f"group{i}")
+    for v in ob.data.vertices:
+        if v.co.z > -0.6:
+            ob.vertex_groups[1].add([v.index], max(0.0, min(1.0, v.co.x * 0.5 + 0.5)), "REPLACE")
+    ob.vertex_groups.active_index = 1
+    # It changes no vertex, but the mesh is not the edited one any more.
+    ob.modifiers.new("uvs", "UV_WARP").show_in_editmode = True
+    data = bpy.data.meshes.new("skinned")
+    data.from_pydata([(0, 0, 0), (0, 0, 1.2), (0.8, 0, 1.8)], [(0, 1), (1, 2)], [])
+    other = link("skinned", data, (1.8, 0, 0.2), select=True)
+    other.modifiers.new("skin", "SKIN").show_viewport = False
+    for v, r in zip(data.skin_vertices[0].data, (0.4, 0.25, 0.3)):
+        v.radius = (r, r * 0.8)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    return {
+        "shown": {"SELECT": "VERT", "show_faces": True, "show_weight": True, "weight_paint_mode_opacity": 1.0},
+        "half": {"SELECT": "VERT", "show_weight": True, "weight_paint_mode_opacity": 0.5},
+        "cage": {"SELECT": "FACE", "show_faces": True, "show_weight": False},
+    }
+
+
 def select(kind):
     """Selects some of the mesh being edited, the last of it active."""
     import bmesh
@@ -349,7 +435,8 @@ def set_rig(mode, kind, *shown):
 
 SCENES = {
     "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
-    "cameras": scene_cameras, "edit": scene_edit, "bones": scene_bones,
+    "backgrounds": scene_backgrounds, "lattice": scene_lattice, "pointcloud": scene_pointcloud,
+    "weights": scene_weights, "cameras": scene_cameras, "edit": scene_edit, "bones": scene_bones,
 }
 
 
