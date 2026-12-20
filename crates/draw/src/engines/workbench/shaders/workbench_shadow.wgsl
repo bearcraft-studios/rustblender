@@ -162,6 +162,8 @@ fn shadow_vert_caps(@builtin(vertex_index) vert_id: u32, @builtin(instance_index
         if (invert == front) { corner = v1; }
     }
     if (front) {
+        // It lies in the surface and must not be in front of it, which rounding makes it on OpenGL.
+        corner.front.z += 1e-6 * corner.front.w;
         return clip_position(corner.front);
     }
     return clip_position(corner.back);
