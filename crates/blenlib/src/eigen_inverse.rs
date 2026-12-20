@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2001 Intel Corporation
 // SPDX-FileCopyrightText: 2009 Benoit Jacob
 // SPDX-FileCopyrightText: 2010 Gael Guennebaud
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: MPL-2.0
 //

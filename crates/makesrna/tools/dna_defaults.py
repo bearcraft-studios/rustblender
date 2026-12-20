@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes the default values of every DNA struct and the members' names in the code.
@@ -357,7 +357,7 @@ def main():
     rows = sorted((d.struct_alias.get(s, s), new, old) for (s, new), old in d.member_static.items())
     with open(os.path.join(out, "dna_renames.rs"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-modifiers"
+name = "rustblender-modifiers"
 description = "Modifiers of meshes and the stack that evaluates them (port of source/blender/modifiers)."
 version.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Converts the callbacks that pick a struct's type from one of its members, those that say
@@ -120,7 +120,7 @@ def main():
             files.add(n)
     with open(os.path.join(HERE, "../src/runtime/refine.rs"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""// SPDX-FileCopyrightText: 2023 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

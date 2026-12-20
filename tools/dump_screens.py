@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""Blender's own layout of its window: where every area and region goes, and what is under a point.

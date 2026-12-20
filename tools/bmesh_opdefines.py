@@ -114,7 +114,7 @@ order = re.findall(r"&(bmo_\w+_def)", clean[clean.index("bmo_opdefines[]"):])
 
 w = []
 w.append("""// SPDX-FileCopyrightText: 2007 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

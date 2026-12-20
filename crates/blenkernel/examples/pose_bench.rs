@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How long the rigs of a file take per frame: the animation alone, with transforms, constraints and
 //! poses, and with a mesh deformed by an armature.
 //!
-//!     cargo run --profile bench-release -p blendercraft-blenkernel --example pose_bench -- FILE.blend
+//!     cargo run --profile bench-release -p rustblender-blenkernel --example pose_bench -- FILE.blend
 //!
 //! `tools/rig_reference.py -- bench OUT_DIR TAG` makes a file of 40 characters and prints the original's
 //! times. Its whole frame also has what we don't do yet (the copies of the data for the evaluated

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes crates/blenloader/src/versioning/enums.rs: the enum values and defines the versioning
@@ -98,7 +98,7 @@ def main():
     if missing:
         print("not found: " + ", ".join(missing))
     out = ["// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.",
-           "// SPDX-FileCopyrightText: 2026 BlenderCraft authors", "//",
+           "// SPDX-FileCopyrightText: 2026 RustBlender authors", "//",
            "// SPDX-License-Identifier: GPL-2.0-or-later", "//",
            "// Made by tools/make_versioning_enums.py from the original's headers (v5.3.1); don't edit.", "",
            "//! The enum values and defines of the original that versioning steps use, with their names.", "",

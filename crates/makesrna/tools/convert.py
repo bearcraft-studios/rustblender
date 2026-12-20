@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Converts the definition halves of the original's rna_*.cc to Rust.
@@ -1058,7 +1058,7 @@ class Converter:
         notices = re.findall(r"SPDX-FileCopyrightText: .*", text[:600])
         licence = re.search(r"SPDX-License-Identifier: .*", text)[0]
         out = "".join(f"// {n.strip(' */')}\n" for n in notices)
-        out += "// SPDX-FileCopyrightText: 2026 BlenderCraft authors\n//\n" + f"// {licence.strip(' */')}\n//\n"
+        out += "// SPDX-FileCopyrightText: 2026 RustBlender authors\n//\n" + f"// {licence.strip(' */')}\n//\n"
         out += f"// Ported from source/blender/makesrna/intern/{file} (v5.3.1): the definitions, converted by\n"
         out += "// crates/makesrna/tools/convert.py (change it or tools/by_hand, not this file).\n\n"
         out += "#[allow(clippy::wildcard_imports)]\nuse super::prelude::*;\n\n"
@@ -1135,7 +1135,7 @@ class Converter:
         with open(os.path.join(OUT, "consts.rs"), "w", encoding="utf-8", newline="\n") as f:
             f.write("""// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
 // SPDX-FileCopyrightText: 2002-2026 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

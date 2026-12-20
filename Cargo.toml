@@ -45,23 +45,23 @@ too_many_arguments = "allow"
 
 [workspace.dependencies]
 # Our crates are named after the module of the original they port.
-blenlib = { package = "blendercraft-blenlib", path = "crates/blenlib" }
-makesdna = { package = "blendercraft-makesdna", path = "crates/makesdna" }
-dna = { package = "blendercraft-dna", path = "crates/dna" }
-blenloader = { package = "blendercraft-blenloader", path = "crates/blenloader" }
-rna = { package = "blendercraft-rna", path = "crates/rna" }
-makesrna = { package = "blendercraft-makesrna", path = "crates/makesrna" }
-blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
-iksolver = { package = "blendercraft-iksolver", path = "crates/iksolver" }
-depsgraph = { package = "blendercraft-depsgraph", path = "crates/depsgraph" }
-animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
-bmesh = { package = "blendercraft-bmesh", path = "crates/bmesh" }
-modifiers = { package = "blendercraft-modifiers", path = "crates/modifiers" }
-gpu = { package = "blendercraft-gpu", path = "crates/gpu" }
-draw = { package = "blendercraft-draw", path = "crates/draw" }
-windowmanager = { package = "blendercraft-windowmanager", path = "crates/windowmanager" }
-editors = { package = "blendercraft-editors", path = "crates/editors" }
-interface = { package = "blendercraft-interface", path = "crates/interface" }
+blenlib = { package = "rustblender-blenlib", path = "crates/blenlib" }
+makesdna = { package = "rustblender-makesdna", path = "crates/makesdna" }
+dna = { package = "rustblender-dna", path = "crates/dna" }
+blenloader = { package = "rustblender-blenloader", path = "crates/blenloader" }
+rna = { package = "rustblender-rna", path = "crates/rna" }
+makesrna = { package = "rustblender-makesrna", path = "crates/makesrna" }
+blenkernel = { package = "rustblender-blenkernel", path = "crates/blenkernel" }
+iksolver = { package = "rustblender-iksolver", path = "crates/iksolver" }
+depsgraph = { package = "rustblender-depsgraph", path = "crates/depsgraph" }
+animrig = { package = "rustblender-animrig", path = "crates/animrig" }
+bmesh = { package = "rustblender-bmesh", path = "crates/bmesh" }
+modifiers = { package = "rustblender-modifiers", path = "crates/modifiers" }
+gpu = { package = "rustblender-gpu", path = "crates/gpu" }
+draw = { package = "rustblender-draw", path = "crates/draw" }
+windowmanager = { package = "rustblender-windowmanager", path = "crates/windowmanager" }
+editors = { package = "rustblender-editors", path = "crates/editors" }
+interface = { package = "rustblender-interface", path = "crates/interface" }
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "vulkan", "dx12", "metal", "wgsl"] }
 winit = "0.30"
 pollster = "0.4"

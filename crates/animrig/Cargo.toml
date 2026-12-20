@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-animrig"
+name = "rustblender-animrig"
 description = "Inserting, removing and baking keys (port of source/blender/animrig)."
 version.workspace = true
 edition.workspace = true

@@ -1,7 +1,7 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reference images and timings from a real Blender, to hold BlenderCraft against.
+"""Reference images and timings from a real Blender, to hold RustBlender against.
 
     blender -b --factory-startup --python-exit-code 1 --python blender_reference.py -- \
         render FILE OUT.png WIDTH HEIGHT
@@ -10,7 +10,7 @@
 
 `render` draws FILE through its scene camera with the solid (Workbench) engine and the file's own
 display settings, "Standard" view transform, no dithering, so the pixels can be compared with
-`blendercraft render FILE --camera`. `workbench_reference.py` does it for every solid mode option.
+`rustblender render FILE --camera`. `workbench_reference.py` does it for every solid mode option.
 
 `baselines` times opening FILE, evaluating it, and common mesh operations on its largest mesh,
 and a Workbench render, and writes the numbers (milliseconds) as JSON.

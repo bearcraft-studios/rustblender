@@ -154,239 +154,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "blendercraft"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-draw",
- "blendercraft-editors",
- "blendercraft-interface",
- "blendercraft-windowmanager",
- "env_logger",
- "log",
- "png",
- "pollster",
- "rayon",
- "wgpu",
- "windows-sys 0.61.2",
- "winit",
-]
-
-[[package]]
-name = "blendercraft-animrig"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-makesrna",
- "bytemuck",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-blenkernel"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-iksolver",
- "blendercraft-makesrna",
- "blendercraft-rna",
- "bytemuck",
- "flate2",
- "rayon",
- "rustc-hash 2.1.5",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-blenlib"
-version = "0.0.1"
-dependencies = [
- "num-bigint",
- "rayon",
- "robust",
- "rustc-hash 2.1.5",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-blenloader"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenlib",
- "blendercraft-dna",
- "blendercraft-makesdna",
- "bytemuck",
- "flate2",
- "memmap2",
- "rayon",
- "rustc-hash 2.1.5",
- "zstd",
-]
-
-[[package]]
-name = "blendercraft-bmesh"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "flate2",
- "rayon",
- "rustc-hash 2.1.5",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-depsgraph"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-makesdna",
- "blendercraft-makesrna",
- "blendercraft-rna",
- "bytemuck",
- "flate2",
- "log",
- "rayon",
- "rustc-hash 2.1.5",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-dna"
-version = "0.0.1"
-dependencies = [
- "blendercraft-makesdna",
- "bytemuck",
-]
-
-[[package]]
-name = "blendercraft-draw"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-editors",
- "blendercraft-gpu",
- "bytemuck",
- "env_logger",
- "flate2",
- "log",
- "naga",
- "png",
- "rayon",
- "serde_json",
- "wgpu",
-]
-
-[[package]]
-name = "blendercraft-editors"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-windowmanager",
- "bytemuck",
- "log",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-gpu"
-version = "0.0.1"
-dependencies = [
- "bytemuck",
- "log",
- "naga",
- "pollster",
- "rayon",
- "wgpu",
-]
-
-[[package]]
-name = "blendercraft-iksolver"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenlib",
-]
-
-[[package]]
-name = "blendercraft-interface"
-version = "0.0.1"
-dependencies = [
- "bytemuck",
- "naga",
- "wgpu",
-]
-
-[[package]]
-name = "blendercraft-makesdna"
-version = "0.0.1"
-dependencies = [
- "rustc-hash 2.1.5",
-]
-
-[[package]]
-name = "blendercraft-makesrna"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-rna",
- "bytemuck",
- "zstd",
-]
-
-[[package]]
-name = "blendercraft-modifiers"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenkernel",
- "blendercraft-blenlib",
- "blendercraft-bmesh",
- "blendercraft-dna",
- "bytemuck",
- "flate2",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "blendercraft-rna"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenloader",
- "blendercraft-dna",
- "blendercraft-makesdna",
- "bytemuck",
- "rustc-hash 2.1.5",
-]
-
-[[package]]
-name = "blendercraft-windowmanager"
-version = "0.0.1"
-dependencies = [
- "blendercraft-blenloader",
- "blendercraft-dna",
- "bytemuck",
- "log",
-]
-
-[[package]]
 name = "block2"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1742,6 +1509,239 @@ name = "robust"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
+
+[[package]]
+name = "rustblender"
+version = "0.0.1"
+dependencies = [
+ "env_logger",
+ "log",
+ "png",
+ "pollster",
+ "rayon",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-draw",
+ "rustblender-editors",
+ "rustblender-interface",
+ "rustblender-windowmanager",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
+name = "rustblender-animrig"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-makesrna",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-blenkernel"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "rayon",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-iksolver",
+ "rustblender-makesrna",
+ "rustblender-rna",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-blenlib"
+version = "0.0.1"
+dependencies = [
+ "num-bigint",
+ "rayon",
+ "robust",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-blenloader"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "memmap2",
+ "rayon",
+ "rustblender-blenlib",
+ "rustblender-dna",
+ "rustblender-makesdna",
+ "rustc-hash 2.1.5",
+ "zstd",
+]
+
+[[package]]
+name = "rustblender-bmesh"
+version = "0.0.1"
+dependencies = [
+ "flate2",
+ "rayon",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-depsgraph"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "log",
+ "rayon",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-makesdna",
+ "rustblender-makesrna",
+ "rustblender-rna",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-dna"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "rustblender-makesdna",
+]
+
+[[package]]
+name = "rustblender-draw"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "env_logger",
+ "flate2",
+ "log",
+ "naga",
+ "png",
+ "rayon",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-editors",
+ "rustblender-gpu",
+ "serde_json",
+ "wgpu",
+]
+
+[[package]]
+name = "rustblender-editors"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "log",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-windowmanager",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-gpu"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "log",
+ "naga",
+ "pollster",
+ "rayon",
+ "wgpu",
+]
+
+[[package]]
+name = "rustblender-iksolver"
+version = "0.0.1"
+dependencies = [
+ "rustblender-blenlib",
+]
+
+[[package]]
+name = "rustblender-interface"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "wgpu",
+]
+
+[[package]]
+name = "rustblender-makesdna"
+version = "0.0.1"
+dependencies = [
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "rustblender-makesrna"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-rna",
+ "zstd",
+]
+
+[[package]]
+name = "rustblender-modifiers"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "flate2",
+ "rayon",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-bmesh",
+ "rustblender-dna",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-rna"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-makesdna",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "rustblender-windowmanager"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "log",
+ "rustblender-blenloader",
+ "rustblender-dna",
+]
 
 [[package]]
 name = "rustc-hash"

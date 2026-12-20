@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-blenkernel"
+name = "rustblender-blenkernel"
 description = "The data kernel: meshes, objects, scenes and views read from .blend files (port of source/blender/blenkernel)."
 version.workspace = true
 edition.workspace = true

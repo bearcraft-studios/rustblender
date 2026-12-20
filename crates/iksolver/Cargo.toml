@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-iksolver"
+name = "rustblender-iksolver"
 description = "Inverse kinematics of chains of joints (port of intern/iksolver)."
 version.workspace = true
 edition.workspace = true

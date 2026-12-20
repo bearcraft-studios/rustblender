@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Timings of the base library and the mesh groundwork, beside `tools/blenlib_bench.py`, which times
 //! the same work in the original:
 //!
-//! `cargo run --release -p blendercraft-blenkernel --example base_bench -- FILE.blend [RUNS] [OUT_DIR]`
+//! `cargo run --release -p rustblender-blenkernel --example base_bench -- FILE.blend [RUNS] [OUT_DIR]`
 //!
 //! Times are medians in milliseconds, on all threads and on one. With `OUT_DIR` the biggest mesh's
 //! normals and triangles are written there as raw numbers, to compare with the original's.

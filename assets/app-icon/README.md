@@ -1,6 +1,6 @@
-# BlenderCraft's app icon
+# RustBlender's app icon
 
-`blendercraft-1024.png` is the master; the other PNG sizes and `blendercraft.ico` (Windows, 16-256 px) are made
+`rustblender-1024.png` is the master; the other PNG sizes and `rustblender.ico` (Windows, 16-256 px) are made
 from it.
 
 Made from:

@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-makesdna"
+name = "rustblender-makesdna"
 description = "The structure DNA (SDNA) of .blend files: struct layouts read from the file itself (port of source/blender/makesdna)."
 version.workspace = true
 edition.workspace = true

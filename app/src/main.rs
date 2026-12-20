@@ -1,23 +1,23 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The `blendercraft` command.
+//! The `rustblender` command.
 //!
 //! ```text
-//! blendercraft info FILE                 what a .blend file holds
-//! blendercraft render FILE --out PNG     draw its 3D view without a window
+//! rustblender info FILE                 what a .blend file holds
+//! rustblender render FILE --out PNG     draw its 3D view without a window
 //!              [--size WxH] [--camera]   (--camera: through the scene camera, as a render)
-//! blendercraft view FILE                 open it in a window
-//! blendercraft ui [FILE] --out PNG       draw the whole interface without a window
+//! rustblender view FILE                 open it in a window
+//! rustblender ui [FILE] --out PNG       draw the whole interface without a window
 //!              [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]
-//! blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]
+//! rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]
 //!                                        time start-up, opening and saving against the original
-//! blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]
+//! rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]
 //!                                        write an opened file again (--upgrade: in the current DNA)
-//! blendercraft check-files DIR|LIST [--out TSV]
+//! rustblender check-files DIR|LIST [--out TSV]
 //!                                        read, type, write again and read back every file
-//! blendercraft compare A.png B.png       pixel difference of two images
+//! rustblender compare A.png B.png       pixel difference of two images
 //! ```
 
 mod bench;
@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 /// The program's name in one place (a working name).
-pub const APP_NAME: &str = "BlenderCraft";
+pub const APP_NAME: &str = "RustBlender";
 
 /// Where caches live (compiled GPU pipelines): `BLENDERCRAFT_CACHE_DIR` when set, else the
 /// system's cache folder under the program's name.
@@ -77,7 +77,7 @@ fn use_own_driver_cache() {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  rustblender info FILE\n  rustblender render FILE --out PNG [--size WxH] [--camera]\n  rustblender view FILE\n  rustblender ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  rustblender check-files DIR|LIST [--out TSV]\n  rustblender compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)

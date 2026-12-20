@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 r"""Turns Blender's default theme, a C initialiser, into Rust.
@@ -94,7 +94,7 @@ def main():
     body = emit(tree, "bTheme", dna_types(), 1)
     used = sorted(set(re.findall(r"\b([A-Za-z]\w+) \{", body)))
     text = """// SPDX-FileCopyrightText: 2018 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

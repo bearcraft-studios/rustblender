@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2014 Blender Authors
 // SPDX-FileCopyrightText: 2018 Blender Authors
 // SPDX-FileCopyrightText: 2023 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

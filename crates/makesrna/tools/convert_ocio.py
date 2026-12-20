@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Collects the names colour management offers from the program's own configuration: displays and
@@ -78,7 +78,7 @@ def main():
                    f"        description: {rust_str(s.get('description', ''))},\n"
                    f"        aliases: &[{', '.join(map(rust_str, names))}],\n    }},\n")
     with open(os.path.join(HERE, "../src/runtime/color_names.rs"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"""// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+        f.write(f"""// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 //

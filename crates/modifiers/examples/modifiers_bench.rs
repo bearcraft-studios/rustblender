@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How long the modifiers take, on the same sheets as `tools/modifiers_reference.py ... times`:
 //!
-//!     cargo run --release -p blendercraft-modifiers --example modifiers_bench -- 100000 4000000
+//!     cargo run --release -p rustblender-modifiers --example modifiers_bench -- 100000 4000000
 //!
 //! With `RAYON_NUM_THREADS=1` on one thread, with `MOD_TYPES=NAME,NAME` only some. The best of three, in
 //! milliseconds.

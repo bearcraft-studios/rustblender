@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-interface"
+name = "rustblender-interface"
 description = "Drawing the interface on the GPU with wgpu: regions' pictures, the frame between areas, later widgets, text and icons (port of the drawing in source/blender/editors/interface and windowmanager)."
 version.workspace = true
 edition.workspace = true

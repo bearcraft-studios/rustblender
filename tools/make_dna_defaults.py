@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Make crates/dna/src/defaults.rs: the values the members of new DNA structs start with.
@@ -266,7 +266,7 @@ def main():
     structs = rust_structs(os.path.join(DNA, "generated.rs"))
     maker = Maker(table, enums.evaluate, structs, defaults)
     out = ["// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.",
-           "// SPDX-FileCopyrightText: 2026 BlenderCraft authors", "//",
+           "// SPDX-FileCopyrightText: 2026 RustBlender authors", "//",
            "// SPDX-License-Identifier: GPL-2.0-or-later", "//",
            "// Made by tools/make_dna_defaults.py from source/blender/makesdna/DNA_*.h (v5.3.1); don't edit.", "",
            "//! The values the members of new structs start with (the initializers in the original's structs).",

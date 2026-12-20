@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2001 Robert Penner. All rights reserved.
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: BSD-3-Clause
 //

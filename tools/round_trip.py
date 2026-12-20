@@ -1,13 +1,13 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Round trips judged by the original: Blender's file -> BlenderCraft -> Blender.
+"""Round trips judged by the original: Blender's file -> RustBlender -> Blender.
 
     python round_trip.py --blender BLENDER_EXE --ours BLENDERCRAFT_EXE --work DIR FILE...
                          [--modes asis,plain,upgrade] [--batch 40] [--list FILES.txt]
                          [--originals CACHE_DIR] [--eval] [--resaved]
 
-For every file, BlenderCraft writes it again (`blendercraft save`):
+For every file, RustBlender writes it again (`rustblender save`):
   asis     as it was (same form; compressed when the file was),
   plain    uncompressed,
   upgrade  every struct in the current DNA, the ported versioning steps applied, with the

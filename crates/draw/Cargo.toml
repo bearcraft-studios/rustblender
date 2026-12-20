@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-draw"
+name = "rustblender-draw"
 description = "Drawing the viewport on the GPU: the draw manager, the solid (workbench) engine and overlays (port of source/blender/draw)."
 version.workspace = true
 edition.workspace = true

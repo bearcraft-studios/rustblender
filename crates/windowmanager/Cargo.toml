@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-windowmanager"
+name = "rustblender-windowmanager"
 description = "Windows, workspaces, screens, areas and regions: the data of the interface and what a file says of it (port of source/blender/windowmanager and the screen part of blenkernel)."
 version.workspace = true
 edition.workspace = true

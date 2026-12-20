@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2008-2014 Gael Guennebaud
 // SPDX-FileCopyrightText: 2009-2010 Benoit Jacob
 // SPDX-FileCopyrightText: 2013-2014 Gauthier Brun
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: MPL-2.0
 //

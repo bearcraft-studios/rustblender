@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2008-2009 Marius Muja, David G. Lowe.
 // SPDX-FileCopyrightText: 2011-2026 Jose Luis Blanco-Claraco.
 // SPDX-FileCopyrightText: 2026 Blender Authors.
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later AND BSD-2-Clause
 //

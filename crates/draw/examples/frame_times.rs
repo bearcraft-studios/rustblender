@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Times the 3D view of a file, off screen, for `tools/blender_view_times.py`'s times of the
 //! original to be held against: the same view, turned by the same half degree every frame.
 //!
-//!     cargo run --release -p blendercraft-draw --example frame_times -- FILE [WIDTH HEIGHT [FRAMES [MODE,... [LINES]]]]
+//!     cargo run --release -p rustblender-draw --example frame_times -- FILE [WIDTH HEIGHT [FRAMES [MODE,... [LINES]]]]
 //!
 //! Prints the extraction of the meshes with one thread and with all, then for each mode the first
 //! frame, the middle one of the rest with one sample (the view moves), the processor's part of it,

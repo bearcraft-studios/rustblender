@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-blenloader"
+name = "rustblender-blenloader"
 description = "Reading .blend files: header, compression, block headers, pointers between blocks (port of source/blender/blenloader)."
 version.workspace = true
 edition.workspace = true

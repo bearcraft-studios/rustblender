@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
 // SPDX-FileCopyrightText: 2002-2026 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
@@ -557,7 +557,7 @@ pub fn emit_rust(dna: &StructDna, source_tag: &str) -> String {
         o,
         "// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.\n\
          // SPDX-FileCopyrightText: 2002-2026 Blender Authors\n\
-         // SPDX-FileCopyrightText: 2026 BlenderCraft authors\n\
+         // SPDX-FileCopyrightText: 2026 RustBlender authors\n\
          //\n\
          // SPDX-License-Identifier: GPL-2.0-or-later\n\
          //\n\

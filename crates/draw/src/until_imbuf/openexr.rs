@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Contributors to the OpenEXR Project
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: BSD-3-Clause
 //

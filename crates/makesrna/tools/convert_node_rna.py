@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Converts the properties node types define for themselves (`node_rna` in
@@ -107,7 +107,7 @@ def write(c):
                 files.add(os.path.relpath(path, base).replace("\\", "/"))
     with open(os.path.join(HERE, "../src/define/node_rna.rs"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""// SPDX-FileCopyrightText: 2005-2026 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

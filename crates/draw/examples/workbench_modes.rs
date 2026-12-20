@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Draws the files `tools/workbench_reference.py --save-modes` made, and counts how far each is
 //! from the original's picture of it (`MODE.f32` beside `MODE.blend`).
 //!
-//!     cargo run --release -p blendercraft-draw --example workbench_modes -- DIR WIDTH HEIGHT [MODE,...]
+//!     cargo run --release -p rustblender-draw --example workbench_modes -- DIR WIDTH HEIGHT [MODE,...]
 //!
 //! With `--viewport`, the files `tools/viewport_reference.py` made, drawn as their 3D views are.
 //!

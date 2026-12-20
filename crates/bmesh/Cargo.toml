@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-bmesh"
+name = "rustblender-bmesh"
 description = "Mesh editing: the BMesh structure, its operators and tools (port of source/blender/bmesh)."
 version.workspace = true
 edition.workspace = true

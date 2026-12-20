@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -125,7 +125,7 @@ fn time_process(cmd: &mut Command) -> Result<(f64, Option<u64>, String), String>
 fn original_command(exe: &Path, threads: Option<u32>) -> Command {
     let mut c = Command::new(exe);
     c.env_remove(crate::DRIVER_CACHE);
-    let user = std::env::temp_dir().join("blendercraft-bench-user");
+    let user = std::env::temp_dir().join("rustblender-bench-user");
     for (var, sub) in [
         ("BLENDER_USER_RESOURCES", ""),
         ("BLENDER_USER_CONFIG", "config"),
@@ -197,7 +197,7 @@ fn run_original(
     threads: Option<u32>,
     save_dir: Option<&Path>,
 ) -> Result<Original, String> {
-    let script = std::env::temp_dir().join("blendercraft_bench_original.py");
+    let script = std::env::temp_dir().join("rustblender_bench_original.py");
     std::fs::write(&script, ORIGINAL_SCRIPT).map_err(|e| e.to_string())?;
     let save = save_dir.map_or_else(|| "-".to_owned(), |d| d.display().to_string());
     let (_, _, text) = time_process(
@@ -311,7 +311,7 @@ fn in_one_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, String> {
 
 /// A fresh, empty folder under the system temporary folder.
 fn temp_dir(name: &str) -> Result<PathBuf, String> {
-    let d = std::env::temp_dir().join(format!("blendercraft-bench-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("rustblender-bench-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     Ok(d)

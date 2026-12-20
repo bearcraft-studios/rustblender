@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
 // SPDX-FileCopyrightText: 2023 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

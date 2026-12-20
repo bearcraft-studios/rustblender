@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -96,7 +96,7 @@ struct App {
 /// The app icon (`assets/app-icon`), for the window's title bar and task bar.
 fn window_icon() -> Option<Icon> {
     let (w, h, rgba) =
-        crate::image::decode_png_bytes(include_bytes!("../../assets/app-icon/blendercraft-64.png")).ok()?;
+        crate::image::decode_png_bytes(include_bytes!("../../assets/app-icon/rustblender-64.png")).ok()?;
     Icon::from_rgba(rgba, w, h).ok()
 }
 

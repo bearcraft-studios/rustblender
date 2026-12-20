@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How long the big steps of mesh editing take, on the same sheets as
 //! `tools/bmesh_reference.py ... times`:
 //!
-//!     cargo run --release -p blendercraft-bmesh --example bmesh_bench -- 100000 4000000
+//!     cargo run --release -p rustblender-bmesh --example bmesh_bench -- 100000 4000000
 //!
 //! With `RAYON_NUM_THREADS=1` on one thread. The best of three, in milliseconds; over a million vertices
 //! once, and only what fits memory.

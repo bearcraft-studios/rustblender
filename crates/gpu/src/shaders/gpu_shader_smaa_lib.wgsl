@@ -4,7 +4,7 @@
 // SPDX-FileCopyrightText: 2013 Fernando Navarro <fernandn@microsoft.com>
 // SPDX-FileCopyrightText: 2013 Diego Gutierrez <diegog@unizar.es>
 // SPDX-FileCopyrightText: 2019-2023 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: MIT AND GPL-2.0-or-later
 //

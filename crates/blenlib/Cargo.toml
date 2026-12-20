@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-blenlib"
+name = "rustblender-blenlib"
 description = "Basic library: math and geometry helpers (port of source/blender/blenlib)."
 version.workspace = true
 edition.workspace = true

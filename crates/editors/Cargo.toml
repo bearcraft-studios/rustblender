@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-editors"
+name = "rustblender-editors"
 description = "The editors and their frame: area and region layout, splitting and joining, 2D views, themes (port of source/blender/editors)."
 version.workspace = true
 edition.workspace = true

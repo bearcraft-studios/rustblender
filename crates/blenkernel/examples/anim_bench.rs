@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How long the animation of a file takes per frame, on one thread and on all.
 //!
-//!     cargo run --profile bench-release -p blendercraft-blenkernel --example anim_bench -- FILE.blend
+//!     cargo run --profile bench-release -p rustblender-blenkernel --example anim_bench -- FILE.blend
 //!
 //! With a FILE.json beside it (`rig` writes one) the values are compared with the original's first.
 //! `tools/anim_reference.py rig` makes a rig of 1,000 bones with 100,000 keys and prints the

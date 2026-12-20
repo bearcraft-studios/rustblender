@@ -1,11 +1,11 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Draws the 3D views of the files `tools/overlay_reference.py` made, overlays on, and counts how
 //! far each is from the original's picture of it (`SCENE.MODE.f32` beside `SCENE.MODE.blend`).
 //!
-//!     cargo run --release -p blendercraft-draw --example overlay_modes -- DIR WIDTH HEIGHT [PART,...]
+//!     cargo run --release -p rustblender-draw --example overlay_modes -- DIR WIDTH HEIGHT [PART,...]
 //!
 //! Only files whose name has one of the parts in it, when given. Writes ours as
 //! `SCENE.MODE.ours.f32` (display values 0 to 1, RGBA, top row first).

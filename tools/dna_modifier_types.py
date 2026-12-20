@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Writes the flags and the settings of new modifiers from `DNA_modifier_types.h` as Rust.
@@ -21,7 +21,7 @@ TYPES = {
 }
 
 HEAD = '''// SPDX-FileCopyrightText: 2001-2002 NaN Holding BV. All rights reserved.
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

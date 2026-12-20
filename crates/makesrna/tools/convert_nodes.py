@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Collects the names and descriptions node types give their structs when they are registered
@@ -60,7 +60,7 @@ def main():
     del c
     with open(os.path.join(HERE, "../src/define/node_ui_text.rs"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""// SPDX-FileCopyrightText: 2005-2026 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

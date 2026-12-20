@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn a_dangerous_upgrade_is_refused() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/versions");
-        let out = std::env::temp_dir().join(format!("blendercraft-save-{}.blend", std::process::id()));
+        let out = std::env::temp_dir().join(format!("rustblender-save-{}.blend", std::process::id()));
         let upgrade = Options { upgrade: true, ..Options::default() };
         let file = data.join("v293_gpencil.blend");
         assert!(save_file(&file, &out, upgrade).err().unwrap().contains("nothing written"));

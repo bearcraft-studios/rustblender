@@ -1,10 +1,10 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! How long evaluation takes, on one thread and on all:
 //!
-//!     cargo run --release -p blendercraft-depsgraph --example depsgraph_bench -- FILE.blend
+//!     cargo run --release -p rustblender-depsgraph --example depsgraph_bench -- FILE.blend
 //!
 //! The same steps as `depsgraph_reference.py time` does in Blender (with `-t 1` for one thread): the least
 //! and the middle time of 25 (10 for the last two), in milliseconds.

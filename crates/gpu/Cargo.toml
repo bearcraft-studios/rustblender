@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-gpu"
+name = "rustblender-gpu"
 description = "The GPU layer: device, batches, shader create-infos, buffers, textures, frame buffers, state and compute on wgpu (the job of source/blender/gpu)."
 version.workspace = true
 edition.workspace = true

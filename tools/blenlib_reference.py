@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What Blender's own base library answers, as the oracle for ours.
@@ -880,7 +880,7 @@ def blend_checks():
     render.dither_intensity = 0.0
     render.film_transparent = True
     view.view_transform, view.look = "Standard", "None"
-    folder = tempfile.mkdtemp(prefix="blendercraft-blend-")
+    folder = tempfile.mkdtemp(prefix="rustblender-blend-")
     out = {}
 
     def numbers(kind, alpha):

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+# SPDX-FileCopyrightText: 2026 RustBlender authors
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Converts the menus that are one of some tables, and the ranges told by the data's own members.
@@ -196,7 +196,7 @@ def main():
             files.add(n)
     with open(os.path.join(HERE, "../src/runtime/items.rs"), "w", encoding="utf-8", newline="\n") as f:
         f.write("""// SPDX-FileCopyrightText: 2023 Blender Authors
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

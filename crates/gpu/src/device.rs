@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+// SPDX-FileCopyrightText: 2026 RustBlender authors
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -148,7 +148,7 @@ impl Gpu {
         let mut wanted = WANTED_FEATURES;
         wanted.set(wgpu::Features::PIPELINE_CACHE, cache_dir.is_some());
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("blendercraft"),
+            label: Some("rustblender"),
             required_features: adapter.features() & wanted,
             required_limits: adapter.limits(),
             memory_hints: wgpu::MemoryHints::Performance,

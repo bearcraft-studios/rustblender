@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-depsgraph"
+name = "rustblender-depsgraph"
 description = "The dependency graph: what is evaluated again when something changes (port of source/blender/depsgraph)."
 version.workspace = true
 edition.workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "blendercraft-rna"
+name = "rustblender-rna"
 description = "Blender's RNA in Rust: the property system the interface, Python, animation paths, overrides and keymaps go through (port of source/blender/makesrna: rna_define.cc, makesrna.cc, rna_access.cc, rna_path.cc)."
 version.workspace = true
 edition.workspace = true
