@@ -13,8 +13,8 @@
 
 use crate::action::Actions;
 use crate::anim_path::AnimPath;
-use crate::armature::{Pose, inverted};
-use crate::constraint::{ConstraintData, ConstraintOb, limit_bulge, turned};
+use crate::armature::{Armature, Pose, PoseChannel, inverted};
+use crate::constraint::{Constraint, ConstraintData, ConstraintOb, limit_bulge, turned};
 use crate::ikplugin;
 use crate::object_eval::{EvalObject, EvalObjects};
 use crate::rig_enums::*;
@@ -35,11 +35,15 @@ pub(crate) struct SplineIkTree {
     totlength: f32,
 }
 
+impl SplineIkTree {
+    /// The channels it changes, and the one with its constraint.
+    pub(crate) fn bones(&self) -> impl Iterator<Item = usize> {
+        self.chain.iter().copied().chain([self.con.0])
+    }
+}
+
 /// `splineik_init_tree_from_pchan`.
-fn splineik_init_tree(objects: &mut EvalObjects<'_>, ptr: Ptr, tip: usize) -> Option<()> {
-    let ob = objects.get(ptr)?;
-    let (arm, pose) = ob.posed()?;
-    let is_curve = |p: Ptr| objects.get(p).is_some_and(|t| t.kind == OB_CURVES_LEGACY);
+fn splineik_init_tree(pose: &mut Pose, arm: &Armature, is_curve: impl Fn(Ptr) -> bool, tip: usize) -> Option<()> {
     let at = pose
         .at(tip)
         .constraints
@@ -73,7 +77,6 @@ fn splineik_init_tree(objects: &mut EvalObjects<'_>, ptr: Ptr, tip: usize) -> Op
     });
 
     let segcount = chain.len();
-    let pose = objects.get_mut(ptr)?.pose.as_mut()?;
     if let ConstraintData::SplineIk(d) = &mut pose.at_mut(tip).constraints.get_mut(at)?.data {
         if let Some(points) = points {
             d.points = points;
@@ -423,7 +426,13 @@ pub fn where_is_bone(objects: &mut EvalObjects<'_>, actions: &Actions, ptr: Ptr,
 pub fn pose_eval_init(objects: &mut EvalObjects<'_>, ptr: Ptr) {
     let Some(ob) = objects.get_mut(ptr) else { return };
     ob.world_to_object = inverted(&ob.object_to_world);
-    let (Some(arm), Some(pose)) = (ob.armature.as_deref(), ob.pose.as_mut()) else { return };
+    if let (Some(arm), Some(pose)) = (ob.armature.as_deref(), ob.pose.as_mut()) {
+        pose_clear(pose, arm);
+    }
+}
+
+/// The part of `BKE_pose_eval_init` that is about the pose.
+pub(crate) fn pose_clear(pose: &mut Pose, arm: &Armature) {
     pose.siktrees.clear();
     pose.iktrees.clear();
     for (c, bone) in pose.channels.iter_mut().zip(&arm.bones) {
@@ -441,27 +450,44 @@ fn is_at_rest(ob: &EvalObject<'_>) -> bool {
 
 /// `BKE_pose_eval_init_ik`.
 pub fn pose_eval_init_ik(objects: &mut EvalObjects<'_>, ptr: Ptr) {
-    let Some(ob) = objects.get(ptr).filter(|ob| !is_at_rest(ob)) else { return };
-    let Some(pose) = &ob.pose else { return };
+    let Some(ob) = objects.get(ptr) else { return };
+    // The types of the targets; the pose is written to.
+    let of_pose = ob.pose.iter().flat_map(|p| &p.channels).flat_map(|c| &c.constraints);
+    let targets = of_pose.flat_map(Constraint::targets).map(|t| t.tar);
+    let kinds: Vec<(Ptr, i16)> = targets.filter_map(|p| Some((p, objects.get(p)?.kind))).collect();
+    if let Some(ob) = objects.get_mut(ptr)
+        && let (Some(arm), Some(pose)) = (ob.armature.as_deref(), ob.pose.as_mut())
+    {
+        pose_init_ik(pose, arm, |p| kinds.iter().find(|(t, _)| *t == p).map(|(_, kind)| *kind));
+    }
+}
+
+/// The same for a pose alone; `kind` gives the type of an object.
+pub(crate) fn pose_init_ik(pose: &mut Pose, arm: &Armature, kind: impl Fn(Ptr) -> Option<i16>) {
+    if arm.flag & ARM_RESTPOS != 0 {
+        return;
+    }
     let has = |flag: u8| -> Vec<usize> {
         pose.channels.iter().enumerate().filter(|(_, c)| c.constflag & flag != 0).map(|(i, _)| i).collect()
     };
-    let splines = has(PCHAN_HAS_SPLINEIK);
-    if !has(PCHAN_HAS_IK).is_empty() {
-        // Which of the targets are armatures.
-        let armatures: Vec<Ptr> = pose
-            .channels
-            .iter()
-            .flat_map(|c| &c.constraints)
-            .filter_map(|c| if let ConstraintData::Kinematic(d) = &c.data { Some(d.tar) } else { None })
-            .filter(|t| objects.get(*t).is_some_and(|t| t.kind == OB_ARMATURE))
-            .collect();
-        if let Some(pose) = objects.get_mut(ptr).and_then(|o| o.pose.as_mut()) {
-            ikplugin::initialize_trees(pose, |p| armatures.contains(&p));
-        }
+    let (chains, splines) = (has(PCHAN_HAS_IK), has(PCHAN_HAS_SPLINEIK));
+    if !chains.is_empty() {
+        ikplugin::initialize_trees(pose, |p| kind(p) == Some(OB_ARMATURE));
     }
     for i in splines {
-        splineik_init_tree(objects, ptr, i);
+        splineik_init_tree(pose, arm, |p| kind(p) == Some(OB_CURVES_LEGACY), i);
+    }
+}
+
+/// `BKE_pose_eval_bone`: a bone without constraints that isn't the root of a chain, or any at rest.
+pub fn pose_bone_without_constraints(pose: &mut Pose, arm: &Armature, i: usize) {
+    let c = pose.at_mut(i);
+    if arm.flag & ARM_RESTPOS != 0 {
+        let bone = arm.bone(i);
+        (c.pose_mat, c.pose_head, c.pose_tail) = (bone.arm_mat, bone.arm_head, bone.arm_tail);
+    } else if c.flag & (POSE_IKTREE | POSE_IKSPLINE | POSE_DONE) == 0 {
+        pose.where_is_bone_without_constraints(arm, i, true);
+        pose.where_is_bone_ends(arm, i);
     }
 }
 
@@ -497,7 +523,12 @@ pub fn pose_splineik_evaluate(objects: &mut EvalObjects<'_>, actions: &Actions, 
 pub fn pose_bone_done(objects: &mut EvalObjects<'_>, ptr: Ptr, i: usize) {
     let Some(ob) = objects.get_mut(ptr) else { return };
     let (Some(arm), Some(pose)) = (ob.armature.as_deref(), ob.pose.as_mut()) else { return };
-    let (bone, c) = (arm.bone(i), pose.at_mut(i));
+    pose_bone_finish(arm, i, pose.at_mut(i));
+}
+
+/// The same for a channel.
+pub(crate) fn pose_bone_finish(arm: &Armature, i: usize, c: &mut PoseChannel) {
+    let bone = arm.bone(i);
     c.chan_mat = c.pose_mat.mul(&inverted(&bone.arm_mat));
     if bone.flag & BONE_NO_DEFORM == 0 {
         c.deform_dual_quat = mat4_to_dquat(&bone.arm_mat, &c.chan_mat);

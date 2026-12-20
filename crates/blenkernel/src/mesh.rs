@@ -55,6 +55,28 @@ pub struct Mesh<'a> {
     pub format: MeshFormat,
 }
 
+impl Mesh<'_> {
+    /// With arrays of its own.
+    #[must_use]
+    pub fn into_owned(self) -> Mesh<'static> {
+        Mesh {
+            name: self.name,
+            block: self.block,
+            positions: Cow::Owned(self.positions.into_owned()),
+            edges: Cow::Owned(self.edges.into_owned()),
+            face_offsets: Cow::Owned(self.face_offsets.into_owned()),
+            corner_verts: Cow::Owned(self.corner_verts.into_owned()),
+            corner_edges: Cow::Owned(self.corner_edges.into_owned()),
+            sharp_faces: self.sharp_faces,
+            material_indices: self.material_indices.map(|m| Cow::Owned(m.into_owned())),
+            materials: self.materials,
+            sharp_edges: self.sharp_edges,
+            custom_normals: self.custom_normals.map(|n| Cow::Owned(n.into_owned())),
+            format: self.format,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeshError(pub String);
 

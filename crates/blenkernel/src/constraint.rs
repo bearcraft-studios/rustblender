@@ -27,6 +27,7 @@ use crate::armature::{
 };
 use crate::armature_deform::distfactor_to_bone;
 use crate::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute, AttributeStorage};
+use crate::bmain::{IdData, Place};
 use crate::fcurve::{calculate_fcurve, fcurve_is_empty};
 use crate::fcurve_driver::{DriverContext, target_matrix_to_rot_channels};
 use crate::id_read::IdReader;
@@ -129,6 +130,26 @@ pub struct Constraint {
 #[must_use]
 pub fn constraints_read(r: &IdReader<'_>, list: ListBase) -> Vec<Constraint> {
     r.list::<dna::bConstraint>(list).iter().map(|(_, c)| Constraint::read(r, c)).collect()
+}
+
+/// `BKE_constraint_*`: some constraints store something at their first use. Writes it into the data the
+/// constraints were read from, where it stays for the next evaluation.
+pub fn constraints_store(constraints: &[Constraint], data: &mut IdData, list: ListBase) {
+    use ConstraintData as C;
+    let places: Vec<Ptr> = data.list::<dna::bConstraint>(list).map(|(_, c)| c.data).collect();
+    for (con, at) in constraints.iter().zip(places) {
+        let bytes = match &con.data {
+            C::ChildOf(d) => bytemuck::bytes_of(&**d),
+            C::DistLimit(d) => bytemuck::bytes_of(&**d),
+            C::StretchTo(d) => bytemuck::bytes_of(&**d),
+            C::Kinematic(d) => bytemuck::bytes_of(&**d),
+            _ => continue,
+        };
+        // Writing makes the data one's own: only when there is something to write.
+        if data.bytes_at(at).and_then(|b| b.get(..bytes.len())).is_some_and(|b| b != bytes) {
+            data.write_bytes(Place::new(at, 0), bytes);
+        }
+    }
 }
 
 impl Constraint {
@@ -1738,7 +1759,11 @@ fn sample_attribute(m: &EvalMesh<'_>, d: &dna::bGeometryAttributeConstraint, nam
     let mut i = usize::try_from(d.sample_index).unwrap_or(0).min(last);
     // Generic attributes, else a vertex group of that name.
     let sizes = [mesh.verts_num(), mesh.edges.len(), mesh.faces_num(), mesh.corners_num()];
-    let storage = AttributeStorage::read_mesh(m.block, sizes);
+    let storage = match (m.block, &m.data) {
+        (Some(block), _) => AttributeStorage::read_mesh(block, sizes),
+        (None, Some(data)) => AttributeStorage::of_mesh(data),
+        _ => AttributeStorage::default(),
+    };
     let values = match storage.lookup(name) {
         Some(Attribute { data: AttrData::Single(v), .. }) => {
             i = 0;

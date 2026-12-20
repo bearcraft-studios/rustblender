@@ -17,6 +17,7 @@ pub mod anim_sys;
 pub mod anim_sys_nla;
 pub mod armature;
 pub mod armature_deform;
+pub mod armature_shared;
 pub mod armature_update;
 pub mod attribute_math;
 pub mod attribute_storage;

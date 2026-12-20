@@ -14,6 +14,7 @@
 //! order, so that one number means both.
 
 use crate::anim_enums::{ROT_MODE_AXISANGLE, ROT_MODE_QUAT};
+use crate::armature_shared::SharedPose;
 use crate::armature_update::SplineIkTree;
 use crate::constraint::{Constraint, ConstraintData, constraints_read};
 use crate::id_read::IdReader;
@@ -36,6 +37,7 @@ use bytemuck::Zeroable;
 use dna::{Ptr, str_of};
 use rustc_hash::FxHashMap;
 use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, LazyLock};
 
 /// The most segments a bendy bone can have.
 pub const MAX_BBONE_SUBDIV: usize = 32;
@@ -282,6 +284,19 @@ impl PoseChannel {
         }
     }
 
+    /// The list its constraints were read from.
+    #[must_use]
+    pub fn dna_constraints(&self) -> dna::ListBase {
+        self.dna.constraints
+    }
+
+    /// Takes the numbers from the data, but for what an evaluation keeps in there.
+    pub(crate) fn take_dna(&mut self, d: &dna::bPoseChannel) {
+        let (flag, constflag) = (self.dna.flag, self.dna.constflag);
+        *self.dna = *d;
+        (self.dna.flag, self.dna.constflag) = (flag, constflag);
+    }
+
     /// The channel of a bone that had none (`BKE_pose_channel_ensure`).
     fn for_bone(name: &str) -> PoseChannel {
         let mut d: dna::bPoseChannel = Zeroable::zeroed();
@@ -450,8 +465,15 @@ pub struct Pose {
     /// The chains to solve in this evaluation, by the channel at their root (`iktree`, `siktree`).
     pub(crate) iktrees: FxHashMap<usize, Vec<PoseTree>>,
     pub(crate) siktrees: FxHashMap<usize, Vec<SplineIkTree>>,
-    none: Box<PoseChannel>,
+    none: Option<Box<PoseChannel>>,
+    /// Where the channels are when this is one thread's view of a pose ([`SharedPose::view`]), and those
+    /// that it has changed.
+    shared: Option<Arc<SharedPose>>,
+    changed: Vec<(usize, PoseChannel)>,
 }
+
+/// The channel of no bone.
+static NO_CHANNEL: LazyLock<PoseChannel> = LazyLock::new(|| PoseChannel::for_bone(""));
 
 impl Pose {
     /// Reads the pose of an object and makes it fit its armature (`BKE_pose_rebuild`): a channel
@@ -476,7 +498,9 @@ impl Pose {
             iksolver: pose.iksolver,
             iktrees: FxHashMap::default(),
             siktrees: FxHashMap::default(),
-            none: Box::new(PoseChannel::for_bone("")),
+            none: None,
+            shared: None,
+            changed: Vec::new(),
         };
         for (i, b) in arm.bones.iter().enumerate() {
             let c = pose.at_mut(i);
@@ -491,11 +515,66 @@ impl Pose {
     /// The channel with an index; an empty one when there is none.
     #[must_use]
     pub fn at(&self, i: usize) -> &PoseChannel {
-        self.channels.get(i).unwrap_or(&self.none)
+        if let Some(shared) = &self.shared {
+            return self.changed.iter().find(|(at, _)| *at == i).map_or_else(|| shared.at(i), |(_, c)| c);
+        }
+        self.channels.get(i).unwrap_or_else(|| &*NO_CHANNEL)
     }
 
     pub fn at_mut(&mut self, i: usize) -> &mut PoseChannel {
-        self.channels.get_mut(i).unwrap_or(&mut self.none)
+        if let Some(shared) = &self.shared {
+            let at = self.changed.iter().position(|(at, _)| *at == i).unwrap_or(self.changed.len());
+            if at == self.changed.len() {
+                self.changed.push((i, shared.at(i).clone()));
+            }
+            if let Some((_, c)) = self.changed.get_mut(at) {
+                return c;
+            }
+        }
+        match self.channels.get_mut(i) {
+            Some(c) => c,
+            None => self.none.get_or_insert_with(|| Box::new(NO_CHANNEL.clone())),
+        }
+    }
+
+    /// One thread's view of a pose; `base` has what all channels have in common.
+    pub(crate) fn of_shared(shared: &Arc<SharedPose>, base: &Pose) -> Pose {
+        Pose {
+            channels: Vec::new(),
+            flag: base.flag,
+            cyclic_offset: base.cyclic_offset,
+            iksolver: base.iksolver,
+            iktrees: FxHashMap::default(),
+            siktrees: FxHashMap::default(),
+            none: None,
+            shared: Some(Arc::clone(shared)),
+            changed: Vec::new(),
+        }
+    }
+
+    /// The channels a view has changed.
+    pub(crate) fn into_changed(self) -> Vec<(usize, PoseChannel)> {
+        self.changed
+    }
+
+    /// The chains with their root at a channel, from another pose.
+    pub(crate) fn take_chains(&mut self, from: &Pose, root: usize) {
+        if let Some(trees) = from.iktrees.get(&root) {
+            self.iktrees.insert(root, trees.clone());
+        }
+        if let Some(trees) = from.siktrees.get(&root) {
+            self.siktrees.insert(root, trees.clone());
+        }
+    }
+
+    /// The channels that the chains with their root at a channel change, and those whose constraints make
+    /// the chains.
+    pub(crate) fn chain_channels(&self, root: usize) -> Vec<usize> {
+        let mut all: Vec<usize> = self.iktrees.get(&root).into_iter().flatten().flat_map(PoseTree::bones).collect();
+        all.extend(self.siktrees.get(&root).into_iter().flatten().flat_map(SplineIkTree::bones));
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// `BKE_pose_update_constraint_flags`: which channels have constraints that work on chains.

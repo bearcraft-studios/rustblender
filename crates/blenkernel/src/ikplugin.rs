@@ -39,6 +39,13 @@ pub(crate) struct PoseTree {
     stretch: bool,
 }
 
+impl PoseTree {
+    /// The channels it changes, and those with its constraints.
+    pub(crate) fn bones(&self) -> impl Iterator<Item = usize> {
+        self.channels.iter().copied().chain(self.targets.iter().map(|t| t.con.0))
+    }
+}
+
 /// `find_ik_constraints`: those that would do something, whatever their influence is.
 fn find_ik_constraints(constraints: &[Constraint], is_armature: impl Fn(Ptr) -> bool) -> Vec<usize> {
     let used = |con: &Constraint| match &con.data {

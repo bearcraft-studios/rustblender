@@ -117,6 +117,35 @@ impl Object {
         })
     }
 
+    /// From the struct of an object of the running program, without its links.
+    #[must_use]
+    pub fn from_dna(ob: &dna::Object) -> Self {
+        Object {
+            name: dna::str_of(&ob.id.name).into_owned(),
+            block: 0,
+            kind: i64::from(ob.r#type),
+            data: None,
+            parent: None,
+            parentinv: Float4x4(ob.parentinv),
+            loc: ob.loc,
+            dloc: ob.dloc,
+            scale: ob.scale,
+            dscale: ob.dscale,
+            rot: ob.rot,
+            drot: ob.drot,
+            quat: ob.quat,
+            dquat: ob.dquat,
+            rot_axis: ob.rotAxis,
+            drot_axis: ob.drotAxis,
+            rot_angle: ob.rotAngle,
+            drot_angle: ob.drotAngle,
+            rotmode: i64::from(ob.rotmode),
+            hide_viewport: i64::from(ob.visibility_flag) & OB_HIDE_VIEWPORT != 0,
+            materials: Vec::new(),
+            matbits: Vec::new(),
+        }
+    }
+
     /// `BKE_object_rot_to_mat3` with the delta rotation.
     #[must_use]
     pub fn rot_to_mat3(&self) -> Float3x3 {

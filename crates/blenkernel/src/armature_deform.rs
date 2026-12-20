@@ -202,7 +202,12 @@ impl<'a> ArmatureDeform<'a> {
             let i = arm.find(g).filter(|&i| does_deform(arm.bone(i)))?;
             Some(DeformBone::new(arm.bone(i), pose.at(i)))
         };
-        let envelopes = arm.bones.iter().zip(&pose.channels).filter(|(b, _)| does_deform(b) && b.weight != 0.0);
+        let envelopes = arm
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b, pose.at(i)))
+            .filter(|(b, _)| does_deform(b) && b.weight != 0.0);
         let uses = |flag| deformflag & flag != 0;
         ArmatureDeform {
             deformflag,

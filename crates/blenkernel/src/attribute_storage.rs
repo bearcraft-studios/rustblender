@@ -10,6 +10,7 @@
 //! beyond its topology (and, since 5.0, parts of that too). Values borrow from the file they were
 //! read from until they are changed.
 
+use crate::bmain::IdData;
 use crate::customdata::cd;
 use blenloader::{BlockRef, StructRef, cast_slice};
 use std::borrow::Cow;
@@ -353,6 +354,40 @@ impl<'a> AttributeStorage<'a> {
             }
         }
         Some(())
+    }
+
+    /// The attributes of a mesh of the running program.
+    #[must_use]
+    pub fn of_mesh(data: &'a IdData) -> Self {
+        let mut out = Self::default();
+        let Some(me) = data.own::<dna::Mesh>().filter(|_| &data.code == b"ME") else { return out };
+        let sizes = [me.verts_num, me.edges_num, me.faces_num, me.corners_num];
+        let storage = &me.attribute_storage;
+        for a in data.structs::<dna::Attribute>(storage.dna_attributes, storage.dna_attributes_num) {
+            let read = || -> Option<Attribute<'a>> {
+                let domain = AttrDomain::from_dna(i64::from(a.domain))?;
+                let kind = AttrType::from_dna(i64::from(a.data_type))?;
+                let count = usize::try_from(*sizes.get(domain as usize)?).ok()?;
+                let values = |at, count| AttrValues::from_bytes(kind, data.bytes_at(at)?, count);
+                let values = if a.storage_type == 0 {
+                    let array = data.one::<dna::AttributeArray>(a.data)?;
+                    if array.is_single != 0 {
+                        AttrData::Single(values(array.data, 1)?)
+                    } else if count == 0 {
+                        AttrData::Array(AttrValues::zeroed(kind, 0))
+                    } else {
+                        AttrData::Array(values(array.data, count)?)
+                    }
+                } else {
+                    AttrData::Single(values(data.one::<dna::AttributeSingle>(a.data)?.data, 1)?)
+                };
+                Some(Attribute { name: data.string(a.name).into_owned(), domain, data: values })
+            };
+            if let Some(a) = read() {
+                out.add(a);
+            }
+        }
+        out
     }
 
     /// The generic layers of one `CustomData`.

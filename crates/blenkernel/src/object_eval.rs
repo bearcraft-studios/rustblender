@@ -13,6 +13,7 @@
 use crate::anim_enums::BEZT_FLAG_SELECT;
 use crate::anim_path::AnimPath;
 use crate::armature::{Armature, Pose};
+use crate::bmain::IdData;
 use crate::constraint::{Constraint, constraints_read};
 use crate::curve_bevlist::Curve;
 use crate::customdata;
@@ -21,6 +22,7 @@ use crate::key::{Key, KeyOwner, curve_element_count, points_to_curve};
 use crate::mesh::Mesh;
 use crate::mesh_normals;
 use crate::object::Object;
+use crate::object_runtime::ObjectRuntime;
 use crate::rig_enums::*;
 use crate::shrinkwrap::{self, Surface};
 use blenlib::kdopbvh::BVHTree;
@@ -84,7 +86,10 @@ pub fn defvert_find(weights: &[MDeformWeight], group: i32) -> Option<f32> {
 
 /// A mesh that other objects read from. **Until modifiers:** it is as it is in the file.
 pub struct EvalMesh<'a> {
-    pub block: BlockRef<'a>,
+    /// Its block in the file, when it comes from one.
+    pub block: Option<BlockRef<'a>>,
+    /// The mesh of the running program that it is of, as long as both have the same vertices.
+    pub data: Option<IdData>,
     pub mesh: Mesh<'a>,
     pub vertex_groups: Vec<String>,
     pub deform_verts: DeformVerts,
@@ -110,7 +115,39 @@ impl<'a> EvalMesh<'a> {
             .map(|verts| DeformVerts::new(verts.iter().map(|v| r.structs(v.dw, v.totweight))))
             .unwrap_or_default();
         let (vert_normals, surface, vert_tree) = Default::default();
-        Some(EvalMesh { block, mesh, vertex_groups, deform_verts, vert_normals, surface, vert_tree })
+        Some(EvalMesh {
+            block: Some(block),
+            data: None,
+            mesh,
+            vertex_groups,
+            deform_verts,
+            vert_normals,
+            surface,
+            vert_tree,
+        })
+    }
+
+    /// A mesh of the running program, `data` the mesh it was made from: its vertex groups count as long as
+    /// the vertices are as many.
+    #[must_use]
+    pub fn of(mesh: Mesh<'a>, data: &IdData) -> EvalMesh<'a> {
+        let (mut vertex_groups, mut deform_verts, mut same) = (Vec::new(), DeformVerts::default(), None);
+        if let Some(me) = data.own::<dna::Mesh>().filter(|_| &data.code == b"ME") {
+            let groups = data.list::<dna::bDeformGroup>(me.vertex_group_names);
+            vertex_groups = groups.map(|(_, g)| str_of(&g.name).into_owned()).collect();
+            let is_same = usize::try_from(me.verts_num) == Ok(mesh.positions.len());
+            same = is_same.then(|| data.clone());
+            let layers = data.structs::<dna::CustomDataLayer>(me.vert_data.layers, me.vert_data.totlayer);
+            if let Some(l) = layers.iter().find(|l| i64::from(l.r#type) == CD_MDEFORMVERT)
+                && is_same
+            {
+                let verts = data.structs::<MDeformVert>(l.data, me.verts_num);
+                let weights = |v: &MDeformVert| data.structs::<MDeformWeight>(v.dw, v.totweight).to_vec();
+                deform_verts = DeformVerts::new(verts.iter().map(weights));
+            }
+        }
+        let (vert_normals, surface, vert_tree) = Default::default();
+        EvalMesh { block: None, data: same, mesh, vertex_groups, deform_verts, vert_normals, surface, vert_tree }
     }
 
     pub fn vert_normals(&self) -> &[Float3] {
@@ -159,6 +196,7 @@ impl EvalCurve {
 }
 
 /// An object while it is evaluated.
+#[derive(Clone)]
 pub struct EvalObject<'a> {
     pub name: String,
     /// `ObjectType`.
@@ -188,7 +226,85 @@ pub struct EvalObject<'a> {
     pub mesh: Option<Arc<EvalMesh<'a>>>,
 }
 
+impl EvalCurve {
+    /// A curve of the running program with its path.
+    #[must_use]
+    pub fn of(data: &IdData, key: Option<&Key>, only: Option<usize>) -> Option<EvalCurve> {
+        let cu = data.own::<dna::Curve>()?;
+        let curve = Curve::read(&IdReader::of(data), cu);
+        let mut this = EvalCurve { path: AnimPath::new(&curve), key: cu.key, curve };
+        if let Some(key) = key {
+            this.shape(key, only);
+        }
+        Some(this)
+    }
+
+    /// `ob_parcurve`: where on this curve, at the present time, a child is that follows it with these axes.
+    #[must_use]
+    pub fn parent_matrix(&self, trackflag: i16, upflag: i16) -> Option<Float4x4> {
+        let EvalCurve { curve, path, .. } = self;
+        if curve.flag & CU_PATH == 0 {
+            return None;
+        }
+        let mut ctime = if curve.pathlen != 0 { curve.ctime / curve.pathlen as f32 } else { curve.ctime };
+        if curve.flag & CU_PATH_CLAMP != 0 {
+            ctime = ctime.clamp(0.0, 1.0);
+        }
+        let Some(p) = path.as_ref()?.where_is(ctime) else { return Some(Float4x4::IDENTITY) };
+        let mut mat = Float4x4::IDENTITY;
+        if curve.flag & CU_FOLLOW != 0 {
+            let quat = quat_apply_track(p.quat, trackflag.clamp(0, 5), upflag.clamp(0, 2));
+            mat = quat_to_mat3(normalize_qt(quat)).to_4x4();
+        }
+        if curve.flag & CU_PATH_RADIUS != 0 {
+            mat = Float4x4::from_scale([p.radius; 3]).mul(&mat);
+        }
+        Some(mat.with_location(p.vec))
+    }
+}
+
+/// `ob_parbone`: where a child of a bone is, `head_tail` along it.
+#[must_use]
+pub fn bone_parent_matrix(arm: &Armature, pose: &Pose, name: &str, head_tail: f32) -> Float4x4 {
+    let Some(i) = arm.find(name) else { return Float4x4::IDENTITY };
+    let (bone, pchan) = (arm.bone(i), pose.at(i));
+    if bone.flag & BONE_RELATIVE_PARENTING != 0 {
+        return pchan.chan_mat;
+    }
+    let y = pchan.pose_mat.0[1];
+    let along = mul_v3_fl([y[0], y[1], y[2]], bone.length * head_tail);
+    pchan.pose_mat.with_location(add_v3(pchan.pose_mat.location(), along))
+}
+
 impl<'a> EvalObject<'a> {
+    /// An object of the running program, with its transform as it is now. Its constraints, pose, curve and
+    /// mesh are the caller's business.
+    #[must_use]
+    pub fn of(d: &dna::Object, runtime: &ObjectRuntime) -> EvalObject<'a> {
+        EvalObject {
+            name: str_of(&d.id.name).into_owned(),
+            kind: d.r#type,
+            ob: Object::from_dna(d),
+            parent: d.parent,
+            partype: d.partype & PARTYPE,
+            parsubstr: str_of(&d.parsubstr).into_owned(),
+            par: [d.par1, d.par2, d.par3],
+            parent_bone_head_tail_factor: d.parent_bone_head_tail_factor,
+            trackflag: d.trackflag,
+            upflag: d.upflag,
+            shape_only: (d.shapeflag & OB_SHAPE_LOCK != 0).then(|| usize::try_from(d.shapenr - 1).unwrap_or(0)),
+            data: d.data,
+            object_to_world: runtime.object_to_world,
+            world_to_object: runtime.world_to_object,
+            constinv: runtime.constinv,
+            constraints: Vec::new(),
+            armature: None,
+            pose: None,
+            curve: None,
+            mesh: None,
+        }
+    }
+
     /// Reads the object in an ID block with code `OB`. Meshes are left out until somebody needs them.
     #[must_use]
     pub fn read(block: BlockRef<'a>) -> Option<EvalObject<'a>> {
@@ -240,36 +356,10 @@ impl<'a> EvalObject<'a> {
         self.world_to_object = self.object_to_world.inverted_safe();
     }
 
-    /// `ob_parcurve`: where on this curve, at the present time, a child is.
-    fn curve_parent_matrix(&self, child: &EvalObject<'_>) -> Option<Float4x4> {
-        let EvalCurve { curve, path, .. } = self.curve.as_ref()?;
-        let mut ctime = if curve.pathlen != 0 { curve.ctime / curve.pathlen as f32 } else { curve.ctime };
-        if curve.flag & CU_PATH_CLAMP != 0 {
-            ctime = ctime.clamp(0.0, 1.0);
-        }
-        let Some(p) = path.as_ref()?.where_is(ctime) else { return Some(Float4x4::IDENTITY) };
-        let mut mat = Float4x4::IDENTITY;
-        if curve.flag & CU_FOLLOW != 0 {
-            let quat = quat_apply_track(p.quat, child.trackflag.clamp(0, 5), child.upflag.clamp(0, 2));
-            mat = quat_to_mat3(normalize_qt(quat)).to_4x4();
-        }
-        if curve.flag & CU_PATH_RADIUS != 0 {
-            mat = Float4x4::from_scale([p.radius; 3]).mul(&mat);
-        }
-        Some(mat.with_location(p.vec))
-    }
-
     /// `ob_parbone`.
     fn bone_parent_matrix(&self, child: &EvalObject<'_>) -> Float4x4 {
         let Some((arm, pose)) = self.posed() else { return Float4x4::IDENTITY };
-        let Some(i) = arm.find(&child.parsubstr) else { return Float4x4::IDENTITY };
-        let (bone, pchan) = (arm.bone(i), pose.at(i));
-        if bone.flag & BONE_RELATIVE_PARENTING != 0 {
-            return pchan.chan_mat;
-        }
-        let y = pchan.pose_mat.0[1];
-        let along = mul_v3_fl([y[0], y[1], y[2]], bone.length * child.parent_bone_head_tail_factor);
-        pchan.pose_mat.with_location(add_v3(pchan.pose_mat.location(), along))
+        bone_parent_matrix(arm, pose, &child.parsubstr, child.parent_bone_head_tail_factor)
     }
 
     /// `give_parvert`: a vertex of a mesh or a point of a curve. **Not yet:** lattices.
@@ -305,8 +395,8 @@ impl<'a> EvalObject<'a> {
                 world.mul(&quat_to_mat3(tri_to_quat(a, b, c)).to_4x4().with_location(mid3(a, b, c)))
             }
             _ => {
-                let is_path = self.curve.as_ref().is_some_and(|c| c.curve.flag & CU_PATH != 0);
-                match self.curve_parent_matrix(child).filter(|_| child.partype == PAROBJECT && is_path) {
+                let along = self.curve.as_ref().filter(|_| child.partype == PAROBJECT);
+                match along.and_then(|c| c.parent_matrix(child.trackflag, child.upflag)) {
                     Some(m) => world.mul(&m),
                     None => *world,
                 }
@@ -321,12 +411,14 @@ pub struct EvalObjects<'a> {
     pub map: FxHashMap<Ptr, EvalObject<'a>>,
     /// Shape keys, by the address of their ID.
     pub keys: FxHashMap<Ptr, Key>,
+    /// Objects of the dependency graph that are only read.
+    pub shared: Vec<(Ptr, Arc<EvalObject<'a>>)>,
 }
 
 impl<'a> EvalObjects<'a> {
     #[must_use]
     pub fn get(&self, ptr: Ptr) -> Option<&EvalObject<'a>> {
-        self.map.get(&ptr)
+        self.map.get(&ptr).or_else(|| self.shared.iter().find(|(p, _)| *p == ptr).map(|(_, ob)| &**ob))
     }
 
     pub fn get_mut(&mut self, ptr: Ptr) -> Option<&mut EvalObject<'a>> {
