@@ -83,6 +83,7 @@ fn custom_data_type(data_type: i16) -> Res<i32> {
         T::Float => CD_PROP_FLOAT,
         T::Float2 => CD_PROP_FLOAT2,
         T::Float3 => CD_PROP_FLOAT3,
+        T::Float4 => CD_PROP_FLOAT4,
         T::Float4x4 => CD_PROP_FLOAT4X4,
         T::ColorByte => CD_PROP_BYTE_COLOR,
         T::ColorFloat => CD_PROP_COLOR,
@@ -98,6 +99,7 @@ fn struct_of_type(r: &Rna, type_: i32) -> Res<rna::StructId> {
         CD_PROP_FLOAT => "FloatAttribute",
         CD_PROP_INT32 => "IntAttribute",
         CD_PROP_FLOAT3 => "FloatVectorAttribute",
+        CD_PROP_FLOAT4 => "Float4Attribute",
         CD_PROP_COLOR => "FloatColorAttribute",
         CD_PROP_BYTE_COLOR => "ByteColorAttribute",
         CD_PROP_STRING => "StringAttribute",
@@ -129,6 +131,8 @@ const COLORS: Shown = Shown {
     anonymous: true,
 };
 const UV_MAPS: Shown = Shown { domains: &[AttrDomain::Corner], types: &[CD_PROP_FLOAT2], anonymous: false };
+/// `Mesh::uv_map_names`.
+const ALL_UV_MAPS: Shown = Shown { anonymous: true, ..UV_MAPS };
 
 fn name_at(r: &Rna, attribute: DataPtr) -> Res<Vec<u8>> {
     pointed_text(r, attribute.offset(offset_of!(Attribute, name)))
@@ -186,8 +190,10 @@ fn begin(
     Ok(())
 }
 
-/// `rna_AttributeGroup_lookup_string`.
+/// `rna_AttributeGroup_lookup_string`, which finds anonymous ones too, also where the list leaves
+/// them out.
 fn by_name(r: &Rna, p: &PointerRna, name: &[u8], which: Shown, type_name: Option<&str>) -> Res<PointerRna> {
+    let which = Shown { anonymous: true, ..which };
     match lookup(r, storage(r, p)?.1, name)? {
         Some(a) if is_shown(r, a, which)? => {
             let type_ = match type_name {
@@ -241,7 +247,7 @@ fn size_of_type(type_: i32) -> usize {
         CD_PROP_INT16_2D | CD_PROP_FLOAT | CD_PROP_INT32 | CD_PROP_BYTE_COLOR => 4,
         CD_PROP_FLOAT2 | CD_PROP_INT32_2D => 8,
         CD_PROP_FLOAT3 => 12,
-        CD_PROP_COLOR | CD_PROP_QUATERNION => 16,
+        CD_PROP_FLOAT4 | CD_PROP_COLOR | CD_PROP_QUATERNION => 16,
         CD_PROP_FLOAT4X4 => 64,
         // `MStringProperty`.
         _ => 256,
@@ -262,8 +268,9 @@ pub(super) fn values(r: &Rna, attribute: DataPtr) -> Res<Option<(DataPtr, usize,
     Ok(at.map(|at| (at, array.size.max(0) as usize, array.is_single != 0)))
 }
 
-/// One value of an attribute found by name, as the bytes of `T`; `None` without the attribute or
-/// when it has another type or domain.
+/// One value of an attribute found by name, as the bytes of `T`; `None` without the attribute. The
+/// original converts one of another type or domain (`lookup_or_default`), which waits for the
+/// attributes' accessor.
 pub(super) fn value_of<T: bytemuck::AnyBitPattern>(
     r: &Rna,
     storage: DataPtr,
@@ -275,7 +282,7 @@ pub(super) fn value_of<T: bytemuck::AnyBitPattern>(
     let Some(a) = lookup(r, storage, name)? else { return Ok(None) };
     let found: &Attribute = r.main()?.dna(a)?;
     if i32::from(found.domain) != domain || custom_data_type(found.data_type)? != type_ {
-        return Ok(None);
+        return Err(RnaError::NotPorted("AttributeAccessor::lookup of another type or domain".into()));
     }
     match values(r, a)? {
         Some((at, n, single)) if single || index < n => {
@@ -367,6 +374,7 @@ macro_rules! range_to {
 
 /// `find_attr_from_data_ptr`: the attribute one of whose values is at `at`, and which.
 fn of_value(r: &Rna, id: DataPtr, which: Shown, at: DataPtr) -> Res<Option<(DataPtr, usize)>> {
+    let which = Shown { anonymous: true, ..which };
     for a in shown(r, of_id(r, id)?.1, which)? {
         let size = size_of_type(custom_data_type(r.main()?.dna::<Attribute>(a)?.data_type)?);
         if let Some((first, n, _)) = values(r, a)?
@@ -390,6 +398,10 @@ fn value_path(r: &Rna, p: &PointerRna, which: Shown, list: &str) -> Res<Option<S
 const BYTE_COLORS: Shown = Shown { domains: &[AttrDomain::Corner], types: &[CD_PROP_BYTE_COLOR], anonymous: false };
 
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_Attribute_refine",
+        Func::StructRefine(|r, p| struct_of_type(r, custom_data_type(r.dna::<Attribute>(p)?.data_type)?)),
+    ),
     ("rna_MeshUVLoop_path", Func::StructPath(|r, p| value_path(r, p, UV_MAPS, "uv_layers"))),
     (
         "rna_MeshUVLoop_uv_get",
@@ -578,13 +590,13 @@ static FUNCS: &[(&str, Func)] = &[
     (
         "rna_Mesh_uv_layer_stencil_index_get",
         Func::IntGet(|r, p| {
-            Ok(index_of(r, p, &mesh_name(r, p, offset_of!(Mesh, stencil_uv_map_attribute))?, UV_MAPS)?.max(0))
+            Ok(index_of(r, p, &mesh_name(r, p, offset_of!(Mesh, stencil_uv_map_attribute))?, ALL_UV_MAPS)?.max(0))
         }),
     ),
     (
         "rna_Mesh_uv_layer_clone_index_get",
         Func::IntGet(|r, p| {
-            Ok(index_of(r, p, &mesh_name(r, p, offset_of!(Mesh, clone_uv_map_attribute))?, UV_MAPS)?.max(0))
+            Ok(index_of(r, p, &mesh_name(r, p, offset_of!(Mesh, clone_uv_map_attribute))?, ALL_UV_MAPS)?.max(0))
         }),
     ),
     (
