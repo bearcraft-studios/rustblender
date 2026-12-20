@@ -33,6 +33,7 @@ pub mod math_color_blend;
 pub mod math_geom;
 pub mod math_interp;
 pub mod math_matrix;
+pub mod math_quaternion;
 pub mod math_rotation;
 pub mod math_solvers;
 pub mod math_vector;

@@ -126,6 +126,13 @@ pub fn quat_to_mat3(q: Quat) -> Float3x3 {
 /// `mat3_normalized_to_quat_fast`: from a rotation matrix (unit axes, not mirrored).
 #[must_use]
 pub fn mat3_normalized_to_quat_fast(m: &Float3x3) -> Quat {
+    let q = quat_of_matrix(m);
+    // A matrix that isn't quite a rotation gives a quaternion that isn't quite unit length.
+    if f64::from((dot_v4(q, q) - 1.0).abs()) >= f64::from(0.0002f32 * 3.0) { normalize_qt(q) } else { q }
+}
+
+/// The quaternion of a rotation matrix, as long as it comes out.
+pub(crate) fn quat_of_matrix(m: &Float3x3) -> Quat {
     let m = &m.0;
     // Method after "Converting a Rotation Matrix to a Quaternion" (Mike Day): the largest of the
     // four numbers is computed first, so nothing is divided by a small one.
@@ -133,7 +140,7 @@ pub fn mat3_normalized_to_quat_fast(m: &Float3x3) -> Quat {
         let s = 2.0 * trace.sqrt();
         if flip { -s } else { s }
     };
-    let q = if m[2][2] < 0.0 {
+    if m[2][2] < 0.0 {
         if m[0][0] > m[1][1] {
             let trace = 1.0 + m[0][0] - m[1][1] - m[2][2];
             let s = signed(trace, m[1][2] < m[2][1]);
@@ -165,9 +172,7 @@ pub fn mat3_normalized_to_quat_fast(m: &Float3x3) -> Quat {
         let s = 1.0 / s;
         let q = [w, (m[1][2] - m[2][1]) * s, (m[2][0] - m[0][2]) * s, (m[0][1] - m[1][0]) * s];
         if trace == 1.0 && q[1] == 0.0 && q[2] == 0.0 && q[3] == 0.0 { [1.0, q[1], q[2], q[3]] } else { q }
-    };
-    // A matrix that isn't quite a rotation gives a quaternion that isn't quite unit length.
-    if f64::from((dot_v4(q, q) - 1.0).abs()) >= f64::from(0.0002f32 * 3.0) { normalize_qt(q) } else { q }
+    }
 }
 
 /// `mat3_normalized_to_quat`: as the fast form, with mirrored and broken matrices handled.
