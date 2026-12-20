@@ -8,8 +8,8 @@
 // Ported from source/blender/blenlib/BLI_kdtree_new.hh and the second half of intern/kdtree.cc (v5.3.1). The points
 // come to lie in the same order as there, which decides between points equally far away. Unlike there the tree keeps
 // a copy of the points in its own order, so that a search reads them one after another; nodes lie in one list, the
-// left child right behind its parent; and merging by distance looks for points without neighbors on all threads
-// first.
+// left child right behind its parent; and where few points have neighbors, merging by distance looks for those that
+// have none on all threads first.
 
 //! The newer kd-tree: built at once from points that stay where they are, much faster to build and to search than
 //! [`crate::kdtree`]. Distances are squared, and results are numbers of points.
@@ -32,6 +32,9 @@ const NODE_BLOCK_FRACTION: usize = 8;
 const PARTITION_BLOCK_SIZE: usize = 128;
 /// Searches that one thread does at a time.
 const SEARCH_GRAIN: usize = 1024;
+/// Points that are merged at a time, and how many of them tell whether most are alone.
+const MERGE_BLOCK_SIZE: usize = 1 << 16;
+const MERGE_SAMPLE_NUM: usize = 64;
 
 /// A point and its number.
 #[derive(Clone, Copy, Debug)]
@@ -531,15 +534,27 @@ impl<'a, const D: usize> KDTreeNew<'a, D> {
     ///
     /// To visit the points as the tree has them is faster, for when it doesn't matter which of them stays.
     pub fn calc_duplicates(&self, range: f32, visit_order: &[i32], duplicates: &mut [i32]) -> usize {
-        // Points alone claim nothing. That is most of them, as a rule, and can be found out by all threads.
-        let with_neighbors: Vec<i32>;
-        let order = if visit_order.len() < SEARCH_GRAIN {
-            visit_order
-        } else {
-            let near = visit_order.par_iter().with_min_len(SEARCH_GRAIN).copied();
-            with_neighbors = near.filter(|&i| self.has_neighbor(i, range)).collect();
-            &with_neighbors
+        let threaded = rayon::current_num_threads() > 1;
+        let merge = |block: &[i32]| {
+            if !threaded || block.len() < SEARCH_GRAIN || !self.are_many_alone(range, block) {
+                return self.claim_duplicates(range, block, duplicates);
+            }
+            // Points alone claim nothing, and which they are can be found out by all threads.
+            let near = block.par_iter().with_min_len(SEARCH_GRAIN).copied();
+            let with_neighbors: Vec<i32> = near.filter(|&i| self.has_neighbor(i, range)).collect();
+            self.claim_duplicates(range, &with_neighbors, duplicates)
         };
+        visit_order.chunks(MERGE_BLOCK_SIZE).map(merge).sum()
+    }
+
+    /// Whether at least a quarter of the points have no other one within `radius`, judged by some of them.
+    fn are_many_alone(&self, radius: f32, indices: &[i32]) -> bool {
+        let sample = || indices.iter().step_by((indices.len() / MERGE_SAMPLE_NUM).max(1));
+        sample().filter(|&&i| !self.has_neighbor(i, radius)).count() * 4 >= sample().count()
+    }
+
+    /// The points of `order` claim those around them one after another. Returns how many they get.
+    fn claim_duplicates(&self, range: f32, order: &[i32], duplicates: &mut [i32]) -> usize {
         let mut found = 0;
         for &index in order {
             let Ok(i) = usize::try_from(index) else { continue };
@@ -699,17 +714,20 @@ mod tests {
         assert_eq!(duplicates, [1, 1, 3, 3, -1]);
     }
 
-    /// Enough points for threads, which find out beforehand which are alone.
+    /// Enough points for threads, in heaps and then mostly alone, where threads find out beforehand which those are.
     #[test]
     fn threads_change_nothing() {
-        let points = points(60_000);
+        let apart = |i: i32| [(i - i32::from(i % 50 == 0)) as f32 + (i % 50) as f32 * 0.001, -50.0, 0.0];
+        let points: Vec<[f32; 3]> = points(70_000).into_iter().chain((0..80_000).map(apart)).collect();
         let tree = KDTreeNew::new(&points);
         let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
         let alone = one.install(|| KDTreeNew::new(&points));
         assert!(tree.tree_indices().eq(alone.tree_indices()));
-        let order: Vec<i32> = (0..60_000).collect();
-        let (mut got, mut want) = (vec![-1; 60_000], vec![-1_i32; 60_000]);
-        let found = tree.calc_duplicates(0.2, &order, &mut got);
+        let order: Vec<i32> = (0..points.len() as i32).collect();
+        assert!(!tree.are_many_alone(0.2, &order[..MERGE_BLOCK_SIZE]));
+        assert!(tree.are_many_alone(0.2, &order[2 * MERGE_BLOCK_SIZE..]));
+        let mut want = vec![-1_i32; points.len()];
         for &i in &order {
             if want[i as usize] == -1 || want[i as usize] == i {
                 let mut any = false;
@@ -723,6 +741,13 @@ mod tests {
                 }
             }
         }
-        assert!(found > 40_000 && got == want, "{found}");
+        let go = want.iter().zip(&order).filter(|&(&into, &i)| into != -1 && into != i).count();
+        let in_pairs = want[70_000..].iter().filter(|&&into| into != -1).count();
+        assert!(go > 40_000 && in_pairs > 3000, "{go} {in_pairs}");
+        for pool in [one, four] {
+            let mut got = vec![-1; points.len()];
+            assert_eq!(pool.install(|| tree.calc_duplicates(0.2, &order, &mut got)), go);
+            assert!(got == want);
+        }
     }
 }
