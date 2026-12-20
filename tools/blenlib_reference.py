@@ -10,6 +10,7 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- ngons OUT.blend
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- mesh FILE.blend OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- measures FILE.blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- validate OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- blend OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- delaunay OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- textures OUT.json
@@ -22,6 +23,7 @@ The functions are named after the C functions mathutils calls.
 docstring of make_test_blends.py says: Blender writes folder names into its files.
 `mesh`: the normals and triangles of every mesh of a file, as the hexadecimal bytes of the arrays.
 `measures`: areas, centres and smooth groups of the same meshes, and their faces turned around.
+`validate`: meshes with broken numbers in them, before and after `Mesh.validate`.
 `blend`: one picture laid over another in the video sequencer with each of its blend modes, once in
 bytes and once in floats, as the hexadecimal bytes of the pixels.
 `textures`: the noise, Voronoi, Gabor and white noise textures of node trees, as `math`.
@@ -410,6 +412,48 @@ def measure_checks(path):
                           hexed(me.attributes["number"].data, "value", 1, "i")]
         out[name] = got
     return {"meshes": out}
+
+
+def validate_checks():
+    r = random.Random(534)
+    cases = []
+
+    def state(me):
+        def read(items, name, width):
+            a = [0] * (len(items) * width)
+            items.foreach_get(name, a)
+            return a
+        return {"edges": read(me.edges, "vertices", 2), "corner_verts": read(me.loops, "vertex_index", 1),
+                "corner_edges": read(me.loops, "edge_index", 1),
+                "faces": read(me.polygons, "loop_start", 1) + [len(me.loops)],
+                "number": [read(me.attributes[d].data, "value", 1) for d in DOMAINS[1:]]}
+
+    for case in range(60):
+        me = bpy.data.meshes.new("broken")
+        w, h = r.randint(1, 5), r.randint(1, 4)
+        faces = [[y * (w + 1) + x, y * (w + 1) + x + 1, y * (w + 1) + x + w + 2, y * (w + 1) + x + w + 1]
+                 for y in range(h) for x in range(w)]
+        faces = [f if r.random() < 0.7 else f[:3] for f in faces]
+        for f in list(faces):
+            if r.random() < 0.15:
+                # The same one again, turned.
+                k = r.randrange(len(f))
+                faces.append((f[k:] + f[:k])[::r.choice([1, -1])])
+        count = (w + 1) * (h + 1)
+        me.from_pydata([(i % (w + 1), i // (w + 1), 0) for i in range(count)], [(0, 1), (count - 1, 0)], faces)
+        for domain, size in zip(DOMAINS[1:], (len(me.edges), len(me.polygons), len(me.loops))):
+            me.attributes.new(domain, "INT", domain).data.foreach_set("value", range(size))
+        for items, name, width in ((me.loops, "vertex_index", 1), (me.loops, "edge_index", 1), (me.edges, "vertices", 2)):
+            a = [0] * (len(items) * width)
+            items.foreach_get(name, a)
+            for _ in range(r.choice([0, 0, 1, 2, 4])):
+                a[r.randrange(len(a))] = r.choice([0, 1, count - 1, r.randrange(count), count + 3, -1])
+            items.foreach_set(name, a)
+        before = state(me)
+        changed = me.validate()
+        cases.append({"verts": count, "before": before, "changed": changed, "after": state(me)})
+        bpy.data.meshes.remove(me)
+    return {"cases": cases}
 
 
 def planar_checks(c):
@@ -937,7 +981,7 @@ if argv[0] == "ngons":
     ngon_file(argv[1])
 else:
     result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
-              "measures": lambda: measure_checks(argv[1]),
+              "measures": lambda: measure_checks(argv[1]), "validate": validate_checks,
               "blend": blend_checks, "delaunay": delaunay_checks,
               "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)

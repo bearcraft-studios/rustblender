@@ -9,6 +9,8 @@
 
 //! The edges of a mesh from its faces.
 
+use crate::Mesh;
+use crate::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute, AttributeStorage};
 use crate::threading::{parallel_for, parallel_map};
 use blenlib::math_base::power_of_2_min_i;
 use blenlib::offset_indices::OffsetIndices;
@@ -191,6 +193,41 @@ fn calc_edges_in_maps(
     });
     out.corner_edges = corner_edges.into_iter().map(|c| c.into_inner().cast_signed()).collect();
     out
+}
+
+impl Mesh<'_> {
+    /// `mesh_calc_edges`: makes the edges of the faces, and each corner's edge. Edges that stay keep their
+    /// attributes; new ones have zeros. With `select_new_edges` the new ones are selected, and no
+    /// others.
+    pub fn calc_edges(
+        &mut self,
+        attributes: &mut AttributeStorage<'_>,
+        keep_existing_edges: bool,
+        select_new_edges: bool,
+    ) {
+        let faces = OffsetIndices::new(&self.face_offsets);
+        let made = calc_edges(faces, &self.corner_verts, &self.edges, keep_existing_edges);
+        let edges_num = made.edges.len();
+        let mut from = made.kept;
+        from.resize(edges_num, -1);
+        for a in attributes.iter_mut().filter(|a| a.domain == AttrDomain::Edge) {
+            if let AttrData::Array(values) = &a.data {
+                a.data = AttrData::Array(values.gather(&from));
+            }
+        }
+        if let Some(sharp) = &mut self.sharp_edges {
+            let of = |&i: &i32| usize::try_from(i).is_ok_and(|i| sharp.get(i) == Some(&true));
+            *sharp = from.iter().map(of).collect();
+        }
+        self.edges = made.edges.into();
+        self.corner_edges = made.corner_edges.into();
+        if select_new_edges {
+            attributes.remove(".select_edge");
+            let selected: Vec<u8> = from.iter().map(|&i| u8::from(i < 0)).collect();
+            let data = AttrData::Array(AttrValues::Bool(selected.into()));
+            attributes.add(Attribute { name: ".select_edge".into(), domain: AttrDomain::Edge, data });
+        }
+    }
 }
 
 #[cfg(test)]

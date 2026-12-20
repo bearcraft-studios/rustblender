@@ -13,6 +13,7 @@
 use crate::customdata::cd;
 use blenloader::{BlockRef, StructRef, cast_slice};
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// `AttrDomain`: what an attribute has a value for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,6 +112,29 @@ macro_rules! attr_types {
             pub fn len(&self) -> usize {
                 match self {
                     $(Self::$name(v) => v.len(),)+
+                }
+            }
+
+            /// Turns the order of some values around.
+            pub fn reverse_range(&mut self, range: Range<usize>) {
+                match self {
+                    $(Self::$name(v) => {
+                        if let Some(v) = v.to_mut().get_mut(range) {
+                            v.reverse();
+                        }
+                    })+
+                }
+            }
+
+            /// `array_utils::gather`: the values of the elements `indices` gives, zeros for elements that
+            /// aren't there.
+            #[must_use]
+            pub fn gather(&self, indices: &[i32]) -> AttrValues<'static> {
+                match self {
+                    $(Self::$name(v) => {
+                        let at = |&i: &i32| usize::try_from(i).ok().and_then(|i| v.get(i)).copied().unwrap_or_default();
+                        AttrValues::$name(indices.iter().map(at).collect::<Vec<_>>().into())
+                    })+
                 }
             }
 
@@ -249,6 +273,10 @@ impl<'a> AttributeStorage<'a> {
         self.attributes.iter()
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Attribute<'a>> {
+        self.attributes.iter_mut()
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.attributes.len()
@@ -362,6 +390,18 @@ mod tests {
         let c = s.remove("c").unwrap();
         assert_eq!((c.kind(), c.data.values().as_bytes()), (AttrType::Int32, &[1u8, 0, 0, 0, 2, 0, 0, 0][..]));
         assert!(s.lookup("c").is_none() && s.len() == 1);
+    }
+
+    #[test]
+    fn values_are_moved() {
+        let mut v = AttrValues::Float2(vec![[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]].into());
+        v.reverse_range(1..3);
+        assert_eq!(v, AttrValues::Float2(vec![[0.0, 1.0], [4.0, 5.0], [2.0, 3.0]].into()));
+        v.reverse_range(2..9);
+        assert_eq!(
+            v.gather(&[2, 2, -1, 7]),
+            AttrValues::Float2(vec![[2.0, 3.0], [2.0, 3.0], [0.0; 2], [0.0; 2]].into())
+        );
     }
 
     /// The numbers files store, and the sizes of the values.
