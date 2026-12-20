@@ -307,8 +307,18 @@ impl<'a> AttributeStorage<'a> {
         out
     }
 
-    /// `AttributeStorage::blend_read`.
-    fn read_storage(&mut self, owner: &StructRef<'a>, sizes: &[usize; 4]) -> Option<()> {
+    /// The same of a `CurvesGeometry`.
+    #[must_use]
+    pub fn read_curves(geometry: &StructRef<'a>, points_num: usize, curves_num: usize) -> Self {
+        let mut out = Self::default();
+        out.read_storage(geometry, &[points_num, 0, 0, 0, curves_num]);
+        out.read_custom_data(geometry, "point_data", AttrDomain::Point, points_num);
+        out.read_custom_data(geometry, "curve_data", AttrDomain::Curve, curves_num);
+        out
+    }
+
+    /// `AttributeStorage::blend_read`; `sizes` by the numbers of the domains.
+    fn read_storage(&mut self, owner: &StructRef<'a>, sizes: &[usize]) -> Option<()> {
         let storage = owner.sub("attribute_storage")?;
         let total = usize::try_from(storage.int("dna_attributes_num")?).ok()?;
         let attrs = storage.deref("dna_attributes")?;
