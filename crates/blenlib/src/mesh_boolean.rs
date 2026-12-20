@@ -17,11 +17,13 @@ use crate::math_geom::{closest_on_tri_to_point_v3, isect_ray_tri_epsilon_v3};
 use crate::math_matrix::Float4x4;
 use crate::math_vector::len_squared_v3v3;
 use crate::mesh_intersect::{
-    BoundingBox, Face, IMesh, IMeshArena, NO_INDEX, hash_pair, map_order, triangulate_polymesh, trimesh_nary_intersect,
+    BoundingBox, Face, IMesh, IMeshArena, NO_INDEX, Place, hash_pair, map_order, triangulate_polymesh,
+    trimesh_nary_intersect,
 };
 use crate::offset_indices::OffsetIndices;
+use crate::threading::parallel_map;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 
 type Double3 = [f64; 3];
 
@@ -53,56 +55,119 @@ fn sides([a, b, c]: [usize; 3]) -> [[usize; 2]; 3] {
     [[a, b], [b, c], [c, a]]
 }
 
+/// The triangles at an edge, in order. Mostly there are two.
+#[derive(Clone, Debug, Default)]
+struct EdgeTris {
+    near: [usize; 2],
+    count: usize,
+    /// All of them, when there are more.
+    more: Vec<usize>,
+    /// How many go along the edge, less those that go against it.
+    balance: i32,
+}
+
+impl EdgeTris {
+    fn tris(&self) -> &[usize] {
+        if self.more.is_empty() { self.near.get(..self.count).unwrap_or(&[]) } else { &self.more }
+    }
+
+    fn add(&mut self, t: usize) {
+        if self.tris().contains(&t) {
+            return;
+        }
+        if let Some(near) = self.near.get_mut(self.count) {
+            *near = t;
+        } else {
+            if self.more.is_empty() {
+                self.more.extend(self.near);
+            }
+            self.more.push(t);
+        }
+        self.count += 1;
+    }
+}
+
 /// `TriMeshTopology`: the triangles of each edge and the edges of each vertex.
 struct TriMeshTopology {
-    edge_tris: HashMap<Edge, Vec<usize>>,
-    vert_edges: HashMap<usize, Vec<Edge>>,
+    /// The vertices of each triangle, and the numbers of its edges.
+    tris: Vec<[usize; 3]>,
+    tri_edges: Vec<[usize; 3]>,
+    edges: Vec<EdgeTris>,
+    edge_numbers: FxHashMap<Edge, usize>,
+    /// Where the edges of each vertex start in `vert_edges`.
+    vert_starts: Vec<usize>,
+    vert_edges: Vec<Edge>,
 }
 
 impl TriMeshTopology {
     fn new(tm: &IMesh, arena: &IMeshArena) -> Self {
-        let mut edge_tris: HashMap<Edge, Vec<usize>> = HashMap::with_capacity(2 * tm.faces.len());
-        let mut vert_edges: HashMap<usize, Vec<Edge>> = HashMap::with_capacity(tm.faces.len());
-        for t in 0..tm.faces.len() {
-            for [v, next] in sides(tri_verts(tm, arena, t)) {
-                // (Only at its first vertex; a closed surface has it the other way round as well.)
-                let e = edge(v, next);
-                let edges = vert_edges.entry(v).or_default();
-                if !edges.contains(&e) {
-                    edges.push(e);
-                }
-                let tris = edge_tris.entry(e).or_default();
-                if !tris.contains(&t) {
-                    tris.push(t);
-                }
+        let tris: Vec<[usize; 3]> = (0..tm.faces.len()).map(|t| tri_verts(tm, arena, t)).collect();
+        let mut edges: Vec<EdgeTris> = Vec::with_capacity(tris.len() * 3 / 2);
+        let mut edge_numbers = FxHashMap::with_capacity_and_hasher(tris.len() * 3 / 2, Default::default());
+        let mut add = |t: usize, side: [usize; 2]| {
+            let [a, b] = side;
+            let e = edge(a, b);
+            let number = *edge_numbers.entry(e).or_insert(edges.len());
+            if number == edges.len() {
+                edges.push(EdgeTris::default());
+            }
+            if let Some(tris) = edges.get_mut(number) {
+                tris.add(t);
+                tris.balance += if side == e { 1 } else { -1 };
+            }
+            number
+        };
+        let tri_edges = tris.iter().enumerate().map(|(t, &tri)| sides(tri).map(|side| add(t, side))).collect();
+
+        // The edges of each vertex that it is the first of in some triangle. (A closed surface has all of them.)
+        let verts_num = arena.verts().len();
+        let mut vert_starts = vec![0; verts_num + 2];
+        let corners = || tris.iter().flat_map(|&tri| sides(tri)).filter(|&[v, _]| v < verts_num);
+        for [v, _] in corners() {
+            if let Some(count) = vert_starts.get_mut(v + 2) {
+                *count += 1;
             }
         }
-        TriMeshTopology { edge_tris, vert_edges }
+        let mut sum = 0;
+        for start in &mut vert_starts {
+            sum += *start;
+            *start = sum;
+        }
+        let mut vert_edges = vec![[0; 2]; sum];
+        for [v, next] in corners() {
+            if let Some(at) = vert_starts.get_mut(v + 1) {
+                if let Some(to) = vert_edges.get_mut(*at) {
+                    *to = edge(v, next);
+                }
+                *at += 1;
+            }
+        }
+        TriMeshTopology { tris, tri_edges, edges, edge_numbers, vert_starts, vert_edges }
+    }
+
+    fn tri(&self, t: usize) -> [usize; 3] {
+        self.tris.get(t).copied().unwrap_or([usize::MAX; 3])
+    }
+
+    /// The triangles at the edge with a number.
+    fn tris_at(&self, number: usize) -> &[usize] {
+        self.edges.get(number).map_or(&[], EdgeTris::tris)
     }
 
     fn edge_tris(&self, e: Edge) -> &[usize] {
-        self.edge_tris.get(&e).map_or(&[], Vec::as_slice)
+        self.edge_numbers.get(&e).map_or(&[], |&number| self.tris_at(number))
     }
 
+    /// The edges of a vertex, some twice.
     fn vert_edges(&self, v: usize) -> &[Edge] {
-        self.vert_edges.get(&v).map_or(&[], Vec::as_slice)
-    }
-
-    /// `other_tri_if_manifold`.
-    fn other_tri_if_manifold(&self, e: Edge, t: usize) -> Option<usize> {
-        match *self.edge_tris(e) {
-            [a, b] => Some(if a == t { b } else { a }),
-            _ => None,
-        }
+        let range = self.vert_starts.get(v).zip(self.vert_starts.get(v + 1));
+        range.and_then(|(&start, &end)| self.vert_edges.get(start..end)).unwrap_or(&[])
     }
 
     /// `is_pwn`: whether the surface is closed, so that it has an inside: as many triangles on each edge
     /// one way round as the other.
-    fn is_pwn(&self, tm: &IMesh, arena: &IMeshArena) -> bool {
-        self.edge_tris.iter().all(|(&e, tris)| {
-            let ways = tris.iter().flat_map(|&t| sides(tri_verts(tm, arena, t))).filter(|&[a, b]| edge(a, b) == e);
-            ways.map(|side| if side == e { 1 } else { -1 }).sum::<i32>() == 0
-        })
+    fn is_pwn(&self) -> bool {
+        self.edges.iter().all(|e| e.balance == 0)
     }
 }
 
@@ -121,22 +186,22 @@ struct PatchesInfo {
     patches: Vec<Patch>,
     tri_patch: Vec<Option<usize>>,
     /// An edge two patches meet at, for each pair, both ways round.
-    patch_patch_edge: HashMap<(usize, usize), Edge>,
+    patch_patch_edge: FxHashMap<(usize, usize), Edge>,
     /// The pairs in the order they were found.
     pairs: Vec<(usize, usize)>,
 }
 
 impl PatchesInfo {
     /// `find_patches`.
-    fn new(tm: &IMesh, arena: &IMeshArena, topo: &TriMeshTopology) -> Self {
+    fn new(topo: &TriMeshTopology) -> Self {
         let mut info = PatchesInfo {
             patches: Vec::new(),
-            tri_patch: vec![None; tm.faces.len()],
-            patch_patch_edge: HashMap::new(),
+            tri_patch: vec![None; topo.tris.len()],
+            patch_patch_edge: FxHashMap::default(),
             pairs: Vec::new(),
         };
         let mut grow = Vec::new();
-        for first in 0..tm.faces.len() {
+        for first in 0..topo.tris.len() {
             if info.tri_patch(first).is_some() {
                 continue;
             }
@@ -151,15 +216,19 @@ impl PatchesInfo {
                     *of = Some(p);
                     patch.tris.push(t);
                 }
-                for [a, b] in sides(tri_verts(tm, arena, t)) {
+                let numbers = topo.tri_edges.get(t).copied().unwrap_or_default();
+                for ([a, b], number) in sides(topo.tri(t)).into_iter().zip(numbers) {
                     let e = edge(a, b);
-                    if let Some(other) = topo.other_tri_if_manifold(e, t) {
+                    let around = topo.tris_at(number);
+                    // `other_tri_if_manifold`.
+                    if let &[t1, t2] = around {
+                        let other = if t1 == t { t2 } else { t1 };
                         if info.tri_patch(other).is_none() {
                             grow.push(other);
                         }
                         continue;
                     }
-                    for &other in topo.edge_tris(e).iter().filter(|&&other| other != t) {
+                    for &other in around.iter().filter(|&&other| other != t) {
                         let Some(q) = info.tri_patch(other).filter(|&q| q != p) else { continue };
                         if !info.patch_patch_edge.contains_key(&(p, q)) {
                             for pair in [(p, q), (q, p)] {
@@ -224,13 +293,13 @@ impl Cell {
     }
 
     /// `Cell::check_for_zero_volume`.
-    fn check_for_zero_volume(&mut self, pinfo: &PatchesInfo, tm: &IMesh, arena: &IMeshArena) {
+    fn check_for_zero_volume(&mut self, pinfo: &PatchesInfo, topo: &TriMeshTopology) {
         let tris = |p: usize| pinfo.patch(p).map_or(&[][..], |p| &p.tris);
         if let [p1, p2] = *self.patches
             && let (&[t1], &[t2]) = (tris(p1), tris(p2))
         {
             let sorted = |t: usize| {
-                let mut verts = tri_verts(tm, arena, t);
+                let mut verts = topo.tri(t);
                 verts.sort_unstable();
                 verts
             };
@@ -254,7 +323,7 @@ const EXTRA_TRI_INDEX: i32 = i32::MAX;
 
 /// The triangles around an edge.
 struct AroundEdge<'a> {
-    tm: &'a IMesh,
+    topo: &'a TriMeshTopology,
     arena: &'a IMeshArena,
     e: Edge,
     extra_tri: [usize; 3],
@@ -263,7 +332,7 @@ struct AroundEdge<'a> {
 impl AroundEdge<'_> {
     fn tri(&self, t: i32) -> [usize; 3] {
         match usize::try_from(t) {
-            Ok(i) if t != EXTRA_TRI_INDEX => tri_verts(self.tm, self.arena, i),
+            Ok(i) if t != EXTRA_TRI_INDEX => self.topo.tri(i),
             _ => self.extra_tri,
         }
     }
@@ -335,10 +404,10 @@ impl Boolean<'_> {
         self.cells.len() - 1
     }
 
-    fn add_patches_to_cell(&mut self, c: usize, patches: &[usize], arena: &IMeshArena) {
+    fn add_patches_to_cell(&mut self, c: usize, patches: &[usize]) {
         if let Some(cell) = self.cells.get_mut(c) {
             patches.iter().for_each(|&p| cell.add_patch(p));
-            cell.check_for_zero_volume(&self.pinfo, self.tm, arena);
+            cell.check_for_zero_volume(&self.pinfo, self.topo);
         }
     }
 
@@ -387,7 +456,7 @@ impl Boolean<'_> {
     fn find_cells_from_edge(&mut self, e: Edge, arena: &IMeshArena) {
         let tris: Vec<i32> = self.topo.edge_tris(e).iter().map(|&t| t as i32).collect();
         let Some(&first) = tris.first() else { return };
-        let around = AroundEdge { tm: self.tm, arena, e, extra_tri: [usize::MAX; 3] };
+        let around = AroundEdge { topo: self.topo, arena, e, extra_tri: [usize::MAX; 3] };
         let sorted = around.sort(&tris, first);
         let nexts = sorted.iter().skip(1).chain(sorted.first());
         for (&t, &next) in sorted.iter().zip(nexts) {
@@ -402,15 +471,15 @@ impl Boolean<'_> {
                     let c = self.add_cell();
                     self.set_cell_of(r, follow_above, c);
                     self.set_cell_of(r_next, prev_above, c);
-                    self.add_patches_to_cell(c, &[r, r_next], arena);
+                    self.add_patches_to_cell(c, &[r, r_next]);
                 }
                 (Some(c), None) => {
                     self.set_cell_of(r_next, prev_above, c);
-                    self.add_patches_to_cell(c, &[r_next], arena);
+                    self.add_patches_to_cell(c, &[r_next]);
                 }
                 (None, Some(c)) => {
                     self.set_cell_of(r, follow_above, c);
-                    self.add_patches_to_cell(c, &[r], arena);
+                    self.add_patches_to_cell(c, &[r]);
                 }
                 (Some(follow), Some(prev)) => {
                     let size = |c: usize| self.cells.get(c).map_or(0, |c| c.patches.len());
@@ -429,7 +498,7 @@ impl Boolean<'_> {
         const MAX_EXPECTED_PATCH_PATCH_INCIDENCES: usize = 100;
         let pairs = std::mem::take(&mut self.pinfo.pairs);
         let hashes: Vec<u64> = pairs.iter().map(|&(p, q)| hash_pair(p as i32, q as i32)).collect();
-        let mut processed = HashSet::new();
+        let mut processed = FxHashSet::default();
         let order = map_order(&hashes, MAX_EXPECTED_PATCH_PATCH_INCIDENCES);
         for &(p, q) in order.iter().filter_map(|&i| pairs.get(i)) {
             let Some(&e) = self.pinfo.patch_patch_edge.get(&(p, q)) else { continue };
@@ -489,7 +558,7 @@ impl Boolean<'_> {
     fn cell_near_edge(&self, p: Fraction3, e: Edge, arena: &mut IMeshArena) -> Option<usize> {
         let [v0, v1] = e;
         let dummy = arena.add_or_find_vert(p, NO_INDEX);
-        let around = AroundEdge { tm: self.tm, arena, e, extra_tri: [v0, v1, dummy] };
+        let around = AroundEdge { topo: self.topo, arena, e, extra_tri: [v0, v1, dummy] };
         let mut tris: Vec<i32> = self.topo.edge_tris(e).iter().map(|&t| t as i32).collect();
         tris.push(EXTRA_TRI_INDEX);
         let sorted = around.sort(&tris, *tris.first()?);
@@ -507,11 +576,18 @@ impl Boolean<'_> {
                 patches.iter().filter_map(|&p| self.pinfo.patch(p)).flat_map(|p| p.tris.iter().copied()).collect()
             }
         };
-        // The vertex the furthest along x is on the outside.
-        let x = |v: usize| arena.vert(v).map(|v| &v.co_exact[0]);
+        // The vertex the furthest along x is on the outside. (Rounding never turns an order around, so that the exact
+        // numbers only decide where the rounded ones are the same.)
+        let beyond = |v: usize, best: usize| match (arena.vert(v), arena.vert(best)) {
+            (Some(v), Some(best)) => match v.co[0].partial_cmp(&best.co[0]) {
+                Some(Ordering::Equal) | None => v.co_exact[0] > best.co_exact[0],
+                Some(order) => order == Ordering::Greater,
+            },
+            (v, best) => v.is_some() && best.is_none(),
+        };
         let mut extreme: Option<usize> = None;
-        for v in tris.into_iter().flat_map(|t| tri_verts(self.tm, arena, t)) {
-            if extreme.is_none_or(|best| x(v) > x(best)) {
+        for v in tris.into_iter().flat_map(|t| self.topo.tri(t)) {
+            if extreme.is_none_or(|best| v != best && beyond(v, best)) {
                 extreme = Some(v);
             }
         }
@@ -573,7 +649,7 @@ impl Boolean<'_> {
     /// `find_containing_cell`: the cell vertex `v` is in, by the triangle nearest to it and where on that
     /// the nearest place is.
     fn find_containing_cell(&self, v: usize, t: usize, nearest: OnTri, arena: &mut IMeshArena) -> Option<usize> {
-        let tri = tri_verts(self.tm, arena, t);
+        let tri = self.topo.tri(t);
         let e = match nearest {
             OnTri::Vert(i) => {
                 let mut vert = *tri.get(i)?;
@@ -602,7 +678,7 @@ impl Boolean<'_> {
         for component in components {
             let mut bb = BoundingBox::EMPTY;
             let tris = component.iter().filter_map(|&p| self.pinfo.patch(p)).flat_map(|p| &p.tris);
-            for v in tris.flat_map(|&t| tri_verts(self.tm, arena, t)).filter_map(|v| arena.vert(v)) {
+            for v in tris.flat_map(|&t| self.topo.tri(t)).filter_map(|v| arena.vert(v)) {
                 let co = v.co.map(|x| x as f32);
                 bb.combine(&BoundingBox { min: co, max: co });
                 max_abs = v.co.iter().fold(max_abs, |m, x| m.max(x.abs()));
@@ -624,7 +700,7 @@ impl Boolean<'_> {
         arena: &mut IMeshArena,
     ) -> Option<usize> {
         let first = self.pinfo.first_tri(*components.get(comp)?.first()?)?;
-        let [test, ..] = tri_verts(self.tm, arena, first);
+        let [test, ..] = self.topo.tri(first);
         let mut container: Option<(usize, Fraction)> = None;
         for (other, patches) in components.iter().enumerate() {
             if other == comp || !bounds.get(comp)?.might_intersect(bounds.get(other)?) {
@@ -636,7 +712,7 @@ impl Boolean<'_> {
             let mut nearest: Option<(usize, OnTri, Fraction)> = None;
             let mut nearest_f = f32::MAX;
             for &t in patches.iter().filter_map(|&p| self.pinfo.patch(p)).flat_map(|p| &p.tris) {
-                let [a, b, c] = tri_verts(self.tm, arena, t).map(|v| arena.vert(v));
+                let [a, b, c] = self.topo.tri(t).map(|v| arena.vert(v));
                 let (a, b, c) = (a?, b?, c?);
                 let [fa, fb, fc] = [a, b, c].map(|v| v.co.map(|x| x as f32));
                 let d2_f = len_squared_v3v3(test_f, closest_on_tri_to_point_v3(test_f, fa, fb, fc).0);
@@ -965,7 +1041,7 @@ impl<'a> Raycast<'a> {
     /// come; here in their own. Triangles of no shape are left out.)
     fn tris(&self, arena: &mut IMeshArena) -> IMesh {
         let shared: &IMeshArena = arena;
-        let keep = crate::threading::parallel_map(self.tm.faces.len(), 256, |t| self.test(shared, t));
+        let keep = parallel_map(self.tm.faces.len(), 256, |t| self.test(shared, t));
         let mut out = Vec::with_capacity(keep.len());
         for (t, flip) in keep.into_iter().enumerate() {
             if let Some(flip) = flip {
@@ -1056,7 +1132,7 @@ struct MergeFace {
 struct FaceMergeState {
     faces: Vec<MergeFace>,
     edges: Vec<MergeEdge>,
-    edge_map: HashMap<Edge, usize>,
+    edge_map: FxHashMap<Edge, usize>,
 }
 
 impl FaceMergeState {
@@ -1231,7 +1307,7 @@ fn uncut_quad(t1: usize, t2: usize, in_mesh: &IMesh, arena: &IMeshArena) -> Opti
 fn dissolve_verts(mesh: &mut IMesh, arena: &mut IMeshArena) {
     let new = |v: usize| arena.vert(v).is_some_and(|v| v.orig == NO_INDEX);
     // The vertices beside each, as long as they are the same in all faces.
-    let mut neighbors: HashMap<usize, Option<[usize; 2]>> = HashMap::new();
+    let mut neighbors: FxHashMap<usize, Option<[usize; 2]>> = FxHashMap::default();
     for face in mesh.faces.iter().filter_map(|&f| arena.face(f)) {
         let n = face.verts.len();
         for (i, &v) in face.verts.iter().enumerate().filter(|&(_, &v)| new(v)) {
@@ -1250,7 +1326,7 @@ fn dissolve_verts(mesh: &mut IMesh, arena: &mut IMeshArena) {
         (dot(normalized(sub(b, a)), normalized(sub(c, b))) - 1.0).abs() < 1e-4
     };
     let of = |(&v, beside): (&usize, &Option<[usize; 2]>)| beside.filter(|&b| straight(v, b)).map(|_| v);
-    let dissolve: HashSet<usize> = neighbors.iter().filter_map(of).collect();
+    let dissolve: FxHashSet<usize> = neighbors.iter().filter_map(of).collect();
     if dissolve.is_empty() {
         return;
     }
@@ -1299,16 +1375,16 @@ pub fn boolean_trimesh(
         return tm;
     }
     let topo = TriMeshTopology::new(&tm, arena);
-    if !topo.is_pwn(&tm, arena) {
+    if !topo.is_pwn() {
         let raycast = Raycast::new(&tm, arena, op, nshapes, shape_fn);
         return if hole_tolerant {
             raycast.tris(arena)
         } else {
-            let pinfo = PatchesInfo::new(&tm, arena, &topo);
+            let pinfo = PatchesInfo::new(&topo);
             raycast.patches(&pinfo, arena)
         };
     }
-    let pinfo = PatchesInfo::new(&tm, arena, &topo);
+    let pinfo = PatchesInfo::new(&topo);
     let mut b = Boolean { tm: &tm, topo: &topo, pinfo, cells: Vec::new() };
     b.find_cells(arena);
     b.finish_patch_cell_graph(arena);
@@ -1352,8 +1428,10 @@ pub struct Operand<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Polygons {
     pub positions: Vec<Float3>,
-    /// The vertex each was, counted in its own operand, or -1 for new ones. (The original takes it for one
-    /// counted through all of them, and so gives vertices of later operands the attributes of others.)
+    /// The vertex each was, or -1 for new ones. Blender 5.3.1 counts it in the vertex's own operand, but then
+    /// takes it for one counted through all of them, so that vertices of later operands get the
+    /// attributes of others. Files have to look the same, so whoever carries attributes over does
+    /// that as well.
     pub vert_orig: Vec<i32>,
     pub face_offsets: Vec<i32>,
     /// The face each is a part of.
@@ -1386,16 +1464,15 @@ pub fn boolean_polygons(operands: &[Operand<'_>], op: BoolOpType, use_self: bool
         // Faces of a mirrored mesh are turned around, unless the first one is mirrored as well.
         let negative = transform.is_negative();
         let flip = negative != *first_negative.get_or_insert(negative);
-        let verts: Vec<usize> = (0..)
-            .zip(operand.positions)
-            .map(|(i, co)| {
-                let mut co = co.map(|x| if x.is_finite() { x } else { 0.0 });
-                if !transform.is_identity() {
-                    co = transform.transform_point(co);
-                }
-                arena.add_or_find_vert_f64(co.map(f64::from), i)
-            })
-            .collect();
+        let places = parallel_map(operand.positions.len(), 512, |i| {
+            let co = operand.positions.get(i).copied().unwrap_or_default();
+            let mut co = co.map(|x| if x.is_finite() { x } else { 0.0 });
+            if !transform.is_identity() {
+                co = transform.transform_point(co);
+            }
+            Place::from(co.map(f64::from))
+        });
+        let verts: Vec<usize> = (0..).zip(&places).map(|(i, place)| arena.add_or_find_place(place, i)).collect();
         for corners in operand.faces.iter() {
             let own = |from: &[i32]| from.get(corners.clone()).unwrap_or(&[]).to_vec();
             let vert = |&v: &i32| usize::try_from(v).ok().and_then(|v| verts.get(v)).copied();

@@ -20,8 +20,8 @@ use crate::math_vector::normalize_v3;
 use crate::offset_indices::OffsetIndices;
 use crate::polyfill::polyfill_calc;
 use crate::threading::parallel_map;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
-use std::collections::HashMap;
 
 /// `NO_INDEX`.
 pub const NO_INDEX: i32 = -1;
@@ -60,13 +60,34 @@ pub struct Face {
     pub orig: i32,
 }
 
+/// Where a vertex is, exactly and as floats: worked out on many threads before it is looked for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Place {
+    exact: Fraction3,
+    approx: Double3,
+}
+
+impl Place {
+    fn new(exact: Fraction3) -> Self {
+        Place { approx: exact.each_ref().map(Fraction::to_f64), exact }
+    }
+}
+
+impl From<Double3> for Place {
+    fn from(co: Double3) -> Self {
+        // (A fraction's zero has no sign.)
+        Place { exact: fractions(co), approx: co.map(|x| x + 0.0) }
+    }
+}
+
 /// `IMeshArena`: the vertices and faces of meshes that share them. Each place has one vertex.
 #[derive(Clone, Debug, Default)]
 pub struct IMeshArena {
     verts: Vec<Vert>,
     faces: Vec<Face>,
-    /// The vertices by the bits of their place as floats.
-    by_co: HashMap<[u64; 3], Vec<usize>>,
+    /// The last vertex with the bits of a place as floats, and for each vertex the one before it with the same.
+    by_co: FxHashMap<[u64; 3], usize>,
+    same_co: Vec<usize>,
 }
 
 const NO_VERT: usize = usize::MAX;
@@ -106,25 +127,37 @@ impl IMeshArena {
     /// `IMeshArena::find_vert`.
     #[must_use]
     pub fn find_vert(&self, co: &Fraction3) -> Option<usize> {
-        let key = co.each_ref().map(|x| x.to_f64().to_bits());
-        self.by_co.get(&key)?.iter().copied().find(|&v| self.verts.get(v).is_some_and(|v| v.co_exact == *co))
+        self.find_place(&Place { approx: co.each_ref().map(Fraction::to_f64), exact: co.clone() })
+    }
+
+    fn find_place(&self, place: &Place) -> Option<usize> {
+        let mut v = *self.by_co.get(&place.approx.map(f64::to_bits))?;
+        loop {
+            if self.verts.get(v)?.co_exact == place.exact {
+                return Some(v);
+            }
+            v = *self.same_co.get(v)?;
+        }
     }
 
     /// `IMeshArena::add_or_find_vert`: a vertex that is there already keeps its `orig`.
     pub fn add_or_find_vert(&mut self, co: Fraction3, orig: i32) -> usize {
-        if let Some(v) = self.find_vert(&co) {
+        self.add_or_find_place(&Place::new(co), orig)
+    }
+
+    pub(crate) fn add_or_find_place(&mut self, place: &Place, orig: i32) -> usize {
+        if let Some(v) = self.find_place(place) {
             return v;
         }
         let v = self.verts.len();
-        let approx = co.each_ref().map(Fraction::to_f64);
-        self.by_co.entry(approx.map(f64::to_bits)).or_default().push(v);
-        self.verts.push(Vert { co_exact: co, co: approx, orig });
+        self.same_co.push(self.by_co.insert(place.approx.map(f64::to_bits), v).unwrap_or(NO_VERT));
+        self.verts.push(Vert { co_exact: place.exact.clone(), co: place.approx, orig });
         v
     }
 
     /// The same for a place in floats.
     pub fn add_or_find_vert_f64(&mut self, co: Double3, orig: i32) -> usize {
-        self.add_or_find_vert(fractions(co), orig)
+        self.add_or_find_place(&Place::from(co), orig)
     }
 
     /// `IMeshArena::add_face`.
@@ -135,13 +168,21 @@ impl IMeshArena {
 
     /// `Face::populate_plane`.
     pub fn populate_plane(&mut self, f: usize, need_exact: bool) {
-        let Some(face) = self.faces.get(f) else { return };
+        let plane = self.missing_plane(f, need_exact);
+        if let (Some(plane), Some(face)) = (plane, self.faces.get_mut(f)) {
+            face.plane = Some(plane);
+        }
+    }
+
+    /// The plane of a face that doesn't have it yet.
+    fn missing_plane(&self, f: usize, need_exact: bool) -> Option<Plane> {
+        let face = self.faces.get(f)?;
         if face.plane.as_ref().is_some_and(|p| !need_exact || p.exact.is_some()) {
-            return;
+            return None;
         }
         let verts: Vec<&Vert> = face.verts.iter().filter_map(|&v| self.verts.get(v)).collect();
-        let Some(first) = verts.first() else { return };
-        let plane = if need_exact {
+        let first = verts.first()?;
+        Some(if need_exact {
             let norm = match *verts {
                 [a, b, c] => cross3(&sub3(&a.co_exact, &c.co_exact), &sub3(&b.co_exact, &c.co_exact)),
                 _ => cross_poly_exact(&verts),
@@ -155,10 +196,7 @@ impl IMeshArena {
                 _ => cross_poly(&verts),
             };
             Plane { exact: None, norm, d: -dot(norm, first.co) }
-        };
-        if let Some(face) = self.faces.get_mut(f) {
-            face.plane = Some(plane);
-        }
+        })
     }
 
     /// A face's normal, worked out when it isn't yet.
@@ -221,7 +259,7 @@ pub struct IMesh {
     pub faces: Vec<usize>,
     /// The vertices they use, once [`Self::populate_vert`] looked for them.
     verts: Vec<usize>,
-    vert_to_index: HashMap<usize, usize>,
+    vert_to_index: FxHashMap<usize, usize>,
 }
 
 impl IMesh {
@@ -238,7 +276,7 @@ impl IMesh {
             return;
         }
         let faces = self.faces.iter().filter_map(|&f| arena.face(f));
-        let mut known = std::collections::HashSet::new();
+        let mut known = FxHashSet::default();
         let mut verts: Vec<usize> = faces.flat_map(|f| f.verts.iter().copied()).filter(|&v| known.insert(v)).collect();
         verts.sort_by_key(|&v| match arena.vert(v).map_or(NO_INDEX, |v| v.orig) {
             NO_INDEX => (true, 0, v),
@@ -515,7 +553,9 @@ struct CdtData {
     /// Whether it was turned around to go counter-clockwise.
     is_reversed: Vec<bool>,
     out: CdtResult<Fraction>,
-    verts_to_edge: HashMap<[i32; 2], usize>,
+    /// The vertices of the result back in space.
+    places: Vec<Place>,
+    verts_to_edge: FxHashMap<[i32; 2], usize>,
 }
 
 impl CdtData {
@@ -531,7 +571,8 @@ impl CdtData {
             input_face: Vec::new(),
             is_reversed: Vec::new(),
             out: CdtResult::default(),
-            verts_to_edge: HashMap::new(),
+            places: Vec::new(),
+            verts_to_edge: FxHashMap::default(),
         }
     }
 
@@ -570,7 +611,7 @@ impl CdtData {
     }
 
     /// `do_cdt`.
-    fn triangulate(mut self) -> Self {
+    fn triangulate(mut self, arena: &IMeshArena) -> Self {
         let input = CdtInput {
             verts: &self.verts,
             edges: &self.edges,
@@ -581,14 +622,13 @@ impl CdtData {
         };
         self.out = delaunay_2d_calc(&input, CdtOutput::Inside);
         self.verts_to_edge = edge_map(&self.out);
+        self.places = self.out.verts.iter().map(|co| Place::new(self.unproject(arena, co))).collect();
         self
     }
 
     /// `unproject_cdt_vert`: a vertex of the result back in the plane.
-    fn unproject(&self, arena: &IMeshArena, v: i32) -> Fraction3 {
-        let Some([x, y]) = usize::try_from(v).ok().and_then(|v| self.out.verts.get(v)).cloned() else {
-            return Fraction3::default();
-        };
+    fn unproject(&self, arena: &IMeshArena, co: &Fraction2) -> Fraction3 {
+        let [x, y] = co.clone();
         let Some(([nx, ny, nz], d)) = arena.exact_plane(self.t_plane) else { return Fraction3::default() };
         let third = |a: &Fraction, b: &Fraction, n: &Fraction| &-&(&(&(a * &x) + &(b * &y)) + d) / n;
         match self.proj_axis {
@@ -623,14 +663,21 @@ impl CdtData {
         }
     }
 
-    /// `cdt_tri_as_imesh_face`: a triangle of the result as part of one of the input.
-    fn add_tri(&self, arena: &mut IMeshArena, out_t: usize, in_t: usize) -> Option<usize> {
+    /// `cdt_tri_as_imesh_face`: a triangle of the result as part of one of the input. `known` has the arena's
+    /// vertices that this result's are, as far as they were needed.
+    fn add_tri(&self, arena: &mut IMeshArena, known: &mut Vec<usize>, out_t: usize, in_t: usize) -> Option<usize> {
+        known.resize(self.places.len(), NO_VERT);
         let &[i0, i1, i2] = self.out.faces.get(out_t)?.as_slice() else { return None };
         let orig = self.input_face.get(in_t).and_then(|&t| arena.face(t)).map_or(NO_INDEX, |f| f.orig);
-        let [v0, v1, v2] = [i0, i1, i2].map(|i| {
-            let co = self.unproject(arena, i);
-            arena.add_or_find_vert(co, NO_INDEX)
-        });
+        let mut vert = |i: i32| {
+            let i = usize::try_from(i).ok()?;
+            let known = known.get_mut(i)?;
+            if *known == NO_VERT {
+                *known = arena.add_or_find_place(self.places.get(i)?, NO_INDEX);
+            }
+            Some(*known)
+        };
+        let (v0, v1, v2) = (vert(i0)?, vert(i1)?, vert(i2)?);
         let (verts, sides) = if self.is_reversed.get(in_t) == Some(&true) {
             (vec![v0, v2, v1], [(i0, i2), (i2, i1), (i1, i0)])
         } else {
@@ -653,8 +700,8 @@ fn project_3d_to_2d([x, y, z]: &Fraction3, axis: usize) -> Fraction2 {
 }
 
 /// `populate_cdt_edge_map`.
-fn edge_map(out: &CdtResult<Fraction>) -> HashMap<[i32; 2], usize> {
-    let mut map = HashMap::with_capacity(out.edges.len());
+fn edge_map(out: &CdtResult<Fraction>) -> FxHashMap<[i32; 2], usize> {
+    let mut map = FxHashMap::with_capacity_and_hasher(out.edges.len(), Default::default());
     for (e, &[a, b]) in out.edges.iter().enumerate() {
         map.entry([a.min(b), a.max(b)]).or_insert(e);
     }
@@ -842,7 +889,7 @@ fn find_clusters(
     arena: &IMeshArena,
     tri_bb: &[BoundingBox],
     pairs: &[(i32, i32)],
-    itts: &HashMap<(i32, i32), Itt>,
+    itts: &FxHashMap<(i32, i32), Itt>,
     reserved: usize,
 ) -> Vec<Cluster> {
     let hashes: Vec<u64> = pairs.iter().map(|&(a, b)| hash_pair(a, b)).collect();
@@ -862,7 +909,7 @@ fn find_clusters(
 
     // By plane, in the order they come up.
     let mut planes: Vec<([Fraction; 4], Vec<Cluster>)> = Vec::new();
-    let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut by_hash: FxHashMap<u64, Vec<usize>> = FxHashMap::default();
     let mut plane_hashes = Vec::new();
     for &t in &coplanar {
         let (Some(plane), Some(bb)) = (tris.get(t).and_then(|&f| arena.exact_plane(f)), tri_bb.get(t)) else {
@@ -992,12 +1039,17 @@ pub fn trimesh_nary_intersect(
     let overlap = tri_overlaps(tris, arena, &tri_bb, nshapes, shape_fn, use_self);
     let groups: Vec<&[(i32, i32)]> = overlap.chunk_by(|a, b| a.0 == b.0).collect();
     let tri = |t: i32| usize::try_from(t).ok().and_then(|t| tris.get(t)).copied();
-    for f in groups.iter().filter_map(|g| tri(g.first()?.0)) {
-        arena.populate_plane(f, true);
+    let crossed: Vec<usize> = groups.iter().filter_map(|g| tri(g.first()?.0)).collect();
+    let shared: &IMeshArena = arena;
+    let planes = parallel_map(crossed.len(), 32, |i| shared.missing_plane(*crossed.get(i)?, true));
+    for (&f, plane) in crossed.iter().zip(planes) {
+        if let (Some(plane), Some(face)) = (plane, arena.faces.get_mut(f)) {
+            face.plane = Some(plane);
+        }
     }
 
     // `calc_overlap_itts`: where each pair meets.
-    let mut known = std::collections::HashSet::new();
+    let mut known = FxHashSet::default();
     let pairs: Vec<(i32, i32)> =
         overlap.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&pair| known.insert(pair)).collect();
     let shared: &IMeshArena = arena;
@@ -1005,7 +1057,7 @@ pub fn trimesh_nary_intersect(
         let Some((a, b)) = pairs.get(i).and_then(|&(a, b)| Some((tri(a)?, tri(b)?))) else { return Itt::None };
         intersect_tri_tri(shared, a, b)
     };
-    let itts: HashMap<(i32, i32), Itt> = pairs.iter().copied().zip(parallel_map(pairs.len(), 64, meet)).collect();
+    let itts: FxHashMap<(i32, i32), Itt> = pairs.iter().copied().zip(parallel_map(pairs.len(), 64, meet)).collect();
     let itt_of = |&(a, b): &(i32, i32)| itts.get(&(a.min(b), a.max(b)));
 
     let clusters = find_clusters(tris, arena, &tri_bb, &pairs, &itts, overlap.len());
@@ -1035,7 +1087,7 @@ pub fn trimesh_nary_intersect(
         for itt in group.iter().filter_map(itt_of) {
             data.need_itt(shared, itt, true);
         }
-        Some((t, data.triangulate()))
+        Some((t, data.triangulate(shared)))
     });
     let mut subdivided: Vec<Vec<usize>> = vec![Vec::new(); tris.len()];
     for (t, data) in cut.into_iter().flatten() {
@@ -1045,7 +1097,8 @@ pub fn trimesh_nary_intersect(
         let inside = |ids: &Vec<u32>| ids.contains(&(in_t as u32));
         let parts: Vec<usize> =
             data.out.face_orig.iter().enumerate().filter(|(_, ids)| inside(ids)).map(|(i, _)| i).collect();
-        let made = parts.iter().filter_map(|&out_t| data.add_tri(arena, out_t, in_t)).collect();
+        let mut known = Vec::new();
+        let made = parts.iter().filter_map(|&out_t| data.add_tri(arena, &mut known, out_t, in_t)).collect();
         if let Some(s) = usize::try_from(t).ok().and_then(|t| subdivided.get_mut(t)) {
             *s = made;
         }
@@ -1058,7 +1111,7 @@ pub fn trimesh_nary_intersect(
 
     // `calc_cluster_subdivided` and `calc_cluster_tris`: the triangles of a cluster together.
     let shared: &IMeshArena = arena;
-    let first_of: HashMap<i32, &[(i32, i32)]> = groups.iter().filter_map(|g| Some((g.first()?.0, *g))).collect();
+    let first_of: FxHashMap<i32, &[(i32, i32)]> = groups.iter().filter_map(|g| Some((g.first()?.0, *g))).collect();
     let cut = parallel_map(clusters.len(), 1, |c| {
         let cluster = clusters.get(c)?;
         let faces: Vec<usize> = cluster.tris.iter().filter_map(|&t| tris.get(t).copied()).collect();
@@ -1075,14 +1128,15 @@ pub fn trimesh_nary_intersect(
                 }
             }
         }
-        Some(data.triangulate())
+        Some(data.triangulate(shared))
     });
     for (cluster, data) in clusters.iter().zip(cut) {
         let Some(data) = data else { continue };
         let mut made: Vec<Vec<usize>> = vec![Vec::new(); cluster.tris.len()];
+        let mut known = Vec::new();
         for (out_t, ids) in data.out.face_orig.iter().enumerate() {
             for in_t in ids.iter().map(|&id| id as usize) {
-                if let (Some(f), Some(made)) = (data.add_tri(arena, out_t, in_t), made.get_mut(in_t)) {
+                if let (Some(f), Some(made)) = (data.add_tri(arena, &mut known, out_t, in_t), made.get_mut(in_t)) {
                     made.push(f);
                 }
             }

@@ -209,6 +209,7 @@ dependencies = [
  "num-bigint",
  "rayon",
  "robust",
+ "rustc-hash 2.1.5",
  "serde_json",
 ]
 

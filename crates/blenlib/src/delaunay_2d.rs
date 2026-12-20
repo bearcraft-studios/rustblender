@@ -13,8 +13,8 @@
 //! and the next one around its vertex. Edge `e` has the half edges `2e` and `2e + 1`.
 
 use crate::offset_indices::OffsetIndices;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 
 /// No half edge, vertex or face.
 const NONE: usize = usize::MAX;
@@ -253,9 +253,9 @@ struct Cdt<T> {
     epsilon: T,
     needed_ids: u32,
     /// How often, and which way round, the faces of the input go along an edge.
-    edge_winding: Option<HashMap<usize, i32>>,
+    edge_winding: Option<FxHashMap<usize, i32>>,
     /// How often they go along it at all.
-    boundary_count: Option<HashMap<usize, i32>>,
+    boundary_count: Option<FxHashMap<usize, i32>>,
 }
 
 /// `CrossData::lambda`, where a crossing is: at a vertex, so far along an edge, or nowhere any more.
@@ -1285,7 +1285,7 @@ impl<T: Number> Cdt<T> {
         step: impl Fn(usize) -> [i32; 2],
         combine: impl Fn(i32, i32) -> i32,
     ) {
-        let mut known = HashSet::new();
+        let mut known = FxHashSet::default();
         let mut neighbors: Vec<Vec<(usize, i32)>> = vec![Vec::new(); regions.len()];
         for e in 0..self.edge_ids.len() {
             if self.is_deleted_edge(e) || !self.is_constrained_edge(e) {
@@ -1320,7 +1320,7 @@ impl<T: Number> Cdt<T> {
     /// `detect_holes_with_fillrule_even_odd` and `detect_holes_with_fillrule_nonzero`.
     fn detect_holes(&mut self, nonzero: bool) {
         let of =
-            |map: &Option<HashMap<usize, i32>>, e: usize| map.as_ref().and_then(|m| m.get(&e)).copied().unwrap_or(0);
+            |map: &Option<FxHashMap<usize, i32>>, e: usize| map.as_ref().and_then(|m| m.get(&e)).copied().unwrap_or(0);
         let mut regions = self.number_regions(|s, se, (value, found)| {
             if !nonzero {
                 let flip = of(&s.boundary_count, se / 2) & 1;
@@ -1459,10 +1459,10 @@ pub fn delaunay_2d_calc<T: Number>(input: &CdtInput<'_, T>, mut output: CdtOutpu
     let mut cdt = Cdt::new(input);
     match output {
         CdtOutput::InsideWithHolesNonzero | CdtOutput::ConstraintsValidBmeshWithHolesNonzero => {
-            cdt.edge_winding = Some(HashMap::new());
+            cdt.edge_winding = Some(FxHashMap::default());
         }
         CdtOutput::InsideWithHoles | CdtOutput::ConstraintsValidBmeshWithHoles => {
-            cdt.boundary_count = Some(HashMap::new());
+            cdt.boundary_count = Some(FxHashMap::default());
         }
         _ => {}
     }
