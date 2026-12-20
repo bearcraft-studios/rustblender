@@ -71,7 +71,8 @@ impl<'a> Main<'a> {
             in_scope: FxHashMap::default(),
             ids_at: FxHashMap::default(),
             removed: FxHashSet::default(),
-            next_address: (top | 0xF) + 1,
+            // Well above the file's: pointers to what isn't written have the numbers right after its data's.
+            next_address: (top | 0xFFFF_FFFF) + 1,
             missed: BTreeSet::new(),
             dangerous: BTreeSet::new(),
             sdna: None,
