@@ -5,6 +5,8 @@
 //! The names and texts of Blender's operators (`data/operators.txt`, taken from Blender 5.3.1 by
 //! `tools/dump_operators.py`), for the buttons that run them.
 
+use editors::context::Reader;
+use rna::{DataPtr, Res};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -23,6 +25,26 @@ static ALL: LazyLock<HashMap<&'static str, Operator>> = LazyLock::new(|| {
     };
     include_str!("../data/operators.txt").lines().filter_map(line).collect()
 });
+
+/// Whether an operator of the program can run where the context is. Only those whose buttons the
+/// headers show are here; the others say so once they are ported.
+pub fn applies(r: &Reader<'_, '_>, idname: &str) -> Res<bool> {
+    let main = r.rna.main()?;
+    let Some(scene) = r.scene() else { return Ok(true) };
+    Ok(match idname {
+        // `scene_delete_poll` (`BKE_scene_can_be_removed`): one of this file has to stay.
+        "scene.delete" => {
+            let own = |s: &DataPtr| main.dna::<dna::ID>(*s).is_ok_and(|i| i.lib.is_null());
+            !own(&scene) || main.ids(*b"SC").iter().filter(|s| own(s)).count() > 1
+        }
+        // `view_layer_remove_poll`.
+        "scene.view_layer_remove" => {
+            let layers = main.dna::<dna::Scene>(scene)?.view_layers;
+            layers.first_ != layers.last_
+        }
+        _ => true,
+    })
+}
 
 /// An operator by its name in Python: `object.mode_set`.
 #[must_use]

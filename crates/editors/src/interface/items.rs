@@ -125,6 +125,8 @@ pub struct Items<'a, 'r> {
     pub unit: UnitSettings,
     /// The area it is for, if it is in one.
     pub area: Option<PointerRna>,
+    /// The edge of the region its tabs open to, as a button's draw flag.
+    pub tab_side: i32,
     /// Where buttons go now (`Block::curlayout`).
     current: LayoutId,
     /// What could not be read, with how often: mostly callbacks that aren't ported yet.
@@ -149,7 +151,7 @@ fn name_of(i: &EnumPropertyItem) -> &str {
 impl<'a, 'r> Items<'a, 'r> {
     #[must_use]
     pub fn new(b: Builder<'a>, rna: &'r Rna<'r>, unit: UnitSettings, root: LayoutId) -> Items<'a, 'r> {
-        Items { b, rna, unit, area: None, current: root, problems: RefCell::new(Vec::new()) }
+        Items { b, rna, unit, area: None, tab_side: 0, current: root, problems: RefCell::new(Vec::new()) }
     }
 
     /// What was read, or nothing with a note of why.
@@ -926,9 +928,17 @@ impl Items<'_, '_> {
         let column = self.b.column(column, false);
         self.b.set_space(column, 0);
         self.b.set_emboss(column, Emboss::None);
-        for link in links {
+        // Each comes right after its button.
+        let n = self.b.block.buttons.len() - first;
+        let mut order = Vec::new();
+        for (i, link) in links.iter().enumerate() {
+            let before = self.b.block.buttons.len() - first;
             self.decorator(column, link.as_deref().filter(|_| !blank));
+            order.push(i);
+            order.extend(before..self.b.block.buttons.len() - first);
         }
+        order.extend(links.len()..n);
+        self.b.reorder(first, &order);
     }
 
     /// `Layout::decorator`: the dots that show and set keyframes.
@@ -1139,13 +1149,13 @@ impl Items<'_, '_> {
     }
 
     /// `Layout::prop_tabs_enum`. `lit` says which tabs have something in them.
-    pub fn tabs(&mut self, layout: LayoutId, link: &Link, lit: Option<&[bool]>, icon_only: bool, side: i32) {
+    pub fn tabs(&mut self, layout: LayoutId, link: &Link, lit: Option<&[bool]>, icon_only: bool) {
         let Some(id) = self.ok(self.rna.definition(&link.ptr, link.prop)) else { return };
         let first = self.b.block.buttons.len();
         self.set_current(layout);
         self.expand_enum(layout, link, id, "tabs", self.unit_size(), ButtonType::Tab, icon_only);
         for (n, b) in self.b.block.buttons.iter_mut().skip(first).enumerate() {
-            b.drawflag |= side | if icon_only { draw::HAS_QUICK_TOOLTIP } else { 0 };
+            b.drawflag |= self.tab_side | if icon_only { draw::HAS_QUICK_TOOLTIP } else { 0 };
             if lit.and_then(|l| l.get(n)) == Some(&false) {
                 b.flag |= flag::INACTIVE;
             }
@@ -1366,6 +1376,7 @@ impl Items<'_, '_> {
     /// (`but_predefined_extra_operator_icons_add`). The states that come from keyframes wait for the
     /// animation data.
     pub fn finish(&mut self) {
+        self.update_decorators();
         for i in 0..self.b.block.buttons.len() {
             let Some(b) = self.b.block.buttons.get(i) else { continue };
             let clears = b.has(flag::VALUE_CLEAR);
@@ -1377,6 +1388,40 @@ impl Items<'_, '_> {
             };
             if let Some(b) = self.b.block.buttons.get_mut(i) {
                 b.extra_icons.push(super::button::ExtraIcon { icon, highlighted: false, disabled: false });
+            }
+        }
+    }
+
+    /// `button_anim_decorate_update_from_flag`: a decorator shows what its button's property has.
+    fn update_decorators(&mut self) {
+        let buttons = &mut self.b.block.buttons;
+        for i in 0..buttons.len() {
+            let Some(d) = buttons.get(i).filter(|b| b.kind == ButtonType::Decorator) else { continue };
+            let Some(link) = d.link.as_deref() else { continue };
+            // The nearest one before it, then from the end.
+            let mut others = (0..i).rev().chain((i + 1..buttons.len()).rev()).filter_map(|n| buttons.get(n));
+            let of = others.find(|b| {
+                b.kind != ButtonType::Decorator
+                    && b.link
+                        .as_deref()
+                        .is_some_and(|l| l.prop == link.prop && l.index == link.index && l.ptr.data == link.ptr.data)
+            });
+            let Some(state) = of.map(|b| b.flag) else { continue };
+            let icon = if state & flag::DRIVEN != 0 {
+                Icon::DECORATE_DRIVER
+            } else if state & flag::ANIMATED_KEY != 0 {
+                Icon::DECORATE_KEYFRAME
+            } else if state & flag::ANIMATED != 0 {
+                Icon::DECORATE_ANIMATE
+            } else if state & flag::OVERRIDDEN != 0 {
+                Icon::DECORATE_OVERRIDE
+            } else {
+                Icon::DECORATE
+            };
+            let copied = flag::DISABLED | flag::INACTIVE;
+            if let Some(d) = buttons.get_mut(i) {
+                d.icon = icon;
+                d.flag = d.flag & !copied | state & copied;
             }
         }
     }

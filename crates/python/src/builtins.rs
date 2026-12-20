@@ -68,6 +68,7 @@ fn kind(py: &mut Interp, name: &str, new: impl Fn(&mut Interp, &[Value], Kwargs<
         order: Vec::new(),
         attributes: RefCell::default(),
         names: RefCell::default(),
+        made_from: RefCell::default(),
     });
     // The class itself comes first.
     let new = Value::native(name, move |py, args, kwargs| new(py, args.get(1..).unwrap_or_default(), kwargs));

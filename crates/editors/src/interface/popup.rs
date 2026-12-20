@@ -125,7 +125,7 @@ pub fn popover(
     i.area.clone_from(&p.area);
     fill(&mut i, root);
     let size = [window[0], window[1]];
-    let (mut block, _, problems) = crate::regions::finish(i, size, ui.scale());
+    let (mut block, _, problems) = crate::regions::finish(i, size, ui.scale(), 0.0);
     block.popup_theme = true;
     // `block_bounds_calc` with a margin around.
     block.calculate_bounds((unit / 2) as f32);

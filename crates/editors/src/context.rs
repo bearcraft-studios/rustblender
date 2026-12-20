@@ -11,7 +11,7 @@
 //! its modes, objects by what they are, and the Properties editor's scene, world, object and data.
 //! Strips, keyframes, bones and Grease Pencil wait for their editors.
 
-use dna::{ListBase, Ptr};
+use dna::{DnaStruct, ListBase, Ptr};
 use rna::{Data, DataPtr, EnumPropertyItem, PointerRna, PropertyKind, Res, Rna, RnaData, RnaError, StructId};
 
 /// Where in the windows something happens (`bContext::wm`), as data of the file or program.
@@ -52,7 +52,7 @@ pub fn list_items(main: &dyn RnaData, owner: DataPtr, list: &ListBase) -> Vec<Da
     out
 }
 
-fn follow(main: &dyn RnaData, from: DataPtr, to: Ptr) -> Option<DataPtr> {
+pub(crate) fn follow(main: &dyn RnaData, from: DataPtr, to: Ptr) -> Option<DataPtr> {
     if to.is_null() { None } else { main.find(from, to) }
 }
 
@@ -491,6 +491,95 @@ impl Reader<'_, '_> {
         let found = rna::enum_from_value(items, mode).and_then(|i| items.get(i));
         found.map_or_else(|| "OBJECT".to_owned(), |i| i.identifier.to_string())
     }
+}
+
+/// `BKE_main_id_refcount_recompute`, for the pointers the start-up file has: files keep no counts.
+/// Scenes, workspaces and window managers have a user of their own; the rest are counted from
+/// collections (objects, collections), objects (data, materials), data (materials) and scenes
+/// (worlds). What only modifiers, constraints, nodes or brushes use counts as unused until
+/// `BKE_library_foreach_ID_link` is ported.
+fn count_users(main: &mut dyn RnaData) {
+    const FAKE_USER: i16 = 1 << 9;
+    let mut used: Vec<DataPtr> = Vec::new();
+    let materials = |main: &dyn RnaData, at: DataPtr, mat: Ptr, n: usize| -> Vec<DataPtr> {
+        let Some(slots) = follow(main, at, mat) else { return Vec::new() };
+        let slot = |i: usize| main.read::<Ptr>(slots.offset(i * size_of::<Ptr>())).ok();
+        (0..n).filter_map(|i| follow(main, at, slot(i)?)).collect()
+    };
+    {
+        let main = &*main;
+        let mut collections = main.ids(*b"GR");
+        for scene in main.ids(*b"SC") {
+            let Ok(s) = main.dna::<dna::Scene>(scene) else { continue };
+            used.extend(follow(main, scene, s.world));
+            collections.extend(follow(main, scene, s.master_collection));
+        }
+        for c in collections {
+            let Ok(collection) = main.dna::<dna::Collection>(c).copied() else { continue };
+            for o in list_items(main, c, &collection.gobject) {
+                used.extend(main.dna::<dna::CollectionObject>(o).ok().and_then(|l| follow(main, o, l.ob)));
+            }
+            for k in list_items(main, c, &collection.children) {
+                used.extend(main.dna::<dna::CollectionChild>(k).ok().and_then(|l| follow(main, k, l.collection)));
+            }
+        }
+        for ob in main.ids(*b"OB") {
+            let Ok(o) = main.dna::<dna::Object>(ob) else { continue };
+            used.extend(follow(main, ob, o.data));
+            used.extend(materials(main, ob, o.mat, o.totcol.max(0) as usize));
+        }
+        for me in main.ids(*b"ME") {
+            let Ok(m) = main.dna::<dna::Mesh>(me) else { continue };
+            used.extend(follow(main, me, m.key));
+            used.extend(materials(main, me, m.mat, m.totcol.max(0) as usize));
+        }
+        for cu in main.ids(*b"CU") {
+            let Ok(c) = main.dna::<dna::Curve>(cu) else { continue };
+            used.extend(materials(main, cu, c.mat, c.totcol.max(0) as usize));
+        }
+    }
+    let mut counts: std::collections::HashMap<DataPtr, i32> = std::collections::HashMap::new();
+    for id in used {
+        *counts.entry(id).or_default() += 1;
+    }
+    for code in [*b"SC", *b"WM", *b"WS", *b"GR", *b"OB", *b"ME", *b"CU", *b"MA", *b"WO", *b"CA", *b"LA", *b"KE"] {
+        let always = i32::from(matches!(&code, b"SC" | b"WM" | b"WS"));
+        for id in main.ids(code) {
+            let n = counts.get(&id).copied().unwrap_or(0);
+            if let Ok(i) = main.dna_mut::<dna::ID>(id) {
+                i.us = i32::from(i.flag & FAKE_USER != 0) + always + n;
+            }
+        }
+    }
+}
+
+/// What reading a file does to its data that the interface shows: areas show no other editor than
+/// their own (`BKE_screen_area_blend_read_after_liblink`), and users are counted. Both are for the
+/// file's reader to do.
+/// The user's preferences become part of the data; where they are is the answer.
+pub fn after_reading(main: &mut dyn RnaData, preferences: &dna::UserDef) -> Option<DataPtr> {
+    count_users(main);
+    let mut all = Vec::new();
+    for screen in main.ids(*b"SR").into_iter().chain(main.ids(*b"SN")) {
+        let list = main.dna::<dna::bScreen>(screen).map(|s| s.areabase);
+        all.extend(list.map(|l| list_items(main, screen, &l)).unwrap_or_default());
+    }
+    for manager in main.ids(*b"WM") {
+        let Ok(windows) = main.dna::<dna::wmWindowManager>(manager).map(|m| m.windows) else { continue };
+        for window in list_items(main, manager, &windows) {
+            let list = main.dna::<dna::wmWindow>(window).map(|w| w.global_areas.areabase);
+            all.extend(list.map(|l| list_items(main, window, &l)).unwrap_or_default());
+        }
+    }
+    for area in all {
+        if let Ok(a) = main.dna_mut::<dna::ScrArea>(area) {
+            (a.butspacetype, a.butspacetype_subtype) = (0, 0);
+        }
+    }
+    // Owned by nothing: a block no one has makes it its own.
+    let nothing = DataPtr { addr: Ptr::default(), block: u32::MAX };
+    let at = main.alloc(nothing, dna::UserDef::SDNA_INDEX, bytemuck::bytes_of(preferences));
+    Some(at)
 }
 
 /// The windows of a file and what each shows: all the contexts there are, one for each region.

@@ -13,14 +13,14 @@
 use blenfont::Fonts;
 use bpy::layout::replay;
 use bpy::{PanelsOf, Scripts, Shared};
-use editors::context::contexts;
+use editors::context::{after_reading, contexts};
 use editors::interface::button::{Button, flag};
 use editors::interface::panel::{Surroundings, flat, lay_out_all};
 use editors::interface::style::{Ui, style_default};
 use editors::interface::theme_default::theme_default;
 use editors::outliner::lay_out;
 use editors::outliner::tree::Store;
-use editors::regions::{Place, header};
+use editors::regions::{Lie, Place, header};
 use rna::{FileData, Rna};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -62,27 +62,7 @@ type Laid = (Vec<(String, Vec<Row>)>, Vec<(String, usize)>);
 
 /// The Properties editor's Object tab, its tabs themselves, or the 3D view's tools, in the region's
 /// own coordinates.
-fn panels_of(
-    scripts: &mut Scripts,
-    data: &Shared,
-    place: editors::context::Context,
-    p: &Place<'_, '_>,
-    kind: i64,
-    width: i32,
-) -> Laid {
-    let saved = {
-        let data = data.borrow();
-        let r = Rna::new(scripts.s.brna, &*data);
-        place.region.map_or_else(Vec::new, |region| bpy::session::saved_panels(&r, region))
-    };
-    let find = |name: &str| saved.iter().find(|s| s.0 == name).map(|s| (s.1, s.2));
-    let (space, region, context) = match kind {
-        5 => ("VIEW_3D", "TOOLS", None),
-        9 => ("PROPERTIES", "NAVIGATION_BAR", None),
-        _ => ("PROPERTIES", "WINDOW", Some("object")),
-    };
-    let of = PanelsOf { space, region, context, category: None };
-    let panels = scripts.panels(place, of, &find);
+fn panels_of(p: &Place<'_, '_>, panels: Vec<bpy::PanelSteps>, kind: i64, width: i32) -> Laid {
     let around = Surroundings { overlap: kind == 5, floating: false, tools: kind == 5, tabs: 0 };
     let contents = panels.into_iter().map(bpy::PanelSteps::contents).collect();
     let mut problems = Vec::new();
@@ -90,6 +70,22 @@ fn panels_of(
     let one =
         |p: &&editors::interface::panel::Panel| (p.kind.idname.clone(), p.block.buttons.iter().map(row).collect());
     (flat(&panels).iter().map(one).collect(), problems)
+}
+
+/// What the scripts ask for in those panels.
+fn asked(scripts: &mut Scripts, data: &Shared, place: editors::context::Context, kind: i64) -> Vec<bpy::PanelSteps> {
+    let saved = {
+        let data = data.borrow();
+        let r = Rna::new(scripts.s.brna, &*data);
+        place.region.map_or_else(Vec::new, |region| bpy::session::saved_panels(&r, region))
+    };
+    let find = |name: &str| saved.iter().find(|s| s.0 == name).map(|s| (s.1, s.2));
+    let (space, region) = match kind {
+        5 => ("VIEW_3D", "TOOLS"),
+        9 => ("PROPERTIES", "NAVIGATION_BAR"),
+        _ => ("PROPERTIES", "WINDOW"),
+    };
+    scripts.panels(place, PanelsOf { space, region, category: None }, &find)
 }
 
 /// The modules of the interface's scripts, as the package lists them.
@@ -136,13 +132,16 @@ fn every_script_loads_by_itself() {
 }
 
 #[test]
-#[ignore = "headers and panels still wait for callbacks and templates that aren't ported"]
 fn headers_are_blenders() {
     let file = blenloader::BlendFile::open(root("assets/startup.blend")).unwrap();
     let (blocks, _) = blenloader::upgrade::upgraded_blocks(&file).unwrap();
-    let data: Shared = Rc::new(RefCell::new(FileData::new(&blocks)));
+    let user = userdef::factory();
+    let mut read = FileData::new(&blocks);
+    let preferences = after_reading(&mut read, &user);
+    let data: Shared = Rc::new(RefCell::new(read));
     let brna = makesrna::blender_rna();
     let mut scripts = Scripts::new(brna, data.clone(), bpy::bundled::find).unwrap_or_else(|e| panic!("{e}"));
+    scripts.s.preferences.set(preferences);
     let start = std::time::Instant::now();
     scripts.load_interface().unwrap_or_else(|e| panic!("{e}"));
     println!("{} classes registered in {:?}", scripts.s.all("Panel").len(), start.elapsed());
@@ -151,7 +150,7 @@ fn headers_are_blenders() {
     let path = local.clone().map_or_else(|| root("crates/bpy/tests/data/buttons.json"), Into::into);
     let reference: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
 
-    let (user, theme, style, fonts) = (userdef::factory(), theme_default(), style_default(), Fonts::bundled());
+    let (theme, style, fonts) = (theme_default(), style_default(), Fonts::bundled());
     let places = contexts(&*data.borrow()).unwrap();
     let (mut compared, mut same) = (0, 0);
     for region in &reference {
@@ -179,6 +178,7 @@ fn headers_are_blenders() {
             let class = scripts.s.class("Header", name).unwrap_or_else(|| panic!("{name} isn't registered"));
             scripts.s.clone().steps(&mut scripts.py, &class, "draw", &[])
         };
+        let filled = if panels { asked(&mut scripts, &data, *place, kind) } else { Vec::new() };
         let script = start.elapsed();
 
         let shared = data.borrow();
@@ -199,10 +199,11 @@ fn headers_are_blenders() {
             regiontype: kind as i16,
         };
         let start = std::time::Instant::now();
-        let p = Place { ui, rna: &r, unit, area, size };
+        let lie = Lie::of(r.main().unwrap(), place.region.unwrap());
+        let p = Place { ui, rna: &r, unit, area, size, lie };
         let view: Vec<f32> = region["view"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
         let (blocks, problems) = if panels {
-            panels_of(&mut scripts, &data, *place, &p, kind, (view[1] - view[0]).round() as i32)
+            panels_of(&p, filled, kind, (view[1] - view[0]).round() as i32)
         } else if tree {
             let mut v2d: dna::View2D = bytemuck::Zeroable::zeroed();
             v2d.cur = dna::rctf { xmin: view[0], xmax: view[1], ymin: view[2], ymax: view[3] };

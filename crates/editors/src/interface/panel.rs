@@ -17,7 +17,7 @@ use super::layout::{Builder, LayoutId, LayoutType};
 use super::style::{Align, Ui, float_color, style_scaled};
 use super::theme::Rgba8;
 use super::widgets::{draw_block, draw_icon};
-use crate::regions::Place;
+use crate::regions::{Place, flexible_spacing};
 use blenfont::Icon;
 use dna::{rctf, rcti};
 use interface::list::{DrawList, corner};
@@ -150,11 +150,11 @@ impl Panel {
     }
 }
 
-/// `ed_panel_draw`: lays out a panel and those in it, `w` wide.
+/// `ed_panel_draw`: lays out a panel and those in it, `w` wide and `x` from the region's edge.
 fn lay_out(
     p: &Place<'_, '_>,
     c: Contents<'_>,
-    w: i32,
+    [x, w]: [i32; 2],
     em: i32,
     sub: bool,
     problems: &mut Vec<(String, usize)>,
@@ -171,6 +171,7 @@ fn lay_out(
     let mut run = |b: Builder<'_>, root: LayoutId, fill: Fill<'_>| -> (Block, [i32; 2], Vec<[f32; 2]>, bool) {
         let mut i = Items::new(b, p.rna, p.unit, root);
         i.area.clone_from(&p.area);
+        i.tab_side = p.lie.tabs;
         fill(&mut i, root);
         i.finish();
         let ends_with_header = i.b.ends_with_panel_header(root);
@@ -226,8 +227,12 @@ fn lay_out(
     }
     let mut block = block.unwrap_or_else(|| Block::new(&c.kind.idname, Emboss::Emboss));
     align_buttons(&mut block.buttons, p.size, ui.pixel(), ui.scale(), unit);
-    let children =
-        if open { c.children.into_iter().map(|c| lay_out(p, c, w, em, true, problems)).collect() } else { Vec::new() };
+    flexible_spacing(&mut block, p.size[0], ui.scale(), p.lie.shift[0] + x as f32);
+    let children = if open {
+        c.children.into_iter().map(|c| lay_out(p, c, [x, w], em, true, problems)).collect()
+    } else {
+        Vec::new()
+    };
     Panel {
         kind: c.kind,
         open,
@@ -259,8 +264,9 @@ pub fn lay_out_all(
     let mut panels = Vec::new();
     for c in contents {
         let inner = width - s.tabs;
-        let w = if c.kind.has_back(s) { inner - (margin_x * 2.0).round() as i32 } else { inner };
-        panels.push(lay_out(p, c, w, em, false, problems));
+        let (x, w) =
+            if c.kind.has_back(s) { (margin_x as i32, inner - (margin_x * 2.0).round() as i32) } else { (0, inner) };
+        panels.push(lay_out(p, c, [s.tabs + x, w], em, false, problems));
     }
     for panel in &mut panels {
         panel.measure(ui);

@@ -393,7 +393,7 @@ fn blender(py: &mut Interp, s: &Rc<Session>) {
             return Ok(Some(Value::Class(c)));
         }
         match session.brna.struct_find(name) {
-            Some(t) => session.class_of(py, t).map(|c| Some(Value::Class(c))),
+            Some(t) => Ok(Some(Value::Class(session.class_of(t)))),
             None => Ok(None),
         }
     }));

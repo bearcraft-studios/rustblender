@@ -463,6 +463,30 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Puts the buttons made since `first` in another order: `order` has their places now, from
+    /// `first` on, in the order they are to have.
+    pub fn reorder(&mut self, first: usize, order: &[usize]) {
+        let mut from: Vec<Option<Button>> = self.block.buttons.drain(first..).map(Some).collect();
+        if order.len() != from.len() {
+            self.block.buttons.extend(from.into_iter().flatten());
+            return;
+        }
+        let mut to = vec![0; from.len()];
+        for (new, old) in order.iter().enumerate() {
+            if let Some(t) = to.get_mut(*old) {
+                *t = first + new;
+            }
+            self.block.buttons.extend(from.get_mut(*old).and_then(Option::take));
+        }
+        for i in &mut self.items {
+            if let Node::Button(b) = &mut i.node
+                && let Some(t) = b.checked_sub(first).and_then(|b| to.get(b))
+            {
+                *b = *t;
+            }
+        }
+    }
+
     pub fn button_mut(&mut self, index: usize) -> Option<&mut Button> {
         self.block.buttons.get_mut(index)
     }

@@ -20,6 +20,42 @@ use interface::list::{DrawList, corner};
 use rna::{PointerRna, Rna};
 use windowmanager::userdef::uiflag;
 
+/// How a region lies in its area.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lie {
+    /// Pixels everything is moved by: regions with `V2D_PIXELOFS_X` and `V2D_PIXELOFS_Y` round their
+    /// view down after a tiny offset, which is a whole pixel (`view2d_view_ortho`).
+    pub shift: [f32; 2],
+    /// The edge its tabs open to (`button_align_opposite_to_area_align_get`).
+    pub tabs: i32,
+}
+
+impl Lie {
+    #[must_use]
+    pub fn of(main: &dyn rna::RnaData, region: rna::DataPtr) -> Lie {
+        use super::interface::button::draw;
+        use windowmanager::screen::align;
+        const PIXELOFS: [i16; 2] = [1 << 2, 1 << 3];
+        let Ok(r) = main.dna::<dna::ARegion>(region) else { return Lie::default() };
+        let mut alignment = r.alignment;
+        if alignment & align::SPLIT_PREV != 0
+            && let Some(p) = crate::context::follow(main, region, r.prev)
+        {
+            alignment = main.dna::<dna::ARegion>(p).map_or(alignment, |p| p.alignment);
+        }
+        Lie {
+            shift: PIXELOFS.map(|f| if r.v2d.flag & f != 0 { 1.0 } else { 0.0 }),
+            tabs: match align::side(alignment) {
+                align::TOP => draw::ALIGN_DOWN,
+                align::BOTTOM => draw::ALIGN_TOP,
+                align::LEFT => draw::ALIGN_RIGHT,
+                align::RIGHT => draw::ALIGN_LEFT,
+                _ => 0,
+            },
+        }
+    }
+}
+
 /// What a region is laid out with.
 #[derive(Clone)]
 pub struct Place<'a, 'r> {
@@ -30,6 +66,7 @@ pub struct Place<'a, 'r> {
     pub area: Option<PointerRna>,
     /// The region's size in pixels.
     pub size: [i32; 2],
+    pub lie: Lie,
 }
 
 /// A region's buttons.
@@ -63,28 +100,30 @@ pub fn header(p: &Place<'_, '_>, name: &str, global: bool, fill: impl FnOnce(&mu
     }
     let mut i = Items::new(b, p.rna, p.unit, root);
     i.area.clone_from(&p.area);
+    i.tab_side = p.lie.tabs;
     fill(&mut i, root);
-    let (block, end, problems) = finish(i, p.size, scale);
+    let (block, end, problems) = finish(i, p.size, scale, p.lie.shift[0]);
     Laid { block, width: end[0].max(offset) + offset, problems }
 }
 
 /// `block_end_ex`: the states that come from the data, the places, what is joined, the bounds.
-pub fn finish(mut i: Items<'_, '_>, size: [i32; 2], scale: f32) -> (Block, [i32; 2], Vec<(String, usize)>) {
+pub fn finish(mut i: Items<'_, '_>, size: [i32; 2], scale: f32, shift: f32) -> (Block, [i32; 2], Vec<(String, usize)>) {
     i.finish();
     let end = i.b.resolve();
     let (unit, line) = (i.b.ui.unit(), i.b.ui.pixel());
     align_buttons(&mut i.b.block.buttons, size, line, scale, unit);
     i.b.block.calculate_bounds(0.0);
-    flexible_spacing(&mut i.b.block, size[0], scale);
+    flexible_spacing(&mut i.b.block, size[0], scale, shift);
     (i.b.block, end, i.problems.into_inner())
 }
 
 /// `update_flexible_spacing`: gives what room is left in a header to its spacers, so that the parts
-/// between them are as near the middle of their share as they can be.
-fn flexible_spacing(block: &mut Block, width: i32, scale: f32) {
+/// between them are as near the middle of their share as they can be. `shift` is where the block is
+/// in the region.
+pub(crate) fn flexible_spacing(block: &mut Block, width: i32, scale: f32, shift: f32) {
     let spacers = block.buttons.iter().filter(|b| b.kind == ButtonType::SeprSpacer).count();
     let Some(last) = block.buttons.last().filter(|_| spacers != 0) else { return };
-    let right = |r| block.pixel_rect(r, [0.0; 2]).xmax;
+    let right = |r| block.pixel_rect(r, [shift * block.aspect, 0.0]).xmax;
     let buttons = (right(&last.rect) as f32 + 8.0 * scale).ceil();
     let region = width as f32;
     if region <= buttons {

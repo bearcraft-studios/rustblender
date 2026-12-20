@@ -9,7 +9,7 @@ use crate::interp::{Interp, Res};
 use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 pub type Kwargs<'a> = &'a [(Text, Value)];
 type NativeFn = dyn Fn(&mut Interp, &[Value], Kwargs<'_>) -> Res<Value>;
@@ -181,9 +181,23 @@ pub struct Class {
     pub attributes: RefCell<FxHashMap<Text, Value>>,
     /// The names in the order they were set.
     pub names: RefCell<Vec<Text>>,
+    /// The classes that name this one as a base, those that are still there (`__subclasses__`).
+    pub made_from: RefCell<Vec<Weak<Class>>>,
 }
 
 impl Class {
+    /// A class its bases know of.
+    #[must_use]
+    pub fn new(class: Class) -> Rc<Class> {
+        let class = Rc::new(class);
+        for base in &class.bases {
+            let mut all = base.made_from.borrow_mut();
+            all.retain(|c| c.strong_count() != 0);
+            all.push(Rc::downgrade(&class));
+        }
+        class
+    }
+
     /// An attribute of its own or of a base.
     #[must_use]
     pub fn find(&self, name: &str) -> Option<Value> {

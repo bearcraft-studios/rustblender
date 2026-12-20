@@ -11,11 +11,11 @@
 //! `Layout::panel_prop` of editors/interface/interface_layout.cc (v5.3.1).
 
 use super::button::{ButtonType, Extra, block_flag, draw, flag};
-use super::items::{Items, Link, Operation};
+use super::items::{Items, Link, Operation, Separator};
 use super::layout::LayoutId;
 use super::property::{PropertyUi, WHOLE, rect_at};
 use blenfont::Icon;
-use rna::{PROP_NEVER_NULL, PROP_NEVER_UNLINK, PointerRna, PropRef};
+use rna::{Data, PROP_NEVER_NULL, PROP_NEVER_UNLINK, PointerRna, PropRef};
 
 /// The operators of a data-block's buttons, as Python names them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,6 +23,8 @@ pub struct IdButtons {
     pub new: Option<String>,
     pub open: Option<String>,
     pub unlink: Option<String>,
+    /// Which of the three can't run now (`button_context_poll_operator`).
+    pub off: [bool; 3],
     /// Its own icon instead of its type's.
     pub live: bool,
 }
@@ -137,13 +139,19 @@ pub fn id(
             let text = i.ok(i.rna.string_get(&to, name)).unwrap_or_default();
             let fs = i.b.ui.style.widget;
             let w = i.b.ui.string_width(&fs, &text, 1.0) + (unit as f32 * 0.75) as i32;
-            let place = rect_at([0; 2], [w.clamp(unit * 4, unit * 16), unit]);
+            // The scene of a window has a pin in its name's button.
+            let pin = (id.name.starts_with(b"SC") && ptr.type_ == brna.struct_find("Window")).then(|| pin_icon(i, ptr));
+            let w = w.clamp(unit * 4, unit * 16) + if pin.is_some() { unit } else { 0 };
+            let place = rect_at([0; 2], [w, unit]);
             let link = Link { ptr: to.clone(), prop: PropRef::Rna(name), index: WHOLE };
             if let Some(b) = i.define_property(ButtonType::Text, Some(""), Icon::NONE, place, link, 0)
                 && let Some(b) = i.b.block.buttons.get_mut(b)
             {
                 b.flag = b.flag & !flag::UNDO | if alert { flag::REDALERT } else { 0 };
                 b.tip = Some(brna.srna(type_).description.to_string());
+                if let Some(icon) = pin {
+                    b.extra_icons.push(super::button::ExtraIcon { icon, highlighted: false, disabled: false });
+                }
             }
         }
         if !linked(&from) && linked(&block) {
@@ -188,21 +196,157 @@ pub fn id(
         let icon = if there { Icon::DUPLICATE } else { Icon::ADD };
         let b = i.add(ButtonType::But, text, icon, rect_at([0; 2], [w, unit]));
         run(i, b, words.new.as_ref());
-        disable(i, b, locked);
+        disable(i, b, locked || words.off[0]);
     }
     if words.open.is_some() {
         let text = if there { "" } else { "Open" };
         let w = wide(i, text, if words.new.is_some() { 3 } else { 6 });
         let b = i.add(ButtonType::But, text, Icon::FILEBROWSER, rect_at([0; 2], [w, unit]));
         run(i, b, words.open.as_ref());
-        disable(i, b, locked);
+        disable(i, b, locked || words.off[1]);
     }
     if there && (words.unlink.is_some() || flags & PROP_NEVER_UNLINK == 0) {
         let b = i.add(ButtonType::But, "", Icon::X, small);
         run(i, b, words.unlink.as_ref());
-        disable(i, b, locked || words.unlink.is_none() && flags & PROP_NEVER_NULL != 0);
+        disable(i, b, locked || words.off[2] || words.unlink.is_none() && flags & PROP_NEVER_NULL != 0);
     }
     i.b.align_end();
+}
+
+/// The pin of a window's scene: whether its workspace keeps it
+/// (`template_id_workspace_pin_extra_icon`).
+fn pin_icon(i: &Items<'_, '_>, window: &PointerRna) -> Icon {
+    const USE_PIN_SCENE: i32 = 1 << 2;
+    let find = || {
+        let main = i.rna.main().ok()?;
+        let Data::Dna(at) = window.data else { return None };
+        let hook = main.find(at, main.dna::<dna::wmWindow>(at).ok()?.workspace_hook)?;
+        let workspace = main.find(hook, main.dna::<dna::WorkSpaceInstanceHook>(hook).ok()?.active)?;
+        Some(main.dna::<dna::WorkSpace>(workspace).ok()?.flags & USE_PIN_SCENE != 0)
+    };
+    if find().unwrap_or(false) { Icon::PINNED } else { Icon::UNPINNED }
+}
+
+/// `template_search`: a pointer to something that isn't a data-block: to choose another, its name,
+/// a new one and none.
+pub fn search(
+    i: &mut Items<'_, '_>,
+    layout: LayoutId,
+    ptr: &PointerRna,
+    prop: PropRef,
+    [new, unlink]: [(Option<&str>, bool); 2],
+    text: Option<&str>,
+) {
+    let Some(def) = i.ok(i.rna.definition(ptr, prop)) else { return };
+    let brna = i.rna.brna;
+    let Some(to) = i.ok(i.rna.pointer_get(ptr, prop)) else { return };
+    let asked = i.ok(i.rna.property_pointer_type(ptr, def)).flatten();
+    let there = !to.is_null();
+    // Only what is there has its right type.
+    let Some(type_) = to.type_.filter(|_| there).or(asked) else { return };
+    let editable = i.ok(i.rna.is_editable(ptr, prop)).is_none_or(|e| e.0);
+    let is_slot = *brna.srna(type_).identifier == *"ActionSlot";
+    let unit = i.b.ui.unit();
+
+    let row = i.b.row(layout, true);
+    i.set_current(row);
+    i.b.align_begin();
+    let decorators = text.filter(|t| !t.is_empty()).and_then(|t| i.name_label(row, t, Icon::NONE));
+
+    let icon = Icon(brna.srna(type_).icon as u16);
+    let b = i.add(ButtonType::Block, "", icon, rect_at([0; 2], [(unit as f32 * 1.6) as i32, unit]));
+    if let Some(b) = i.b.block.buttons.get_mut(b) {
+        b.link = Some(Box::new(Link { ptr: ptr.clone(), prop, index: 0 }));
+        if !editable {
+            b.flag |= flag::DISABLED;
+        }
+    }
+    if there {
+        let name =
+            if is_slot { brna.struct_find_property(type_, "name_display") } else { brna.srna(type_).nameproperty };
+        if let Some(name) = name {
+            let mut icon = Icon::NONE;
+            if is_slot && let Some(p) = brna.struct_find_property(type_, "target_id_type_icon") {
+                icon = Icon(i.ok(i.rna.int_get(&to, p)).unwrap_or(0) as u16);
+            }
+            let text = i.ok(i.rna.string_get(&to, name)).unwrap_or_default();
+            let fs = i.b.ui.style.widget;
+            let w = i.b.ui.string_width(&fs, &text, 1.0) + (unit as f32 * 0.75) as i32;
+            let more = if icon == Icon::NONE { 0 } else { (18.0 * i.b.ui.scale()) as i32 };
+            let place = rect_at([0; 2], [w.clamp(unit * 4, unit * 16) + more, unit]);
+            let link = Link { ptr: to.clone(), prop: PropRef::Rna(name), index: 0 };
+            i.define_property(ButtonType::Text, Some(""), icon, place, link, 0);
+        }
+    }
+    // `template_search_add_button_operator`; one that can't be used is only drawn so.
+    let mut run = |(name, off): (Option<&str>, bool), icon: Icon, text: &str, context: &str| {
+        let Some(name) = name else { return };
+        let w = if text.is_empty() {
+            unit
+        } else {
+            let fs = i.b.ui.style.widget;
+            (i.b.ui.string_width(&fs, text, 1.0) + (unit as f32 * 1.5) as i32).max(unit * 5)
+        };
+        let b = i.add(ButtonType::But, text, icon, rect_at([0; 2], [w, unit]));
+        if let Some(b) = i.b.block.buttons.get_mut(b) {
+            b.operation = Some(Box::new(Operation {
+                name: name.to_owned(),
+                context: context.to_owned(),
+                properties: Vec::new(),
+            }));
+            b.flag |= if off { flag::DISABLED } else { 0 };
+        }
+    };
+    if is_slot && !there {
+        run(new, Icon::ADD, "New", "INVOKE_DEFAULT");
+    } else {
+        run(new, Icon::DUPLICATE, "", "INVOKE_DEFAULT");
+        run(unlink, Icon::X, "", "INVOKE_REGION_WIN");
+    }
+    i.b.align_end();
+    if let Some(d) = decorators {
+        i.decorator(d, None);
+    }
+}
+
+/// `eUserpref_StatusBar_Flag`.
+mod statusbar {
+    pub const SHOW_VERSION: i8 = 1 << 3;
+    pub const SHOW_EXTENSIONS_UPDATES: i8 = 1 << 5;
+}
+
+/// `uiTemplateStatusInfo`. `online` says whether the program may use the internet. Statistics, the
+/// scene's duration and the memory are off in the factory settings and wait for their texts.
+pub fn status_info(i: &mut Items<'_, '_>, layout: LayoutId, version: &str, online: bool) {
+    let row = i.b.row(layout, true);
+    let flags = i.b.ui.user.statusbar_flag;
+    let shown = |f: i8| flags & f != 0;
+    let mut before = false;
+    if flags & !(statusbar::SHOW_VERSION | statusbar::SHOW_EXTENSIONS_UPDATES) != 0 {
+        i.problem("UILayout.template_status_info(): statistics are not ported yet".to_owned());
+    }
+    if shown(statusbar::SHOW_EXTENSIONS_UPDATES) && !online {
+        let emboss = i.b.own_emboss(row);
+        i.b.set_emboss(row, super::button::Emboss::None);
+        let operation = Operation {
+            name: "extensions.userpref_show_online".into(),
+            context: "INVOKE_DEFAULT".into(),
+            properties: Vec::new(),
+        };
+        let about = super::items::OperatorText { name: "", description: "", applies: true };
+        i.operator(row, operation, about, Some(""), Icon::INTERNET_OFFLINE, 0);
+        i.separator(row, 1.0, Separator::Auto);
+        i.b.set_emboss(row, emboss);
+        before = true;
+    }
+    if shown(statusbar::SHOW_VERSION) {
+        if before {
+            i.separator(row, -0.5, Separator::Auto);
+            i.label(row, "|", Icon::NONE);
+            i.separator(row, -0.5, Separator::Auto);
+        }
+        i.label(row, version, Icon::NONE);
+    }
 }
 
 /// `template_ID_tabs`: every data-block of a type as a tab (the workspaces of the top bar). `side`

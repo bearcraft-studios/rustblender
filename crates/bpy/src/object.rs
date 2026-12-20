@@ -72,6 +72,12 @@ pub fn pointer_of(v: &Value) -> Option<&PointerRna> {
     v.downcast::<Struct>().map(|s| &s.ptr)
 }
 
+/// `RNA_property_collection_type_get`: a collection as data of its own type.
+pub fn collection_pointer(v: &Value) -> Option<PointerRna> {
+    let c = v.downcast::<Collection>()?;
+    Some(PointerRna { type_: Some(c.s.brna.prop(c.id).srna?), ..c.ptr.clone() })
+}
+
 impl Array {
     pub fn new(values: Vec<Value>) -> Array {
         Array { from: None, values: RefCell::new(values) }
@@ -215,6 +221,21 @@ impl Struct {
         self.ptr.type_.unwrap_or(StructId(u32::MAX))
     }
 
+    /// `pyrna_struct_path_resolve`.
+    pub fn resolve(&self, py: &mut Interp, path: &str) -> Res<Value> {
+        match self.s.read(|r| r.path_resolve(&self.ptr, path)) {
+            Ok(Some(found)) => match found.prop {
+                Some(prop) => {
+                    let all = get_property(py, &self.s, &found.ptr, prop)?;
+                    found.index.map_or(Ok(all.clone()), |i| py.item(&all, &Value::Int(i as i64)))
+                }
+                None => Ok(pointer(&self.s, found.ptr)),
+            },
+            Ok(None) => py.error("ValueError", format!("path_resolve(\"{path}\") could not be resolved")),
+            Err(e) => Err(failed(py, path, &e)),
+        }
+    }
+
     /// What every struct has (`pyrna_struct_methods`).
     fn builtin(&self, py: &mut Interp, name: &Text) -> Res<Option<Value>> {
         let (s, ptr) = (self.s.clone(), self.ptr.clone());
@@ -227,7 +248,7 @@ impl Struct {
         };
         let (s, ptr) = (self.s.clone(), self.ptr.clone());
         Ok(Some(match &**name {
-            "bl_rna" | "rna_type" => return self.s.definition_of(py, self.type_()).map(Some),
+            "bl_rna" | "rna_type" => return Ok(Some(self.s.definition(self.type_()))),
             "id_data" => {
                 let id = ptr.owner_id.map(|id| s.read(|r| r.id_pointer_create(id)));
                 return match id.transpose() {
@@ -266,20 +287,6 @@ impl Struct {
                     Err(e) => Err(failed(py, "path_from_id", &e)),
                 }
             }),
-            "path_resolve" => Value::native(name, move |py, args, _| {
-                let path = args.first().and_then(Value::as_str).unwrap_or_default();
-                match s.read(|r| r.path_resolve(&ptr, path)) {
-                    Ok(Some(found)) => match found.prop {
-                        Some(prop) => {
-                            let all = get_property(py, &s, &found.ptr, prop)?;
-                            found.index.map_or(Ok(all.clone()), |i| py.item(&all, &Value::Int(i as i64)))
-                        }
-                        None => Ok(pointer(&s, found.ptr)),
-                    },
-                    Ok(None) => py.error("ValueError", format!("path_resolve(\"{path}\") could not be resolved")),
-                    Err(e) => Err(failed(py, path, &e)),
-                }
-            }),
             // Custom properties.
             "get" => Value::native(name, move |py, args, _| {
                 let other = args.get(1).cloned().unwrap_or(Value::None);
@@ -313,7 +320,7 @@ impl Struct {
                     Ok(Value::list(out))
                 })
             }
-            "__class__" => return self.s.class_of(py, self.type_()).map(|c| Some(Value::Class(c))),
+            "__class__" => return Ok(Some(Value::Class(self.s.class_of(self.type_())))),
             _ => return Ok(None),
         }))
     }
@@ -344,7 +351,7 @@ impl Object for Struct {
             return Ok(Some(v));
         }
         // What Python adds to the type.
-        let class = self.s.class_of(py, self.type_())?;
+        let class = self.s.class_of(self.type_());
         let me = object(Struct { s: self.s.clone(), ptr: self.ptr.clone() });
         let found = py.class_attribute(&me, &class, name)?;
         // A property a script added to the type: until it can hold a value, it has its default.
@@ -381,8 +388,8 @@ impl Object for Struct {
         self.s.is_a(self.type_(), class)
     }
 
-    fn class(&self, py: &mut Interp) -> Option<Value> {
-        self.s.class_of(py, self.type_()).ok().map(Value::Class)
+    fn class(&self, _py: &mut Interp) -> Option<Value> {
+        Some(Value::Class(self.s.class_of(self.type_())))
     }
 
     fn same(&self, other: &dyn Object) -> bool {

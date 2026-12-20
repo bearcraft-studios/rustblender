@@ -308,34 +308,6 @@ fn space_from(s: &mut SpaceData, bytes: &[u8]) {
     );
 }
 
-/// The tab of the Properties editor as panels name it (`buttons_main_region_context_string`).
-fn properties_tab(tab: i16) -> &'static str {
-    match tab {
-        0 => "render",
-        1 => "scene",
-        2 => "world",
-        3 => "object",
-        4 => "data",
-        5 => "material",
-        6 => "texture",
-        7 => "particle",
-        8 => "physics",
-        9 => "bone",
-        10 => "modifier",
-        11 => "constraint",
-        12 => "bone_constraint",
-        13 => "view_layer",
-        14 => "tool",
-        15 => "shaderfx",
-        16 => "output",
-        17 => "collection",
-        18 => "strip",
-        19 => "strip_modifier",
-        20 => "compositor",
-        _ => "",
-    }
-}
-
 /// The button of a block at a place, that does something.
 fn find_button(block: &Block, offset: [f32; 2], at: [f32; 2]) -> Option<usize> {
     block.buttons.iter().rposition(|b| {
@@ -359,9 +331,12 @@ impl Program {
         let startup =
             if own_window { None } else { Some(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?) };
         let display = DisplayScene::read(&file);
-        let data = Rc::new(RefCell::new(visible_data(&file, startup.as_ref())?));
+        let mut data = visible_data(&file, startup.as_ref())?;
+        let preferences = editors::context::after_reading(&mut data, &ctx.user);
+        let data = Rc::new(RefCell::new(data));
         let shared: Shared = data.clone();
         let mut scripts = Scripts::new(makesrna::blender_rna(), shared, bpy::bundled::find)?;
+        scripts.s.preferences.set(preferences);
         scripts.load_interface()?;
         Ok(Program {
             ctx,
@@ -463,15 +438,11 @@ impl Program {
     }
 
     /// What the panels of a region's tab ask for.
-    fn panels(&mut self, r: &RegionPaint, place: Place, space: &str, region: &str) -> Vec<PanelSteps> {
-        let tab = match self.ctx.area(self.win, r.area).and_then(|a| a.spacedata.first()).map(|s| &s.data) {
-            Some(SpaceData::Properties(p)) if r.regiontype == region_type::WINDOW => Some(properties_tab(p.mainb)),
-            _ => None,
-        };
+    fn panels(&mut self, place: Place, space: &str, region: &str) -> Vec<PanelSteps> {
         let saved = self.scripts.s.read(|rna| Ok(place.region.map(|r| bpy::session::saved_panels(rna, r))));
         let saved = saved.ok().flatten().unwrap_or_default();
         let find = |name: &str| saved.iter().find(|s| s.0 == name).map(|s| (s.1, s.2));
-        self.scripts.panels(place, PanelsOf { space, region, context: tab, category: None }, &find)
+        self.scripts.panels(place, PanelsOf { space, region, category: None }, &find)
     }
 
     /// Runs something with what a region's contents are laid out with.
@@ -495,6 +466,7 @@ impl Program {
             unit: unit.unwrap_or_else(bytemuck::Zeroable::zeroed),
             area: area.map(|(a, t)| PointerRna::new(place.screen, t, Data::Dna(a))),
             size,
+            lie: place.region.map_or_else(regions::Lie::default, |r| regions::Lie::of(&*data, r)),
         })
     }
 
@@ -532,9 +504,9 @@ impl Program {
             region_type::WINDOW | region_type::NAV_BAR
                 if matches!(r.spacetype, space_type::PROPERTIES | space_type::USERPREF) =>
             {
-                Asked::Panels(self.panels(r, place, &space, &region))
+                Asked::Panels(self.panels(place, &space, &region))
             }
-            region_type::TOOLS => Asked::Panels(self.panels(r, place, &space, &region)),
+            region_type::TOOLS => Asked::Panels(self.panels(place, &space, &region)),
             region_type::WINDOW if r.spacetype == space_type::OUTLINER => Asked::Tree,
             _ => return None,
         };
@@ -577,7 +549,8 @@ impl Program {
         let user = self.ctx.user;
         let v2d = &mut self.ctx.region_mut(self.win, r.area, r.region)?.v2d;
         view2d::tot_rect_set(&user, v2d, reach[0], reach[1]);
-        let offset = [-v2d.cur.xmin, -v2d.cur.ymin];
+        let lie = place.region.map(|r| regions::Lie::of(&*self.data.borrow(), r)).unwrap_or_default();
+        let offset = [lie.shift[0] - v2d.cur.xmin, lie.shift[1] - v2d.cur.ymin];
         Some(Shown { content, offset, size })
     }
 

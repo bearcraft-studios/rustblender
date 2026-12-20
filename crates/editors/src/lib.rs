@@ -15,6 +15,7 @@ pub mod outliner;
 pub mod regions;
 pub mod screen;
 pub mod space_api;
+pub mod space_buttons;
 
 use windowmanager::Context;
 

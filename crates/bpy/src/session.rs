@@ -9,19 +9,20 @@
 //! Ported in behaviour from python/intern/bpy_rna.cc (types as classes, `register_class`) and
 //! makesrna/intern/rna_ui.cc (how panels, headers and menus are polled and drawn) (v5.3.1).
 
-use crate::layout::{Layout, Step};
+use crate::layout::{Arg, Layout, Step};
 use crate::modules;
 use crate::object::{Struct, failed, pointer};
 use blenfont::Icon;
 use editors::context::{Context, Member, Reader};
-use editors::interface::items::Items;
+use editors::interface::items::{Items, Operation};
 use editors::interface::layout::LayoutId;
 use editors::interface::panel::{Contents, Fill, PanelKind};
 use editors::interface::templates;
+use editors::space_buttons;
 use python::{Class, Instance, Interp, Kwargs, PyError, Res, Value, object};
 use rna::{BlenderRna, Data, PointerRna, PropId, Rna, RnaData, StructId};
 use rustc_hash::FxHashMap;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The data of the running program, shared with the scripts.
@@ -42,6 +43,8 @@ pub struct Session {
     data: Shared,
     /// Where the pointer is, for `bpy.context`.
     pub place: RefCell<Context>,
+    /// The user's settings (`U`), wherever the pointer is.
+    pub preferences: Cell<Option<rna::DataPtr>>,
     classes: RefCell<FxHashMap<StructId, Rc<Class>>>,
     root: Rc<Class>,
     registered: RefCell<Vec<Registered>>,
@@ -68,14 +71,29 @@ const KINDS: [&str; 12] = [
 
 /// A class without attributes of its own.
 pub fn plain_class(name: &str, module: &str, base: Option<&Rc<Class>>) -> Rc<Class> {
-    Rc::new(Class {
+    Class::new(Class {
         name: name.into(),
         module: module.into(),
         bases: base.cloned().into_iter().collect(),
         order: base.map(|b| std::iter::once(b.clone()).chain(b.order.iter().cloned()).collect()).unwrap_or_default(),
         attributes: RefCell::default(),
         names: RefCell::default(),
+        made_from: RefCell::default(),
     })
+}
+
+/// `bpy_struct`, with the function `bpy_types` calls by the class instead of by the data.
+fn root_class() -> Rc<Class> {
+    let class = plain_class("bpy_struct", "bpy_types", None);
+    let resolve = Value::native_method("path_resolve", |py, args, _| {
+        let me = args.first().cloned().unwrap_or(Value::None);
+        match me.downcast::<Struct>() {
+            Some(s) => s.resolve(py, args.get(1).and_then(Value::as_str).unwrap_or_default()),
+            None => py.error("TypeError", "path_resolve() needs data"),
+        }
+    });
+    class.set(&"path_resolve".into(), resolve);
+    class
 }
 
 /// Every data-block of a type.
@@ -103,19 +121,27 @@ impl Session {
             brna,
             data,
             place: RefCell::default(),
+            preferences: Cell::default(),
             classes: RefCell::default(),
-            root: plain_class("bpy_struct", "bpy_types", None),
+            root: root_class(),
             registered: RefCell::default(),
             problems: RefCell::default(),
             open: RefCell::default(),
         })
     }
 
+    /// The context's place, with the preferences.
+    #[must_use]
+    pub fn here(&self) -> Context {
+        let place = *self.place.borrow();
+        Context { preferences: place.preferences.or(self.preferences.get()), ..place }
+    }
+
     /// Reads data.
     pub fn read<T>(&self, f: impl FnOnce(&Rna<'_>) -> rna::Res<T>) -> rna::Res<T> {
         let data = self.data.borrow();
         let mut r = Rna::new(self.brna, &*data);
-        let place = *self.place.borrow();
+        let place = self.here();
         r.context = Some(Reader { c: &place, rna: &r }.pointers());
         f(&r)
     }
@@ -148,37 +174,33 @@ impl Session {
     // Types.
 
     /// `bl_rna`: a type as data itself.
-    pub fn definition_of(self: &Rc<Session>, _py: &mut Interp, t: StructId) -> Res<Value> {
+    pub fn definition(self: &Rc<Session>, t: StructId) -> Value {
         let of = self.brna.struct_find("Struct");
-        Ok(of.map_or(Value::None, |s| pointer(self, PointerRna::new(None, s, Data::Struct(t)))))
+        of.map_or(Value::None, |s| pointer(self, PointerRna::new(None, s, Data::Struct(t))))
     }
 
     /// `pyrna_srna_Subtype`: the class of a type, with what `bpy_types` adds to it.
-    pub fn class_of(self: &Rc<Session>, py: &mut Interp, t: StructId) -> Res<Rc<Class>> {
+    pub fn class_of(self: &Rc<Session>, t: StructId) -> Rc<Class> {
         if let Some(c) = self.classes.borrow().get(&t) {
-            return Ok(c.clone());
+            return c.clone();
         }
         let base = match self.brna.srna(t).base {
-            Some(b) => self.class_of(py, b)?,
+            Some(b) => self.class_of(b),
             None => self.root.clone(),
         };
         let class = plain_class(&self.brna.srna(t).identifier, "bpy.types", Some(&base));
-        class.set(&"bl_rna".into(), self.definition_of(py, t)?);
+        class.set(&"bl_rna".into(), self.definition(t));
         self.classes.borrow_mut().insert(t, class.clone());
-        Ok(class)
+        class
     }
 
     /// Takes the classes of `bpy_types` for the types of their names.
-    pub fn extend_types(&self, module: &Value) {
+    pub fn extend_types(self: &Rc<Session>, module: &Value) {
         let Value::Module(m) = module else { return };
         for (name, v) in m.vars.borrow().iter() {
             if let (Value::Class(c), Some(t)) = (v, self.brna.struct_find(name)) {
-                if c.find("bl_rna").is_none()
-                    && let Some(plain) = self.classes.borrow().get(&t)
-                    && let Some(d) = plain.find("bl_rna")
-                {
-                    c.set(&"bl_rna".into(), d);
-                }
+                // Its own: the one `find` gives may be that of its base.
+                c.set(&"bl_rna".into(), self.definition(t));
                 self.classes.borrow_mut().insert(t, c.clone());
             }
         }
@@ -224,9 +246,15 @@ impl Session {
         if own.is_none() {
             class.set(&"bl_idname".into(), Value::str(&idname));
         }
-        let mut all = self.registered.borrow_mut();
-        all.retain(|r| r.kind != kind || r.idname != idname);
-        all.push(Registered { kind, idname, class: class.clone() });
+        {
+            let mut all = self.registered.borrow_mut();
+            all.retain(|r| r.kind != kind || r.idname != idname);
+            all.push(Registered { kind, idname, class: class.clone() });
+        }
+        // A class may want to prepare itself.
+        if let Some(f) = py.find_attribute(&Value::Class(class.clone()), &"register".into())? {
+            py.call(&f, &[], &[])?;
+        }
         Ok(())
     }
 
@@ -276,7 +304,7 @@ impl Session {
     }
 
     pub fn context_member(self: &Rc<Session>, py: &Interp, name: &str) -> Res<Option<Value>> {
-        let place = *self.place.borrow();
+        let place = self.here();
         let found = self.read(|r| Reader { c: &place, rna: r }.member(name));
         Ok(match found.map_err(|e| failed(py, &format!("Context.{name}"), &e))? {
             Some(Member::Pointer(p)) => Some(pointer(self, p)),
@@ -403,7 +431,11 @@ impl Session {
     pub fn operator_applies(self: &Rc<Session>, py: &mut Interp, idname: &str) -> Res<bool> {
         match self.class("Operator", idname) {
             Some(c) => self.poll(py, &c),
-            None => Ok(true),
+            None => {
+                let place = self.here();
+                let found = self.read(|r| crate::operators::applies(&Reader { c: &place, rna: r }, idname));
+                found.map_err(|e| failed(py, idname, &e))
+            }
         }
     }
 
@@ -456,7 +488,10 @@ impl Scripts {
         find: impl Fn(&str) -> Option<python::Source> + 'static,
     ) -> Result<Scripts, String> {
         let mut py = Interp::new(Box::new(find));
+        let manager = data.borrow().ids(*b"WM").first().copied();
         let s = Session::new(brna, data);
+        // Scripts find the window manager as they load.
+        s.place.borrow_mut().manager = manager;
         modules::install(&mut py, &s);
         let types = py.import("_bpy_types").map_err(|e| e.to_string())?;
         s.extend_types(&types);
@@ -496,6 +531,53 @@ impl Scripts {
     }
 }
 
+/// `buttons_context_register`: the panel with the path, which no script has.
+const PATH_PANEL: &str = "PROPERTIES_PT_context";
+
+/// `buttons_panel_context_draw`.
+fn path_panel(s: &Session, shown: &space_buttons::Shown) -> PanelSteps {
+    let step = |layout: usize, name: &str, args: Vec<(&str, Arg)>, makes: Vec<usize>| Step {
+        layout,
+        name: name.to_owned(),
+        args: args.into_iter().map(|(n, a)| (n.to_owned(), a)).collect(),
+        makes,
+        operation: None,
+        about: None,
+    };
+    let word = |t: &str| Arg::Text(t.to_owned());
+    let icon = |i: Icon| ("icon", Arg::Int(i32::from(i.0)));
+    let mut steps = vec![
+        step(0, "row", vec![("align", Arg::Bool(true))], vec![1]),
+        step(1, "set", vec![("alignment", word("LEFT"))], Vec::new()),
+    ];
+    for (n, p) in space_buttons::shown_path(s.brna, shown).iter().enumerate() {
+        if n != 0 {
+            steps.push(step(1, "label", vec![("text", word("")), icon(Icon::RIGHTARROW)], Vec::new()));
+        }
+        let name = s.read(|r| r.struct_name(p)).ok().flatten().unwrap_or_default();
+        let of = p.type_.map_or(0, |t| s.brna.srna(t).icon);
+        steps.push(step(1, "label", vec![("text", word(&name)), ("icon", Arg::Int(of))], Vec::new()));
+    }
+    steps.push(step(1, "row", vec![("align", Arg::Bool(false))], vec![2]));
+    steps.push(step(2, "set", vec![("alignment", word("RIGHT"))], Vec::new()));
+    steps.push(step(2, "separator_spacer", Vec::new(), Vec::new()));
+    steps.push(step(2, "set", vec![("emboss", word("NONE"))], Vec::new()));
+    let pin = if shown.is_pinned() { Icon::PINNED } else { Icon::UNPINNED };
+    let mut toggle = step(2, "operator", vec![("text", word("")), icon(pin)], Vec::new());
+    toggle.operation =
+        Some(Operation { name: "buttons.toggle_pin".into(), context: "INVOKE_DEFAULT".into(), properties: Vec::new() });
+    toggle.about = s.operator_text("buttons.toggle_pin").map(|(name, text)| (name, text, true));
+    steps.push(toggle);
+    let kind = PanelKind {
+        idname: PATH_PANEL.into(),
+        label: "Context".into(),
+        no_header: true,
+        wide_header: false,
+        vertical_bar: false,
+    };
+    PanelSteps { kind, open: true, header: None, preset: None, body: Some(steps), children: Vec::new() }
+}
+
 /// What a panel asked for.
 pub struct PanelSteps {
     pub kind: PanelKind,
@@ -531,8 +613,6 @@ pub struct PanelsOf<'s> {
     pub space: &'s str,
     /// `WINDOW`
     pub region: &'s str,
-    /// The tab of the Properties editor; every panel when there is none.
-    pub context: Option<&'s str>,
     pub category: Option<&'s str>,
 }
 
@@ -547,6 +627,9 @@ impl Scripts {
     ) -> Vec<PanelSteps> {
         *self.s.place.borrow_mut() = place;
         let s = self.s.clone();
+        // `buttons_context_compute` comes before anything of the Properties editor is drawn.
+        let shown = if of.space == "PROPERTIES" { self.properties_context() } else { None };
+        let tab = shown.as_ref().filter(|_| of.region == "WINDOW").map(|s| space_buttons::context_string(s.mainb));
         let word = |c: &Class, n: &str| s.word(c, n).unwrap_or_default();
         let mut all: Vec<_> = s
             .all("Panel")
@@ -561,7 +644,7 @@ impl Scripts {
                 let context = word(&r.class, "bl_context");
                 word(&r.class, "bl_parent_id").is_empty()
                     && of.category.is_none_or(|c| word(&r.class, "bl_category") == c)
-                    && of.context.is_none_or(|c| context.is_empty() || context == c)
+                    && tab.is_none_or(|c| context.is_empty() || context == c)
             })
             .cloned()
             .collect();
@@ -576,7 +659,28 @@ impl Scripts {
             })
             .collect();
         placed.sort_by_key(|p| p.0);
-        placed.into_iter().map(|(_, r)| self.panel(&r, &all, saved, false)).collect()
+        let path = shown.filter(|s| tab.is_some() && s.mainb != space_buttons::tab::TOOL);
+        let path = path.map(|p| (saved(PATH_PANEL).map_or(-1, |p| p.1), path_panel(&s, &p)));
+        // Its type is the region's first.
+        let before = path.as_ref().map_or(0, |p| placed.partition_point(|o| o.0 < p.0));
+        let mut out: Vec<_> = placed.into_iter().map(|(_, r)| self.panel(&r, &all, saved, false)).collect();
+        if let Some((_, p)) = path {
+            out.insert(before, p);
+        }
+        out
+    }
+
+    /// The tabs and the path of the Properties editor the context is in, kept with the editor too.
+    fn properties_context(&mut self) -> Option<space_buttons::Shown> {
+        let s = &self.s;
+        let place = s.here();
+        let found = s.read(|r| space_buttons::compute(&Reader { c: &place, rna: r }));
+        let shown = found.map_err(|e| s.problem(format!("buttons_context_compute: {e}"))).ok().flatten()?;
+        let kept = s.write(|r| space_buttons::store(r.main_mut()?, place.space.ok_or(rna::RnaError::NoData)?, &shown));
+        if let Err(e) = kept {
+            s.problem(format!("buttons_context_compute: {e}"));
+        }
+        Some(shown)
     }
 
     fn panel(
@@ -616,7 +720,9 @@ impl Scripts {
             label: s.label(&r.class),
             no_header,
             wide_header: has("HEADER_LAYOUT_EXPAND"),
-            vertical_bar: false,
+            // `buttons_navigation_bar_region_draw` marks all of its panels.
+            vertical_bar: s.word(&r.class, "bl_region_type").as_deref() == Some("NAVIGATION_BAR")
+                && s.word(&r.class, "bl_space_type").as_deref() == Some("PROPERTIES"),
         };
         PanelSteps { kind, open, header, preset, body, children }
     }

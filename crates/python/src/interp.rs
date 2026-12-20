@@ -16,7 +16,7 @@ use crate::builtins;
 use crate::value::{Body, Class, Dict, Func, Instance, Key, Kwargs, Module, Object, Scope, Value};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 mod generator;
 
@@ -136,6 +136,7 @@ impl Interp {
                 order: Vec::new(),
                 attributes: RefCell::default(),
                 names: RefCell::default(),
+                made_from: RefCell::default(),
             }),
         };
         let mut attributes = FxHashMap::default();
@@ -397,7 +398,13 @@ impl Interp {
                     "__mro__" => {
                         Some(Value::tuple(std::iter::once(c).chain(&c.order).cloned().map(Value::Class).collect()))
                     }
-                    "__subclasses__" => None,
+                    "__subclasses__" => {
+                        let c = c.clone();
+                        Some(Value::native("__subclasses__", move |_, _, _| {
+                            let all = c.made_from.borrow();
+                            Ok(Value::list(all.iter().filter_map(Weak::upgrade).map(Value::Class).collect()))
+                        }))
+                    }
                     "__dict__" => {
                         let mut d = Dict::default();
                         for n in c.names.borrow().iter() {
@@ -1012,7 +1019,15 @@ impl Interp {
             }
             order.push(next);
         }
-        Ok(Rc::new(Class { name, module, bases, order, attributes: RefCell::default(), names: RefCell::default() }))
+        Ok(Class::new(Class {
+            name,
+            module,
+            bases,
+            order,
+            attributes: RefCell::default(),
+            names: RefCell::default(),
+            made_from: RefCell::default(),
+        }))
     }
 
     /// These belong to the class without saying so.

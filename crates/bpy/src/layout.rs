@@ -236,7 +236,11 @@ impl Layout {
                                 .error("TypeError", format!("UILayout.{name}(): \"{}\" isn't a str", p.identifier));
                         }
                     },
-                    _ => pointer_of(v).map_or(Arg::None, |p| Arg::Data(p.clone())),
+                    // A collection stands for its own type: `template_ID(view_layer.objects, "active")`.
+                    _ => match pointer_of(v).cloned().or_else(|| crate::object::collection_pointer(v)) {
+                        Some(p) => Arg::Data(p),
+                        None => Arg::None,
+                    },
                 },
             };
             out.push((p.identifier.to_string(), value));
@@ -345,6 +349,16 @@ impl Layout {
             }
             "context_pointer_set" | "context_string_set" => {
                 // What operators started from here find in the context.
+                self.push(step);
+                Ok(Value::None)
+            }
+            "template_ID" | "template_ID_preview" | "template_search" => {
+                for word in ["new", "open", "unlink"] {
+                    if let Some(idname) = step.text(word).map(str::to_owned) {
+                        let off = !s.operator_applies(py, &idname)?;
+                        step.args.push((format!("{word} off"), Arg::Bool(off)));
+                    }
+                }
                 self.push(step);
                 Ok(Value::None)
             }
@@ -478,7 +492,7 @@ impl Object for Layout {
         let brna = self.s.brna;
         let t = brna.struct_find("UILayout");
         if t.and_then(|t| brna.struct_find_function(t, name)).is_none() {
-            let class = t.map(|t| self.s.class_of(py, t)).transpose()?;
+            let class = t.map(|t| self.s.class_of(t));
             let me = self.inside(self.index);
             return class.map_or(Ok(None), |c| py.class_attribute(&me, &c, name));
         }
@@ -679,6 +693,9 @@ fn property(i: &mut Items<'_, '_>, at: LayoutId, s: &Step, data: &str, name: &st
     }
 }
 
+/// The version of Blender this program does as (`BKE_blender_version_string`).
+pub const VERSION: &str = "5.3.1";
+
 /// One step; the layouts it makes.
 #[allow(clippy::too_many_lines)]
 fn one(i: &mut Items<'_, '_>, at: LayoutId, s: &Step) -> Vec<LayoutId> {
@@ -760,7 +777,7 @@ fn one(i: &mut Items<'_, '_>, at: LayoutId, s: &Step) -> Vec<LayoutId> {
                 Ok(Some(p)) => i.rna.boolean_get_array(&lit, p).ok(),
                 _ => None,
             };
-            i.tabs(at, &Link { ptr, prop, index: WHOLE }, lit.as_deref(), s.on("icon_only"), 0);
+            i.tabs(at, &Link { ptr, prop, index: WHOLE }, lit.as_deref(), s.on("icon_only"));
         }
         "prop_search" => {
             let Some((ptr, prop)) = property(i, at, s, "data", "property") else { return Vec::new() };
@@ -827,10 +844,24 @@ fn one(i: &mut Items<'_, '_>, at: LayoutId, s: &Step) -> Vec<LayoutId> {
                 new: s.text("new").map(str::to_owned),
                 open: s.text("open").map(str::to_owned),
                 unlink: s.text("unlink").map(str::to_owned),
+                off: [s.on("new off"), s.on("open off"), s.on("unlink off")],
                 live: s.on("live_icon"),
             };
             templates::id(i, at, &ptr, prop, &words, text);
         }
+        "template_search" => {
+            let Some((ptr, prop)) = property(i, at, s, "data", "property") else { return Vec::new() };
+            let words = [(s.text("new"), s.on("new off")), (s.text("unlink"), s.on("unlink off"))];
+            templates::search(i, at, &ptr, prop, words, text);
+        }
+        // Menus of node tools from asset libraries: there are none until libraries are read.
+        "template_node_operator_asset_root_items" => {}
+        // Nothing is reported, no job runs, and no keys are explained: those come with the events.
+        "template_reports_banner" | "template_running_jobs" => {}
+        "template_input_status" => {
+            i.b.row(at, true);
+        }
+        "template_status_info" => templates::status_info(i, at, VERSION, false),
         "template_ID_tabs" => {
             let Some((ptr, prop)) = property(i, at, s, "data", "property") else { return Vec::new() };
             let type_ = match prop {
