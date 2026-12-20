@@ -15,8 +15,11 @@ use crate::context::{ParameterList, PointerRna, PropRef, Rna, Value};
 use crate::data::DataPtr;
 use crate::internal_types::{FuncId, PropId};
 use crate::types::*;
-use dna::ID;
+use dna::{ID, IDOverrideLibrary};
 use std::borrow::Cow;
+use std::mem::offset_of;
+
+const ID_FLAG_EMBEDDED_DATA_LIB_OVERRIDE: i32 = 1 << 12;
 
 impl Rna<'_> {
     /// `RNA_property_editable_info`: whether a property can be changed now, and what to tell when
@@ -45,12 +48,12 @@ impl Rna<'_> {
             return Ok((false, info.or(Some("This property is for internal use only and cannot be edited"))));
         }
         let Some(id) = ptr.owner_id else { return Ok((true, info)) };
-        let id: &ID = self.main()?.dna(id)?;
         let exception = p.flag & PROP_LIB_EXCEPTION != 0;
-        if !id.lib.is_null() {
-            return Ok((exception, info.or(Some("Cannot edit this property from a linked data-block"))));
+        if self.id_is_linked(id)? {
+            let why = info.or(Some("Cannot edit this property from a linked data-block"));
+            return Ok((exception, if exception { info } else { why }));
         }
-        if !id.override_library.is_null() && !exception {
+        if self.id_is_override(id)? {
             // Which properties of an override may change is in what rna_access_compare_override.cc
             // does, which isn't here yet.
             return Err(RnaError::NotPorted("RNA_property_overridable_get".into()));
@@ -151,6 +154,17 @@ impl Rna<'_> {
     pub fn function_call(&mut self, ptr: &PointerRna, parameters: &mut ParameterList) -> Res<()> {
         let call = self.brna.func(parameters.func).call.get()?.ok_or(RnaError::WrongType)?;
         call(self, ptr, parameters)
+    }
+
+    /// `ID_IS_OVERRIDE_LIBRARY`: an override of a linked ID, or data inside of one. A template for
+    /// overrides, which refers to no ID, isn't one.
+    fn id_is_override(&self, at: DataPtr) -> Res<bool> {
+        let main = self.main()?;
+        if i32::from(main.dna::<ID>(at)?.flag) & ID_FLAG_EMBEDDED_DATA_LIB_OVERRIDE != 0 {
+            return Ok(true);
+        }
+        let of = main.follow(at.offset(offset_of!(ID, override_library)))?;
+        of.map_or(Ok(false), |o| Ok(!main.dna::<IDOverrideLibrary>(o)?.reference.is_null()))
     }
 
     /// `ID_IS_LINKED`.
