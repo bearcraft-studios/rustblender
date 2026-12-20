@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenkernel/intern/curve.cc (v5.3.1): the Bézier handles
-// (`calchandleNurb_intern`, `BKE_nurb_handle_smooth_fcurve`, `BKE_nurb_bezt_handle_test`). The rest
-// of the legacy curves is not ported yet.
+// (`calchandleNurb_intern`, `BKE_nurb_handle_smooth_fcurve`, `BKE_nurb_bezt_handle_test`) and
+// `BKE_curve_forward_diff_bezier`. What legacy curves are made into for paths is in
+// `curve_bevlist.rs`.
 
 //! Handles of Bézier points: automatic, vector and aligned ones from the points beside them, and
 //! the smooth automatic handles of F-Curves.
@@ -53,6 +54,33 @@ pub fn bezt_sel_all(bezt: &mut BezTriple) {
     bezt.f1 |= BEZT_FLAG_SELECT;
     bezt.f2 |= BEZT_FLAG_SELECT;
     bezt.f3 |= BEZT_FLAG_SELECT;
+}
+
+/// `BKE_curve_forward_diff_bezier`: `it + 1` points of a Bézier curve, each from the one before.
+#[must_use]
+pub fn forward_diff_bezier(control: &[Float3; 4], it: usize) -> Vec<Float3> {
+    let n = it as f32;
+    let mut axes = [0, 1, 2].map(|i| {
+        let [q0, q1, q2, q3] = control.map(|p| p.get(i).copied().unwrap_or(0.0));
+        let mut f = n;
+        let rt1 = 3.0 * (q1 - q0) / f;
+        f *= f;
+        let rt2 = 3.0 * (q0 - 2.0 * q1 + q2) / f;
+        f *= n;
+        let rt3 = (q3 - q0 + 3.0 * (q1 - q2)) / f;
+        [q0, rt1 + rt2 + rt3, 2.0 * rt2 + 6.0 * rt3, 6.0 * rt3]
+    });
+    (0..=it)
+        .map(|_| {
+            let point = axes.map(|q| q[0]);
+            for q in &mut axes {
+                q[0] += q[1];
+                q[1] += q[2];
+                q[2] += q[3];
+            }
+            point
+        })
+        .collect()
 }
 
 /// `calchandleNurb_intern`: sets the handles of `bezt` that follow from its type and the points

@@ -16,7 +16,12 @@ use crate::attribute_storage::{AttrDomain, AttrValues};
 
 /// Calls `give(to, from)` for every element of `to` and everything of `from` it takes part in, in the
 /// original's order; `None` for domains a mesh doesn't have.
-fn for_each_pair(mesh: &Mesh<'_>, from: AttrDomain, to: AttrDomain, mut give: impl FnMut(i32, i32)) -> Option<()> {
+pub(crate) fn for_each_pair(
+    mesh: &Mesh<'_>,
+    from: AttrDomain,
+    to: AttrDomain,
+    mut give: impl FnMut(i32, i32),
+) -> Option<()> {
     use AttrDomain::{Corner, Edge, Face, Point};
     let corners = |mut f: Box<dyn FnMut(i32, i32, i32, i32) + '_>| {
         // Face, corner, the one after it and the one before it.

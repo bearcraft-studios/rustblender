@@ -5,26 +5,30 @@
 //! The animated properties of IDs in a file, for the animation system.
 //!
 //! **Seam, until RNA:** paths lead here to the properties that are animated most (the transforms of
-//! objects and bones, visibility, colour, shape key values, custom properties), with the defaults,
+//! objects and bones, bendy bones, the influence and a few settings of constraints, visibility,
+//! colour, shape key values, the time of paths, custom properties), with the defaults,
 //! ranges and kinds the original's RNA gives them (`rna_object.cc`, `rna_pose.cc`, `rna_key.cc`,
 //! v5.3.1). Any other path leads nowhere, as a wrong one would. RNA replaces this file by the same
 //! trait ([`AnimatedData`]) over every property there is.
 //!
 //! The values are read from the file once, kept as numbers and changed here; the file stays as it
-//! is. [`AnimScene`] holds the IDs of a file with their animation, evaluates them at a time, and is
-//! where drivers find their targets. It doesn't order drivers by what they need (that is the
-//! dependency graph's work): drivers see animated values, not those of other drivers.
+//! is. [`AnimScene`] holds the IDs of a file with their animation and its objects with their poses,
+//! evaluates them at a time, and is where drivers find their targets.
 
 use crate::action::{Actions, AnimatedId, is_before_slots};
 use crate::anim_data::AnimData;
 use crate::anim_enums::*;
+use crate::anim_graph::{self, Driven, Op};
 use crate::anim_sys::{
     AnimCache, AnimatedData, MixMode, PropId, PropInfo, PropKind, PropSubType, evaluate_animdata, evaluate_drivers,
 };
+use crate::armature::PoseChannel;
+use crate::constraint::{Constraint, constraints_read, world_to_local};
 use crate::fcurve_driver::{BoneTransform, DriverContext, DriverSource, ObjectTransform, PropertyValue};
 use crate::id_read::IdReader;
-use crate::object::Object;
-use blenlib::{Float3, Float4x4};
+use crate::object_eval::{EvalObject, EvalObjects};
+use crate::rig_props::{ConstraintField, Field, Place, bone_value, constraint_prop, quoted_name};
+use blenlib::Float3;
 use blenloader::{BlendFile, BlockRef};
 use bytemuck::Zeroable;
 use dna::{IDProperty, Ptr, bPose, bPoseChannel, str_of};
@@ -91,27 +95,14 @@ impl Prop {
     }
 }
 
-/// The name in `["name"]` at the start of a path, and the rest of it.
-fn quoted_name(path: &str) -> Option<(String, &str)> {
-    let rest = path.strip_prefix("[\"")?;
-    let mut name = String::new();
-    let mut chars = rest.char_indices();
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '"' => return rest.get(i + 1..)?.strip_prefix(']').map(|rest| (name, rest)),
-            '\\' => name.push(match chars.next()?.1 {
-                't' => '\t',
-                'n' => '\n',
-                'r' => '\r',
-                'a' => '\x07',
-                'b' => '\x08',
-                'f' => '\x0C',
-                c => c,
-            }),
-            c => name.push(c),
-        }
-    }
-    None
+/// A property of a constraint.
+fn constraint(constraints: &[Constraint], path: &str) -> Option<Prop> {
+    let (field, value) = constraint_prop(path, constraints)?;
+    Some(match field {
+        ConstraintField::Mute | ConstraintField::Enabled => Prop::flag(value != 0.0),
+        ConstraintField::Influence | ConstraintField::HeadTail => Prop::floats([value]).with_range(0.0, 1.0),
+        _ => Prop::floats([value]),
+    })
 }
 
 /// The animated properties of one ID of a file.
@@ -124,6 +115,8 @@ pub struct DnaId<'a> {
     bones: FxHashMap<String, Box<bPoseChannel>>,
     props: Vec<Prop>,
     by_path: FxHashMap<String, Option<PropId>>,
+    /// Where the evaluated objects have each property, as far as they have it.
+    places: Vec<Option<Place>>,
 }
 
 impl<'a> DnaId<'a> {
@@ -138,7 +131,16 @@ impl<'a> DnaId<'a> {
                 bones.insert(str_of(&pchan.name).into_owned(), Box::new(pchan));
             }
         }
-        DnaId { reader, block, code: [a, b], object, bones, props: Vec::new(), by_path: FxHashMap::default() }
+        DnaId {
+            reader,
+            block,
+            code: [a, b],
+            object,
+            bones,
+            props: Vec::new(),
+            by_path: FxHashMap::default(),
+            places: Vec::new(),
+        }
     }
 
     /// The value of a property now: animated, else as it is in the file.
@@ -147,10 +149,25 @@ impl<'a> DnaId<'a> {
         self.props.get(id as usize).map(|p| p.values.as_slice())
     }
 
-    /// The value of a property that was animated; nothing for one that nothing led to.
-    fn animated(&self, path: &str) -> Option<&[f32]> {
-        let id = self.by_path.get(path).copied().flatten()?;
-        self.props.get(id as usize).map(|p| p.values.as_slice())
+    /// Finds the places of the properties that are new since the last time.
+    fn bind(&mut self, place: impl Fn(&str) -> Option<Place>) {
+        let known = self.places.len();
+        if known == self.props.len() {
+            return;
+        }
+        self.places.resize(self.props.len(), None);
+        for (path, id) in &self.by_path {
+            if let Some(i) = id.map(|i| i as usize).filter(|i| *i >= known)
+                && let Some(to) = self.places.get_mut(i)
+            {
+                *to = place(path);
+            }
+        }
+    }
+
+    /// The properties that evaluated objects have, with their values.
+    fn placed(&self) -> impl Iterator<Item = (Place, &[f32])> {
+        self.places.iter().zip(&self.props).filter_map(|(place, p)| Some(((*place)?, p.values.as_slice())))
     }
 
     /// Reads a property from the file.
@@ -162,6 +179,7 @@ impl<'a> DnaId<'a> {
         match &self.code {
             b"OB" => self.find_object(path),
             b"KE" => self.find_key(path),
+            b"CU" => self.find_curve(path),
             _ => None,
         }
     }
@@ -171,6 +189,9 @@ impl<'a> DnaId<'a> {
         if let Some(rest) = path.strip_prefix("pose.bones") {
             let (name, rest) = quoted_name(rest)?;
             return self.find_bone(self.bones.get(&name)?, rest);
+        }
+        if path.starts_with("constraints") {
+            return constraint(&constraints_read(&self.reader, ob.constraints), path);
         }
         let hidden = |bit: i16| Prop::flag(ob.visibility_flag & i32::from(bit) != 0);
         Some(match path {
@@ -204,8 +225,32 @@ impl<'a> DnaId<'a> {
             ".rotation_quaternion" => Prop::rotation(MixMode::Quaternion, pchan.quat),
             ".rotation_axis_angle" => Prop::axis_angle(pchan.rotAxis, pchan.rotAngle),
             ".scale" => Prop::scale(pchan.scale),
-            _ => return None,
+            _ => {
+                let path = rest.strip_prefix('.')?;
+                if path.starts_with("constraints") {
+                    return constraint(&constraints_read(&self.reader, pchan.constraints), path);
+                }
+                let field = Field::of_bone(path, &[])?;
+                let values = bone_value(&PoseChannel::new(*pchan), field)?;
+                match field {
+                    Field::ScaleIn | Field::ScaleOut => {
+                        Prop::scale([values.first(), values.get(1), values.get(2)].map(|v| v.copied().unwrap_or(1.0)))
+                    }
+                    _ => Prop::floats(values),
+                }
+            }
         })
+    }
+
+    fn find_curve(&self, path: &str) -> Option<Prop> {
+        let cu = self.block.typed_first::<dna::Curve>()?;
+        match path {
+            "eval_time" => Some(Prop::floats([cu.ctime])),
+            "path_duration" => {
+                Some(Prop::new(PropKind::Int, MixMode::Add, 0.0, vec![cu.pathlen as f32]).with_range(1.0, 1_048_574.0))
+            }
+            _ => None,
+        }
     }
 
     fn find_key(&self, path: &str) -> Option<Prop> {
@@ -352,14 +397,15 @@ pub struct AnimatedIdData<'a> {
     cache: AnimCache,
 }
 
-/// The IDs of a file that the animation system works on: those with animation, and all objects.
+/// The IDs of a file that the animation system works on: those with animation, and all objects, with
+/// what is evaluated of them.
 pub struct AnimScene<'a> {
     pub actions: Actions,
     pub ids: FxHashMap<Ptr, AnimatedIdData<'a>>,
-    /// The objects as they are in the file, for their transforms.
-    objects: FxHashMap<Ptr, Object>,
-    /// The address of each object by its block.
-    object_at: FxHashMap<u32, Ptr>,
+    /// The objects, their poses and paths.
+    pub objects: EvalObjects<'a>,
+    /// The order things are evaluated in, once it was needed.
+    order: Option<Vec<Op>>,
 }
 
 impl<'a> AnimScene<'a> {
@@ -367,12 +413,10 @@ impl<'a> AnimScene<'a> {
     pub fn read(file: &'a BlendFile) -> AnimScene<'a> {
         let mut actions = Actions::read(file);
         let mut ids = FxHashMap::default();
-        let (mut objects, mut object_at) = (FxHashMap::default(), FxHashMap::default());
         for (i, b) in file.blocks().iter().enumerate().filter(|(_, b)| b.is_id()) {
             let Some(block) = u32::try_from(i).ok().and_then(|i| file.block(i)) else { continue };
-            let is_object = b.code_str() == "OB";
             let adt = AnimData::read(block);
-            if adt.is_none() && !is_object {
+            if adt.is_none() && b.code_str() != "OB" {
                 continue;
             }
             let id = AnimatedId::new(&format!("{}{}", b.code_str(), block.id_name()));
@@ -380,13 +424,9 @@ impl<'a> AnimScene<'a> {
             if is_before_slots(file) {
                 adt.assign_legacy_slots(&mut actions, &id);
             }
-            if is_object && let Some(ob) = Object::read(block) {
-                object_at.insert(block.index, Ptr(b.old));
-                objects.insert(Ptr(b.old), ob);
-            }
             ids.insert(Ptr(b.old), AnimatedIdData { id, adt, data: DnaId::new(block), cache: AnimCache::new() });
         }
-        AnimScene { actions, ids, objects, object_at }
+        AnimScene { actions, ids, objects: EvalObjects::read(file), order: None }
     }
 
     /// An ID by its name with its type in front (`OBCube`).
@@ -394,74 +434,112 @@ impl<'a> AnimScene<'a> {
         self.ids.values_mut().find(|i| i.id.name == name)
     }
 
-    /// Evaluates all animation at a time, then all drivers.
-    pub fn evaluate(&mut self, eval_time: f32) {
-        for i in self.ids.values_mut() {
+    /// An evaluated object by its name.
+    #[must_use]
+    pub fn object_named(&self, name: &str) -> Option<&EvalObject<'a>> {
+        self.objects.map.values().find(|o| o.name == name)
+    }
+
+    /// Evaluates all Actions and NLA tracks at a time. What objects, bones and constraints have of it
+    /// is put there.
+    pub fn evaluate_animation(&mut self, eval_time: f32) {
+        for (ptr, i) in &mut self.ids {
             evaluate_animdata(&mut i.data, &i.adt, &self.actions, &mut i.cache, eval_time);
-        }
-        let driven: Vec<Ptr> = self.ids.iter().filter(|(_, i)| !i.adt.drivers.is_empty()).map(|(p, _)| *p).collect();
-        for ptr in driven {
-            // The ID itself is read from while its drivers are evaluated, and written after.
-            let Some(mut drivers) = self.ids.get_mut(&ptr).map(|i| std::mem::take(&mut i.adt.drivers)) else {
+            if i.data.props.is_empty() {
                 continue;
-            };
-            let mut results = Results::default();
-            if let Some(i) = self.ids.get_mut(&ptr) {
-                for f in &drivers {
-                    i.data.resolve(&f.rna_path);
-                }
             }
-            if let Some(i) = self.ids.get(&ptr) {
-                results.data = Some(&i.data);
-                evaluate_drivers(&mut results, &mut drivers, &DriverContext::new(eval_time, self));
-            }
-            let values = results.values;
-            if let Some(i) = self.ids.get_mut(&ptr) {
-                for (prop, index, value) in values {
-                    i.data.write(prop, index, value);
+            bind(&mut i.data, *ptr, &self.objects);
+            if let Some(ob) = self.objects.get_mut(*ptr) {
+                i.data.placed().for_each(|(place, v)| ob.set_animated(place, v));
+            } else if let Some(key) = self.objects.keys.get_mut(ptr) {
+                i.data.placed().for_each(|(place, v)| key.set_animated(place, v));
+            } else if i.data.places.iter().any(Option::is_some) {
+                for ob in self.objects.map.values_mut().filter(|o| o.data == *ptr) {
+                    i.data.placed().for_each(|(place, v)| ob.set_animated(place, v));
                 }
-                i.adt.drivers = drivers;
             }
         }
     }
 
-    /// An object with its animated values.
-    fn object_now(&self, ptr: Ptr) -> Option<Object> {
-        let mut ob = self.objects.get(&ptr)?.clone();
-        let data = &self.ids.get(&ptr)?.data;
-        let set = |path: &str, to: &mut [f32]| {
-            if let Some(v) = data.animated(path).filter(|v| v.len() == to.len()) {
-                to.copy_from_slice(v);
+    /// Evaluates everything at a time: the animation, then transforms, poses and drivers, each after
+    /// what it depends on.
+    pub fn evaluate(&mut self, eval_time: f32) {
+        self.evaluate_animation(eval_time);
+        let order = self.order.take().unwrap_or_else(|| {
+            let mut driven: Vec<(&str, Driven<'_>)> = self
+                .ids
+                .iter()
+                .filter(|(_, i)| !i.adt.drivers.is_empty())
+                .map(|(id, i)| (i.id.name.as_str(), Driven { id: *id, drivers: &i.adt.drivers }))
+                .collect();
+            driven.sort_by(|a, b| a.0.cmp(b.0).then(a.1.id.0.cmp(&b.1.id.0)));
+            let driven: Vec<Driven<'_>> = driven.into_iter().map(|(_, d)| d).collect();
+            anim_graph::build(&self.objects, &driven)
+        });
+        for op in &order {
+            match *op {
+                Op::Driver(id, i) => {
+                    self.evaluate_driver(id, i, eval_time);
+                }
+                op => op.run(&mut self.objects, &self.actions),
             }
-        };
-        set("location", &mut ob.loc);
-        set("rotation_euler", &mut ob.rot);
-        set("rotation_quaternion", &mut ob.quat);
-        set("scale", &mut ob.scale);
-        set("delta_location", &mut ob.dloc);
-        set("delta_rotation_euler", &mut ob.drot);
-        set("delta_rotation_quaternion", &mut ob.dquat);
-        set("delta_scale", &mut ob.dscale);
-        if let Some(&[angle, x, y, z]) = data.animated("rotation_axis_angle") {
-            (ob.rot_angle, ob.rot_axis) = (angle, [x, y, z]);
         }
-        Some(ob)
+        self.order = Some(order);
     }
 
-    /// An object's matrix in the world, and that of its parent with the inverse it was given
-    /// (plain object parents only, see `object.rs`; constraints aren't there yet).
-    fn world(&self, ptr: Ptr, depth: usize) -> Option<(Object, Float4x4, Option<Float4x4>)> {
-        let ob = self.object_now(ptr)?;
-        let local = ob.to_mat4();
-        let parent = ob.parent.and_then(|b| self.object_at.get(&b)).filter(|_| depth < 256);
-        match parent.and_then(|&p| self.world(p, depth + 1)) {
-            Some((_, parent, _)) => {
-                let space = parent.mul(&ob.parentinv);
-                let world = space.mul(&local);
-                Some((ob, world, Some(space)))
-            }
-            None => Some((ob, local, None)),
+    /// To be called when constraints, parents, bones or drivers are added or removed.
+    pub fn relations_changed(&mut self) {
+        self.order = None;
+    }
+
+    /// One driver of an ID.
+    fn evaluate_driver(&mut self, ptr: Ptr, index: usize, eval_time: f32) -> Option<()> {
+        // The ID itself is read from while its driver is evaluated, and written after.
+        let i = self.ids.get_mut(&ptr)?;
+        let mut drivers = std::mem::take(&mut i.adt.drivers);
+        if let Some(fcu) = drivers.get(index) {
+            i.data.resolve(&fcu.rna_path);
         }
+        let mut results = Results::default();
+        if let (Some(i), Some(fcu)) = (self.ids.get(&ptr), drivers.get_mut(index..index + 1)) {
+            results.data = Some(&i.data);
+            evaluate_drivers(&mut results, fcu, &DriverContext::new(eval_time, self));
+        }
+        let values = results.values;
+        let i = self.ids.get_mut(&ptr)?;
+        i.adt.drivers = drivers;
+        if values.is_empty() {
+            return None;
+        }
+        bind(&mut i.data, ptr, &self.objects);
+        for (prop, index, value) in values {
+            i.data.write(prop, index, value);
+            let place = i.data.places.get(prop as usize).copied().flatten();
+            let (Some(place), Some(p)) = (place, i.data.props.get(prop as usize)) else { continue };
+            if let Some(ob) = self.objects.get_mut(ptr) {
+                ob.set_animated(place, &p.values);
+            } else if let Some(key) = self.objects.keys.get_mut(&ptr) {
+                key.set_animated(place, &p.values);
+            } else {
+                for ob in self.objects.map.values_mut().filter(|o| o.data == ptr) {
+                    ob.set_animated(place, &p.values);
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+/// Finds what of the evaluated objects the properties of an ID belong to.
+fn bind(data: &mut DnaId<'_>, ptr: Ptr, objects: &EvalObjects<'_>) {
+    if let Some(ob) = objects.get(ptr) {
+        data.bind(|path| Place::in_object(path, ob));
+    } else if let Some(key) = objects.keys.get(&ptr) {
+        data.bind(|path| key.place(path));
+    } else if data.code == *b"CU" {
+        data.bind(Place::in_curve);
+    } else {
+        data.bind(|_| None);
     }
 }
 
@@ -541,22 +619,30 @@ impl DriverSource for AnimScene<'_> {
     }
 
     fn object(&self, id: Ptr) -> Option<ObjectTransform> {
-        let (ob, world, parent) = self.world(id, 0)?;
-        let local = ob.to_mat4();
-        // `BKE_constraint_mat_convertspace` from world to local space.
-        let space = parent.unwrap_or_else(|| local.normalized_axes().with_location([0.0; 3]));
+        let ob = self.objects.get(id)?;
         Some(ObjectTransform {
-            world,
-            loc: ob.loc,
-            rot: ob.rot,
-            rotmode: i16::try_from(ob.rotmode).unwrap_or(ROT_MODE_EUL),
-            local,
-            local_with_constraints: space.inverted_safe().mul(&world),
+            world: ob.object_to_world,
+            loc: ob.ob.loc,
+            rot: ob.ob.rot,
+            rotmode: i16::try_from(ob.ob.rotmode).unwrap_or(ROT_MODE_EUL),
+            local: ob.ob.to_mat4(),
+            local_with_constraints: world_to_local(&self.objects, ob, None),
         })
     }
 
-    fn bone(&self, _: Ptr, _: &str) -> Option<BoneTransform> {
-        // Seam: poses are evaluated once armatures are ported.
-        None
+    fn bone(&self, id: Ptr, name: &str) -> Option<BoneTransform> {
+        let ob = self.objects.get(id)?;
+        let (arm, pose) = ob.posed()?;
+        let i = arm.find(name)?;
+        let c = pose.at(i);
+        Some(BoneTransform {
+            pose_mat: c.pose_mat,
+            pose_head: c.pose_head,
+            loc: c.loc,
+            eul: c.eul,
+            rotmode: c.rotmode,
+            local: c.to_mat4(arm.bone(i)),
+            local_with_constraints: world_to_local(&self.objects, ob, Some(i)),
+        })
     }
 }

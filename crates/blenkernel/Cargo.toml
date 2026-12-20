@@ -14,11 +14,13 @@ name = "blenkernel"
 blenlib.workspace = true
 blenloader.workspace = true
 dna.workspace = true
+iksolver.workspace = true
 bytemuck.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 serde_json = "1"
 
 [lints]

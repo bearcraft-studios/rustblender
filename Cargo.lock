@@ -266,15 +266,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blendercraft-interface"
-version = "0.0.1"
-dependencies = [
- "bytemuck",
- "naga",
- "wgpu",
-]
-
-[[package]]
 name = "blendercraft-gpu"
 version = "0.0.1"
 dependencies = [
@@ -291,6 +282,15 @@ name = "blendercraft-iksolver"
 version = "0.0.1"
 dependencies = [
  "blendercraft-blenlib",
+]
+
+[[package]]
+name = "blendercraft-interface"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "wgpu",
 ]
 
 [[package]]
