@@ -17,23 +17,7 @@ use blenkernel::fmodifier::FModifierData;
 use blenlib::math_base::compare_ff_relative;
 use dna::BezTriple;
 
-/// `PropertyType`, of the properties that can be animated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PropertyType {
-    Boolean,
-    Int,
-    Float,
-    Enum,
-}
-
-/// `PropertySubType`, the ones that give a new F-Curve its colour.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PropertySubType {
-    /// Translations, XYZ, Euler angles, colours, coordinates.
-    Xyz,
-    Quaternion,
-    Other,
-}
+pub use blenkernel::anim_sys::{PropKind as PropertyType, PropSubType as PropertySubType};
 
 /// `FCurveDescriptor`: what an F-Curve is for.
 #[derive(Debug, Clone, Copy, PartialEq)]

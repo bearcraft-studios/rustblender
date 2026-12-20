@@ -10,3 +10,4 @@
 //! animation system evaluates them, and crates can't need each other both ways.
 
 pub mod fcurve;
+pub mod keyframing;
