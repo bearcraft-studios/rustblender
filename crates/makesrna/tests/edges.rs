@@ -161,3 +161,164 @@ fn the_menu_of_editors_is_divided_with_a_context_only() {
     rna.context = Some(c);
     assert!(!has(&rna, "NODE_EDITOR") && has(&rna, "ShaderNodeTree"));
 }
+
+/// `BKE_nurb_order_clamp_u` and `BKE_nurb_knot_calc_u`: the same splines, changed by the original.
+#[test]
+fn the_order_of_a_spline_makes_its_knots_again() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let splines = |rna: &Rna, name: &str| items(rna, &id(rna, b"CU", name), "splines");
+    let (before, after) = (splines(&rna, "Before"), splines(&rna, "After"));
+    let knots = |rna: &Rna, p: &PointerRna, member: usize, count: i32| -> Option<Vec<f32>> {
+        let main = rna.main().unwrap();
+        let at = main.follow(p.dna().unwrap().offset(member)).unwrap()?;
+        Some(bytemuck::pod_collect_to_vec(main.slice(at, count as usize * 4).unwrap()))
+    };
+    let orders = [3, 3, 3, 3, 3, 3, 4, 5, 6];
+    assert_eq!((before.len(), after.len()), (orders.len(), orders.len()));
+    let mut without = 0;
+    for (i, ((b, a), order)) in before.iter().zip(&after).zip(orders).enumerate() {
+        for (name, value) in [("order_u", order), ("order_v", 5)] {
+            let property = prop(&rna, b, name);
+            rna.int_set(b, property, value).unwrap();
+            rna.property_update(b, property).unwrap();
+        }
+        let (nb, na) = (*rna.dna::<dna::Nurb>(b).unwrap(), *rna.dna::<dna::Nurb>(a).unwrap());
+        assert_eq!((nb.orderu, nb.orderv, nb.flagu, nb.flagv), (na.orderu, na.orderv, na.flagu, na.flagv), "{i}");
+        let (order, cyclic) = (i32::from(na.orderu), na.flagu & 1 != 0);
+        let count = na.pntsu + order + if cyclic { order - 1 } else { 0 };
+        for (member, count) in [(offset_of!(dna::Nurb, knotsu), count), (offset_of!(dna::Nurb, knotsv), 0)] {
+            let ours = knots(&rna, b, member, count);
+            assert_eq!(ours, knots(&rna, a, member, count), "{i}");
+            without += usize::from(ours.is_none());
+        }
+    }
+    // Those of the other direction, and the cyclic one with too few points.
+    assert_eq!(without, orders.len() + 1);
+}
+
+/// `BKE_mball_properties_copy`: what the original made of one group is made of the other.
+#[test]
+fn settings_of_a_meta_ball_go_to_its_group() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let meta = id(&rna, b"MB", "Fam.001");
+    for (name, value) in [("resolution", 0.25), ("threshold", 0.3)] {
+        let property = prop(&rna, &meta, name);
+        rna.float_set(&meta, property, value).unwrap();
+        rna.property_update(&meta, property).unwrap();
+    }
+    let method = prop(&rna, &meta, "update_method");
+    let never = rna.enum_items(&meta, method).unwrap().iter().find(|i| i.identifier == "NEVER").unwrap().value;
+    rna.enum_set(&meta, method, never).unwrap();
+    rna.property_update(&meta, method).unwrap();
+    for name in ["", ".001", ".003", "ous"] {
+        let of = |group: &str| {
+            let m: dna::MetaBall = *rna.dna(&id(&rna, b"MB", &format!("{group}{name}"))).unwrap();
+            (m.wiresize, m.rendersize, m.thresh, m.flag)
+        };
+        assert_eq!(of("Fam"), of("Gam"), "{name}");
+    }
+    // Those that were changed are evaluated again, the others not.
+    let tagged = |name: &str| {
+        let at = id(&rna, b"MB", name).owner_id.unwrap();
+        rna.events.iter().any(|e| matches!(e, UpdateEvent::IdTagUpdate { id, .. } if *id == at))
+    };
+    assert_eq!(["Fam", "Fam.001", "Fam.003", "Famous", "Gam"].map(tagged), [true, true, true, false, false]);
+}
+
+fn vector(rna: &Rna, p: &PointerRna, name: &str) -> [f32; 3] {
+    rna.float_get_array(p, prop(rna, p, name)).unwrap().try_into().unwrap()
+}
+
+/// The modes of painting a mesh exclude each other, and whoever draws it is told.
+#[test]
+fn painting_masks_of_a_mesh_exclude_each_other() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let mesh = id(&rna, b"ME", "Mesh");
+    let (faces, vertices, bones) = ("use_paint_mask", "use_paint_mask_vertex", "use_paint_bone_selection");
+    for (set, left) in [(faces, [true, false]), (vertices, [false, true]), (bones, [false, false])] {
+        rna.events.clear();
+        let property = prop(&rna, &mesh, set);
+        rna.boolean_set(&mesh, property, true).unwrap();
+        rna.property_update(&mesh, property).unwrap();
+        let of = |name| rna.boolean_get(&mesh, prop(&rna, &mesh, name)).unwrap();
+        assert_eq!([of(faces), of(vertices)], left, "{set}");
+        let drawn = makesrna::consts::NC_GEOM | makesrna::consts::ND_DATA;
+        assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::Notifier { type_, .. } if *type_ == drawn)));
+    }
+}
+
+/// `Mesh::vert_normals` and `Mesh::corner_normals`, with the original's answers beside them.
+#[test]
+fn normals_follow_the_kind_and_domain_of_the_custom_ones() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    for kind in ["SMOOTH", "FLAT", "MIXED", "SPLIT", "POINT", "FACE", "CORNER", "EDGE"] {
+        let mesh = id(&rna, b"ME", &format!("Normals {kind}"));
+        for (list, answer) in [("vertices", "answer POINT"), ("loops", "answer CORNER")] {
+            let attributes = items(&rna, &mesh, "attributes");
+            let answer = attributes.iter().find(|a| text(&rna, a, "name") == answer).unwrap();
+            let answer = items(&rna, answer, "data");
+            let elements = items(&rna, &mesh, list);
+            assert_eq!(elements.len(), answer.len());
+            for (i, (e, a)) in elements.iter().zip(&answer).enumerate() {
+                let (ours, theirs) = (vector(&rna, e, "normal"), vector(&rna, a, "vector"));
+                let near = ours.iter().zip(theirs).all(|(o, t)| (o - t).abs() < 1e-6);
+                assert!(near, "{kind} {list} {i}: {theirs:?}, ours {ours:?}");
+            }
+        }
+    }
+    // They are made again after something is written.
+    let mesh = id(&rna, b"ME", "Normals SMOOTH");
+    let vertex = items(&rna, &mesh, "vertices").remove(0);
+    let before = vector(&rna, &vertex, "normal");
+    rna.main_mut().unwrap().write(vertex.dna().unwrap(), [-1.0f32, 0.5, -3.0]).unwrap();
+    let after = vector(&rna, &vertex, "normal");
+    assert_ne!(before, after);
+    let fresh = Rna::new(makesrna::blender_rna(), &data);
+    assert_eq!(vector(&fresh, &vertex, "normal"), after);
+}
+
+/// `bke::node_socket_label`, with the original's answers in a custom property of each tree.
+#[test]
+fn labels_of_sockets_follow_their_node() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    for kind in ["ShaderNodeTree", "GeometryNodeTree", "CompositorNodeTree", "TextureNodeTree"] {
+        let tree = id(&rna, b"NT", &format!("Labels {kind}"));
+        let answer = rna.path_resolve_property(&tree, r#"["labels"]"#).unwrap().unwrap();
+        let answer = rna.string_get(&answer.ptr, answer.prop.unwrap()).unwrap();
+        let shown = |rna: &Rna, p: &PointerRna, name: &str| rna.string_get(p, prop(rna, p, name)).unwrap();
+        let (mut ours, mut first) = (Vec::new(), None);
+        for node in items(&rna, &tree, "nodes") {
+            for list in ["inputs", "outputs"] {
+                for s in items(&rna, &node, list) {
+                    let of = |name| shown(&rna, &s, name);
+                    ours.push(format!("{} {} {}", shown(&rna, &node, "name"), of("identifier"), of("label")));
+                    first.get_or_insert(s);
+                }
+            }
+        }
+        assert!(ours.len() > 10);
+        assert_eq!(ours, answer.lines().collect::<Vec<_>>(), "{kind}");
+        // A label of the socket's own counts only where nothing is declared.
+        let socket = first.unwrap();
+        rna.dna_mut::<dna::bNodeSocket>(&socket).unwrap().label[..4].copy_from_slice(b"Own\0");
+        let label = shown(&rna, &socket, "label");
+        assert_eq!(label == "Own", kind == "TextureNodeTree", "{kind}: {label}");
+    }
+}
+
+/// The nodes a texture gets with its first use of them aren't made yet: that is told.
+#[test]
+fn a_texture_without_nodes_tells_that_they_are_missing() {
+    let mut data = load("v503_edges");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let texture = id(&rna, b"TE", "Texture");
+    let property = prop(&rna, &texture, "use_nodes");
+    rna.boolean_set(&texture, property, true).unwrap();
+    assert!(matches!(rna.property_update(&texture, property), Err(RnaError::NotPorted(_))));
+    assert_eq!(rna.dna::<dna::Tex>(&texture).unwrap().r#type, 0);
+}
