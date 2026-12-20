@@ -24,6 +24,7 @@ pub mod material;
 pub mod mesh;
 pub mod mesh_attributes;
 pub mod mesh_calc_edges;
+pub mod mesh_evaluate;
 pub mod mesh_geometry;
 pub mod mesh_mapping;
 pub mod mesh_normals;
