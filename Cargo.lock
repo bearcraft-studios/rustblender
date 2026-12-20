@@ -326,6 +326,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-modifiers"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenkernel",
+ "blendercraft-blenlib",
+ "blendercraft-bmesh",
+ "blendercraft-dna",
+ "bytemuck",
+ "flate2",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "blendercraft-rna"
 version = "0.0.1"
 dependencies = [

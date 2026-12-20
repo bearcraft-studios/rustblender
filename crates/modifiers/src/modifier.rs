@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: 2005 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/blenkernel/intern/modifier.cc and blenkernel/intern/mesh_data_update.cc (v5.3.1). Waiting for the dependency
+// graph: other objects are given in the context; `Original coordinates` of textures (`CD_ORCO`); the
+// layers that say which original element each one came from (`CD_ORIGINDEX`), which edit mode and hooks
+// after other modifiers need. Waiting for geometry sets: nodes and everything that isn't a mesh.
+
+//! The stack of modifiers of one object.
+
+use crate::dna_modifier_types::*;
+use crate::{
+    mod_array, mod_bevel, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit, mod_hook, mod_mask,
+    mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_triangulate, mod_uvwarp, mod_warp, mod_wave, mod_weld,
+    mod_wireframe,
+};
+use blenlib::math_matrix::Float4x4;
+use bmesh::bmesh_mesh_convert::MeshData;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// An object as modifiers see it.
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub object_to_world: Float4x4,
+    /// How many material slots it has.
+    pub totcol: i32,
+    /// Its mesh, evaluated; `None` for objects that are no mesh.
+    pub mesh: Option<Arc<MeshData>>,
+}
+
+impl Default for Object {
+    fn default() -> Self {
+        Self { object_to_world: Float4x4::from_scale([1.0; 3]), totcol: 0, mesh: None }
+    }
+}
+
+/// `ModifierEvalContext`.
+#[derive(Debug)]
+pub struct ModifierEvalContext<'a> {
+    /// The object whose stack it is.
+    pub object: &'a Object,
+    /// The others, by the pointers in the modifiers' settings.
+    pub objects: &'a HashMap<dna::Ptr, Object>,
+    /// `MOD_APPLY_RENDER`.
+    pub use_render: bool,
+    /// The frame (`DEG_get_ctime`).
+    pub ctime: f32,
+    error: Cell<Option<&'static str>>,
+}
+
+impl<'a> ModifierEvalContext<'a> {
+    #[must_use]
+    pub fn new(object: &'a Object, objects: &'a HashMap<dna::Ptr, Object>) -> Self {
+        Self { object, objects, use_render: false, ctime: 1.0, error: Cell::new(None) }
+    }
+
+    #[must_use]
+    pub fn object_at(&self, ob: dna::Ptr) -> Option<&'a Object> {
+        self.objects.get(&ob)
+    }
+
+    /// `BKE_modifier_set_error`: what the user reads at the modifier that runs.
+    pub fn set_error(&self, message: &'static str) {
+        self.error.set(Some(message));
+    }
+}
+
+macro_rules! modifiers {
+    ($($(#[$doc:meta])* $name:ident($data:ident) = $kind:ident;)+) => {
+        /// A modifier with its settings.
+        #[derive(Clone, Copy)]
+        pub enum Modifier {
+            $($(#[$doc])* $name(dna::$data),)+
+        }
+
+        impl Modifier {
+            /// From a block of a file (or the original's memory); `None` for types that aren't here yet.
+            #[must_use]
+            pub fn from_bytes(kind: i32, bytes: &[u8]) -> Option<Self> {
+                match kind {
+                    $($kind => {
+                        let bytes = bytes.get(..size_of::<dna::$data>())?;
+                        bytemuck::try_pod_read_unaligned(bytes).ok().map(Self::$name)
+                    })+
+                    _ => None,
+                }
+            }
+
+            /// A new one.
+            #[must_use]
+            pub fn new(kind: i32) -> Option<Self> {
+                let mut new = match kind {
+                    $($kind => Self::$name(<dna::$data as DnaDefault>::new()),)+
+                    _ => return None,
+                };
+                let md = new.data_mut();
+                md.r#type = kind;
+                md.mode = eModifierMode_Realtime | eModifierMode_Render;
+                Some(new)
+            }
+
+            #[must_use]
+            pub fn data(&self) -> &dna::ModifierData {
+                match self {
+                    $(Self::$name(md) => &md.modifier,)+
+                }
+            }
+
+            pub fn data_mut(&mut self) -> &mut dna::ModifierData {
+                match self {
+                    $(Self::$name(md) => &mut md.modifier,)+
+                }
+            }
+        }
+    };
+}
+
+modifiers! {
+    Build(BuildModifierData) = eModifierType_Build;
+    Mirror(MirrorModifierData) = eModifierType_Mirror;
+    Decimate(DecimateModifierData) = eModifierType_Decimate;
+    Wave(WaveModifierData) = eModifierType_Wave;
+    Hook(HookModifierData) = eModifierType_Hook;
+    Array(ArrayModifierData) = eModifierType_Array;
+    EdgeSplit(EdgeSplitModifierData) = eModifierType_EdgeSplit;
+    Displace(DisplaceModifierData) = eModifierType_Displace;
+    Smooth(SmoothModifierData) = eModifierType_Smooth;
+    Cast(CastModifierData) = eModifierType_Cast;
+    Bevel(BevelModifierData) = eModifierType_Bevel;
+    SimpleDeform(SimpleDeformModifierData) = eModifierType_SimpleDeform;
+    Mask(MaskModifierData) = eModifierType_Mask;
+    Solidify(SolidifyModifierData) = eModifierType_Solidify;
+    Warp(WarpModifierData) = eModifierType_Warp;
+    UVWarp(UVWarpModifierData) = eModifierType_UVWarp;
+    Triangulate(TriangulateModifierData) = eModifierType_Triangulate;
+    Wireframe(WireframeModifierData) = eModifierType_Wireframe;
+    Weld(WeldModifierData) = eModifierType_Weld;
+}
+
+/// Moves the vertices only.
+fn deform(mut mesh: MeshData, deform_verts: impl FnOnce(&MeshData, &mut [[f32; 3]])) -> MeshData {
+    let mut positions = mesh.positions.clone();
+    deform_verts(&mesh, &mut positions);
+    mesh.positions = positions;
+    mesh
+}
+
+impl Modifier {
+    /// `ModifierTypeType::OnlyDeform`.
+    #[must_use]
+    pub fn only_deforms(&self) -> bool {
+        matches!(
+            self,
+            Self::Wave(_)
+                | Self::Hook(_)
+                | Self::Displace(_)
+                | Self::Smooth(_)
+                | Self::Cast(_)
+                | Self::SimpleDeform(_)
+                | Self::Warp(_)
+        )
+    }
+
+    /// `ModifierTypeInfo::is_disabled`: its settings would do nothing.
+    #[must_use]
+    pub fn is_disabled(&self, ctx: &ModifierEvalContext<'_>) -> bool {
+        match self {
+            Self::Array(md) => mod_array::is_disabled(md, ctx),
+            Self::Bevel(md) => mod_bevel::is_disabled(md),
+            Self::Cast(md) => mod_cast::is_disabled(md),
+            Self::Displace(md) => mod_displace::is_disabled(md),
+            Self::Hook(md) => mod_hook::is_disabled(md),
+            Self::Smooth(md) => mod_smooth::is_disabled(md),
+            Self::Warp(md) => mod_warp::is_disabled(md),
+            _ => false,
+        }
+    }
+
+    /// `BKE_modifier_modify_mesh` or `BKE_modifier_deform_verts`.
+    #[must_use]
+    pub fn apply(&self, ctx: &ModifierEvalContext<'_>, mesh: MeshData) -> MeshData {
+        match self {
+            Self::Mirror(md) => mod_mirror::modify_mesh(md, ctx, mesh),
+            Self::Decimate(md) => mod_decimate::modify_mesh(md, ctx, mesh),
+            Self::Array(md) => mod_array::modify_mesh(md, ctx, mesh),
+            Self::EdgeSplit(md) => mod_edgesplit::modify_mesh(md, mesh),
+            Self::Bevel(md) => mod_bevel::modify_mesh(md, ctx, mesh),
+            Self::Triangulate(md) => mod_triangulate::modify_mesh(md, mesh),
+            Self::Wireframe(md) => mod_wireframe::modify_mesh(md, ctx, mesh),
+            Self::Weld(md) => mod_weld::modify_mesh(md, mesh),
+            Self::Build(md) => mod_build::modify_mesh(md, ctx, &mesh),
+            Self::Mask(md) => mod_mask::modify_mesh(md, mesh),
+            Self::Solidify(md) => mod_solidify::modify_mesh(md, ctx, mesh),
+            Self::UVWarp(md) => mod_uvwarp::modify_mesh(md, ctx, mesh),
+            Self::Wave(md) => deform(mesh, |mesh, co| mod_wave::deform_verts(md, ctx, mesh, co)),
+            Self::Hook(md) => deform(mesh, |mesh, co| mod_hook::deform_verts(md, ctx, mesh, co)),
+            Self::Displace(md) => deform(mesh, |mesh, co| mod_displace::deform_verts(md, ctx, mesh, co)),
+            Self::Smooth(md) => deform(mesh, |mesh, co| mod_smooth::deform_verts(md, mesh, co)),
+            Self::Cast(md) => deform(mesh, |mesh, co| mod_cast::deform_verts(md, ctx, mesh, co)),
+            Self::SimpleDeform(md) => deform(mesh, |mesh, co| mod_simpledeform::deform_verts(md, ctx, mesh, co)),
+            Self::Warp(md) => deform(mesh, |mesh, co| mod_warp::deform_verts(md, ctx, mesh, co)),
+        }
+    }
+
+    /// `BKE_modifier_is_enabled`.
+    #[must_use]
+    pub fn is_enabled(&self, ctx: &ModifierEvalContext<'_>, required_mode: u32) -> bool {
+        let mode = self.data().mode;
+        mode & required_mode == required_mode && mode & eModifierMode_DisableTemporary == 0 && !self.is_disabled(ctx)
+    }
+}
+
+/// `mesh_calc_modifiers`: what the stack makes of a mesh, and for each modifier what went wrong.
+#[must_use]
+pub fn mesh_calc_modifiers(
+    stack: &[Modifier],
+    ctx: &ModifierEvalContext<'_>,
+    mut mesh: MeshData,
+) -> (MeshData, Vec<Option<&'static str>>) {
+    let required_mode = if ctx.use_render { eModifierMode_Render } else { eModifierMode_Realtime };
+    let mut errors = Vec::with_capacity(stack.len());
+    for md in stack {
+        ctx.error.set(None);
+        if md.is_enabled(ctx, required_mode) {
+            mesh = md.apply(ctx, mesh);
+        }
+        errors.push(ctx.error.take());
+    }
+    (mesh, errors)
+}

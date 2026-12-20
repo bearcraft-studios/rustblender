@@ -1,0 +1,26 @@
+[package]
+name = "blendercraft-modifiers"
+description = "Modifiers of meshes and the stack that evaluates them (port of source/blender/modifiers)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "modifiers"
+
+[dependencies]
+blenlib.workspace = true
+blenkernel.workspace = true
+bmesh.workspace = true
+bytemuck.workspace = true
+dna.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -11,6 +11,7 @@ members = [
     "crates/iksolver",
     "crates/animrig",
     "crates/bmesh",
+    "crates/modifiers",
     "crates/gpu",
     "crates/draw",
     "crates/windowmanager",
@@ -53,6 +54,7 @@ blenkernel = { package = "blendercraft-blenkernel", path = "crates/blenkernel" }
 iksolver = { package = "blendercraft-iksolver", path = "crates/iksolver" }
 animrig = { package = "blendercraft-animrig", path = "crates/animrig" }
 bmesh = { package = "blendercraft-bmesh", path = "crates/bmesh" }
+modifiers = { package = "blendercraft-modifiers", path = "crates/modifiers" }
 gpu = { package = "blendercraft-gpu", path = "crates/gpu" }
 draw = { package = "blendercraft-draw", path = "crates/draw" }
 windowmanager = { package = "blendercraft-windowmanager", path = "crates/windowmanager" }
