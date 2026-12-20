@@ -72,7 +72,7 @@ fn all(r: &Rna, storage: DataPtr) -> Res<Vec<DataPtr>> {
 }
 
 /// `attr_type_to_custom_data_type`.
-fn custom_data_type(data_type: i16) -> Res<i32> {
+pub(super) fn custom_data_type(data_type: i16) -> Res<i32> {
     use consts::bke::AttrType as T;
     Ok(match i32::from(data_type) {
         T::Bool => CD_PROP_BOOL,

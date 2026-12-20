@@ -14,7 +14,8 @@ use crate::data::{DataPtr, RnaData};
 use crate::internal_types::{BlenderRna, FuncId, PropId, StructId};
 use crate::types::EnumPropertyItem;
 use dna::DnaStruct;
-use std::sync::Arc;
+use rustc_hash::FxHashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a [`PointerRna`] points at.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -205,25 +206,50 @@ pub struct Rna<'a> {
     pub context: Option<ContextPointers>,
     pub events: Vec<UpdateEvent>,
     pub reports: Vec<(ReportType, String)>,
+    derived: Mutex<Derived>,
 }
+
+/// What was computed of data, by the data and what it is.
+type Derived = FxHashMap<(DataPtr, &'static str), Arc<Vec<[f32; 3]>>>;
 
 impl<'a> Rna<'a> {
     /// For reading.
     #[must_use]
     pub fn new(brna: &'a BlenderRna, main: &'a dyn RnaData) -> Rna<'a> {
-        Rna { brna, main: MainRef::Shared(main), context: None, events: Vec::new(), reports: Vec::new() }
+        Rna {
+            brna,
+            main: MainRef::Shared(main),
+            context: None,
+            events: Vec::new(),
+            reports: Vec::new(),
+            derived: Mutex::default(),
+        }
     }
 
     /// For reading and writing.
     #[must_use]
     pub fn new_mut(brna: &'a BlenderRna, main: &'a mut dyn RnaData) -> Rna<'a> {
-        Rna { brna, main: MainRef::Exclusive(main), context: None, events: Vec::new(), reports: Vec::new() }
+        Rna {
+            brna,
+            main: MainRef::Exclusive(main),
+            context: None,
+            events: Vec::new(),
+            reports: Vec::new(),
+            derived: Mutex::default(),
+        }
     }
 
     /// Without any data: definitions only.
     #[must_use]
     pub fn definitions(brna: &'a BlenderRna) -> Rna<'a> {
-        Rna { brna, main: MainRef::None, context: None, events: Vec::new(), reports: Vec::new() }
+        Rna {
+            brna,
+            main: MainRef::None,
+            context: None,
+            events: Vec::new(),
+            reports: Vec::new(),
+            derived: Mutex::default(),
+        }
     }
 
     pub fn main(&self) -> Res<&dyn RnaData> {
@@ -234,12 +260,32 @@ impl<'a> Rna<'a> {
         }
     }
 
+    /// The data, to write. What [`Rna::derived`] keeps is forgotten, whatever is written.
     pub fn main_mut(&mut self) -> Res<&mut dyn RnaData> {
+        self.derived.get_mut().unwrap_or_else(PoisonError::into_inner).clear();
         match &mut self.main {
             MainRef::None => Err(RnaError::NoData),
             MainRef::Shared(_) => Err(RnaError::ReadOnly),
             MainRef::Exclusive(m) => Ok(&mut **m),
         }
+    }
+
+    /// Vectors computed for a whole data-block at once, such as a mesh's normals: made when first
+    /// asked for and kept until something is written (the caches of the original's `Mesh::runtime`).
+    pub fn derived(
+        &self,
+        of: DataPtr,
+        what: &'static str,
+        make: impl FnOnce() -> Res<Vec<[f32; 3]>>,
+    ) -> Res<Arc<Vec<[f32; 3]>>> {
+        let kept = || self.derived.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = kept().get(&(of, what)).cloned();
+        if let Some(found) = found {
+            return Ok(found);
+        }
+        let made = Arc::new(make()?);
+        kept().insert((of, what), Arc::clone(&made));
+        Ok(made)
     }
 
     /// The DNA struct a pointer is at.

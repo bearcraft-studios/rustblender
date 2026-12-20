@@ -4,12 +4,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/makesrna/intern/rna_mesh.cc (v5.3.1), the RNA_RUNTIME half: what the
-// Mesh struct and its attributes tell. Normals of vertices and corners and the triangles are
-// computed for a whole mesh at once and kept beside it, which data alone has no place for.
+// Mesh struct and its attributes tell. The lists of normals and the triangles are computed for a
+// whole mesh at once and kept beside it, which data alone has no place for.
 
 //! Meshes.
 
-use super::rna_attribute::{lookup, value_of, values};
+use super::rna_attribute::{custom_data_type, lookup, value_of, values};
 use crate::consts::{self, bke::AttrDomain};
 use blenkernel::mesh_evaluate::{face_area_calc, face_center_calc, face_normal_calc};
 use dna::Mesh;
@@ -190,22 +190,44 @@ fn weights(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) -> Re
     r.iterator_array_begin(iter, None, 0, 0, None)
 }
 
-/// The first layer of a type in a `CustomData` (`CustomData_get_layer`): where its values begin.
+/// `CustomData_get_layer`: where the values of the active layer of a type begin.
 fn custom_layer(r: &Rna, data: DataPtr, type_: i32) -> Res<Option<DataPtr>> {
     let main = r.main()?;
     let n = main.dna::<dna::CustomData>(data)?.totlayer.max(0) as usize;
     let Some(layers) = main.follow(data.offset(offset_of!(dna::CustomData, layers)))? else { return Ok(None) };
+    let layer = |i: usize| layers.offset(i * size_of::<dna::CustomDataLayer>());
     for i in 0..n {
-        let at = layers.offset(i * size_of::<dna::CustomDataLayer>());
-        if main.dna::<dna::CustomDataLayer>(at)?.r#type == type_ {
-            return main.follow(at.offset(offset_of!(dna::CustomDataLayer, data)));
+        let first: &dna::CustomDataLayer = main.dna(layer(i))?;
+        if first.r#type == type_ {
+            // The first of a type tells which of them is active, counted from it.
+            let active = layer(i + first.active.max(0) as usize);
+            return main.follow(active.offset(offset_of!(dna::CustomDataLayer, data)));
         }
     }
     Ok(None)
 }
 
-/// `n` values of an attribute of the mesh `id` by name; one kept for all is repeated.
-fn attribute_vec<T: bytemuck::Pod>(r: &Rna, id: DataPtr, name: &[u8], n: usize) -> Res<Option<Vec<T>>> {
+/// The domain and type of an attribute of the mesh `id`.
+fn kind_of(r: &Rna, id: DataPtr, name: &[u8]) -> Res<Option<(i32, i32)>> {
+    let Some(a) = lookup(r, id.offset(offset_of!(Mesh, attribute_storage)), name)? else { return Ok(None) };
+    let a: &dna::Attribute = r.main()?.dna(a)?;
+    Ok(Some((i32::from(a.domain), custom_data_type(a.data_type)?)))
+}
+
+/// `n` values of an attribute of the mesh `id`; one kept for all is repeated.
+fn attribute_vec<T: bytemuck::Pod>(
+    r: &Rna,
+    id: DataPtr,
+    name: &[u8],
+    kind: (i32, i32),
+    n: usize,
+) -> Res<Option<Vec<T>>> {
+    match kind_of(r, id, name)? {
+        None => return Ok(None),
+        Some(k) if k == kind => {}
+        // The original converts it.
+        Some(_) => return Err(RnaError::NotPorted("AttributeAccessor::lookup of another type or domain".into())),
+    }
     let Some(a) = lookup(r, id.offset(offset_of!(Mesh, attribute_storage)), name)? else { return Ok(None) };
     let Some((at, size, single)) = values(r, a)? else { return Ok(None) };
     if single {
@@ -217,82 +239,115 @@ fn attribute_vec<T: bytemuck::Pod>(r: &Rna, id: DataPtr, name: &[u8], n: usize) 
     Ok(Some(bytemuck::pod_collect_to_vec(r.main()?.slice(at, n * size_of::<T>())?)))
 }
 
-/// The mesh `id` as the kernel's functions take it: the topology and what the normals depend on.
+/// The mesh `id` as the kernel's functions take it: the topology and what the normals depend on,
+/// but for the custom normals.
 fn kernel_mesh(r: &Rna, id: DataPtr) -> Res<blenkernel::mesh::Mesh<'static>> {
+    use consts::{CD_PROP_BOOL, CD_PROP_FLOAT3, CD_PROP_INT32, CD_PROP_INT32_2D};
     let main = r.main()?;
     let m: &Mesh = main.dna(id)?;
-    let (verts, edges, faces, corners) = (
-        m.verts_num.max(0) as usize,
-        m.edges_num.max(0) as usize,
-        m.faces_num.max(0) as usize,
-        m.corners_num.max(0) as usize,
-    );
+    let size = |n: i32| n.max(0) as usize;
+    let (verts, edges, faces, corners) = (size(m.verts_num), size(m.edges_num), size(m.faces_num), size(m.corners_num));
     let face_offsets = match main.follow(id.offset(offset_of!(Mesh, face_offset_indices)))? {
         Some(at) => bytemuck::pod_collect_to_vec(main.slice(at, (faces + 1) * 4)?),
         None => vec![0; faces + 1],
     };
-    let mut mesh = blenkernel::mesh::Mesh {
+    let of_corners = |name| attribute_vec(r, id, name, (AttrDomain::Corner, CD_PROP_INT32), corners);
+    let flags = |name, domain, n| -> Res<Option<Vec<bool>>> {
+        let found = attribute_vec::<u8>(r, id, name, (domain, CD_PROP_BOOL), n)?;
+        Ok(found.map(|v| v.into_iter().map(|b| b != 0).collect()))
+    };
+    let positions = attribute_vec(r, id, b"position", (AttrDomain::Point, CD_PROP_FLOAT3), verts)?;
+    let edge_verts = attribute_vec(r, id, b".edge_verts", (AttrDomain::Edge, CD_PROP_INT32_2D), edges)?;
+    Ok(blenkernel::mesh::Mesh {
         name: String::new(),
         block: 0,
-        positions: attribute_vec(r, id, b"position", verts)?.unwrap_or_else(|| vec![[0.0; 3]; verts]).into(),
-        edges: attribute_vec(r, id, b".edge_verts", edges)?.unwrap_or_else(|| vec![[0; 2]; edges]).into(),
+        positions: positions.unwrap_or_else(|| vec![[0.0; 3]; verts]).into(),
+        edges: edge_verts.unwrap_or_else(|| vec![[0; 2]; edges]).into(),
         face_offsets: face_offsets.into(),
-        corner_verts: attribute_vec(r, id, b".corner_vert", corners)?.unwrap_or_else(|| vec![0; corners]).into(),
-        corner_edges: attribute_vec(r, id, b".corner_edge", corners)?.unwrap_or_else(|| vec![0; corners]).into(),
-        sharp_faces: None,
+        corner_verts: of_corners(b".corner_vert")?.unwrap_or_else(|| vec![0; corners]).into(),
+        corner_edges: of_corners(b".corner_edge")?.unwrap_or_else(|| vec![0; corners]).into(),
+        sharp_faces: flags(b"sharp_face", AttrDomain::Face, faces)?,
         material_indices: None,
         materials: Vec::new(),
-        sharp_edges: None,
+        sharp_edges: flags(b"sharp_edge", AttrDomain::Edge, edges)?,
         custom_normals: None,
         format: blenkernel::mesh::MeshFormat::Attributes,
-    };
-    let flags = |name: &[u8], n| -> Res<Option<Vec<bool>>> {
-        Ok(attribute_vec::<u8>(r, id, name, n)?.map(|v| v.into_iter().map(|b| b != 0).collect()))
-    };
-    mesh.sharp_faces = flags(b"sharp_face", faces)?;
-    mesh.sharp_edges = flags(b"sharp_edge", edges)?;
-    mesh.custom_normals = attribute_vec(r, id, b"custom_normal", corners)?.map(Into::into);
-    Ok(mesh)
+    })
 }
 
-/// The normals of a mesh, made when first asked for.
-struct Cached {
-    key: u64,
-    vert: Option<Vec<[f32; 3]>>,
-    corner: Option<Vec<[f32; 3]>>,
-}
-
-thread_local! {
-    /// The normals of the mesh last asked, with what they were made from: a property read per
-    /// element would make them again for each (`Mesh::vert_normals` keeps them in a cache).
-    static NORMALS: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
+/// `Mesh::vert_normals` or `Mesh::corner_normals`. Custom normals are in the space of their corners
+/// (two short integers) or free: vectors, of any domain, which the kernel's mesh doesn't hold.
+fn normals(r: &Rna, id: DataPtr, element: Element) -> Res<Vec<[f32; 3]>> {
+    use blenkernel::mesh_normals::{NormalsDomain, mix_normals_corner_to_vert, normals_domain, vert_normals_gathered};
+    use consts::{CD_PROP_FLOAT3, CD_PROP_INT16_2D};
+    const NAME: &[u8] = b"custom_normal";
+    let mut mesh = kernel_mesh(r, id)?;
+    let (faces, corners) = (mesh.faces_num(), mesh.corners_num());
+    let (domain, type_) = kind_of(r, id, NAME)?.map_or((None, 0), |(d, t)| (Some(d), t));
+    let mut free: Vec<[f32; 3]> = Vec::new();
+    if let Some(domain) = domain
+        && type_ == CD_PROP_FLOAT3
+    {
+        let n = match domain {
+            AttrDomain::Point => mesh.verts_num(),
+            AttrDomain::Face => faces,
+            AttrDomain::Corner => corners,
+            _ => 0,
+        };
+        free = attribute_vec(r, id, NAME, (domain, type_), n)?.ok_or(RnaError::NoData)?;
+    } else if (domain, type_) == (Some(AttrDomain::Corner), CD_PROP_INT16_2D) {
+        mesh.custom_normals = attribute_vec(r, id, NAME, (AttrDomain::Corner, type_), corners)?.map(Into::into);
+    }
+    let is_free = type_ == CD_PROP_FLOAT3;
+    let of_verts = |mesh: &blenkernel::mesh::Mesh, free: Vec<[f32; 3]>| match domain {
+        Some(AttrDomain::Point) if is_free => free,
+        Some(AttrDomain::Face) if is_free => vert_normals_gathered(mesh, &free),
+        Some(AttrDomain::Corner) if is_free => mix_normals_corner_to_vert(mesh, &free),
+        // With two short integers in the corners from those, else from the faces.
+        _ => mesh.vert_normals(),
+    };
+    if matches!(element, Element::Vertex) {
+        return Ok(of_verts(&mesh, free));
+    }
+    if faces == 0 {
+        return Ok(Vec::new());
+    }
+    // The domain of the custom normals is that of the normals, but for edges.
+    let varies = match domain {
+        Some(AttrDomain::Point) => NormalsDomain::Point,
+        Some(AttrDomain::Face) => NormalsDomain::Face,
+        Some(AttrDomain::Corner) => NormalsDomain::Corner,
+        _ => normals_domain(&mesh),
+    };
+    Ok(match varies {
+        NormalsDomain::Point => {
+            let verts = of_verts(&mesh, free);
+            let of = |&v: &i32| usize::try_from(v).ok().and_then(|v| verts.get(v)).copied().unwrap_or([0.0; 3]);
+            mesh.corner_verts.iter().map(of).collect()
+        }
+        NormalsDomain::Face => {
+            let of_faces = if is_free && domain == Some(AttrDomain::Face) { free } else { mesh.face_normals() };
+            let mut out = vec![[0.0; 3]; corners];
+            for (face, normal) in of_faces.into_iter().enumerate() {
+                if let Some(c) = out.get_mut(mesh.face(face)) {
+                    c.fill(normal);
+                }
+            }
+            out
+        }
+        NormalsDomain::Corner if is_free && domain == Some(AttrDomain::Corner) => free,
+        // `Mesh::corner_normals` makes none of those of edges, nor of other types.
+        NormalsDomain::Corner if domain.is_some() && mesh.custom_normals.is_none() => Vec::new(),
+        NormalsDomain::Corner => mesh.corner_normals(),
+    })
 }
 
 /// A normal of the mesh at `p`: of a vertex, or of a corner.
 fn normal_at(r: &Rna, p: &PointerRna, element: Element) -> Res<[f32; 3]> {
-    use std::hash::{Hash, Hasher};
-    let mesh = kernel_mesh(r, owner(p)?)?;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    owner(p)?.addr.0.hash(&mut hasher);
-    bytemuck::cast_slice::<_, u8>(&mesh.positions).hash(&mut hasher);
-    bytemuck::cast_slice::<_, u8>(&mesh.corner_verts).hash(&mut hasher);
-    bytemuck::cast_slice::<_, u8>(&mesh.face_offsets).hash(&mut hasher);
-    (&mesh.sharp_faces, &mesh.sharp_edges).hash(&mut hasher);
-    mesh.custom_normals.as_deref().map(bytemuck::cast_slice::<_, u8>).hash(&mut hasher);
-    let key = hasher.finish();
-    let index = element.index(r, p)?;
-    NORMALS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.as_ref().is_none_or(|c| c.key != key) {
-            *cache = Some(Cached { key, vert: None, corner: None });
-        }
-        let Some(cached) = cache.as_mut() else { return Err(RnaError::NoData) };
-        let list = match element {
-            Element::Vertex => cached.vert.get_or_insert_with(|| mesh.vert_normals()),
-            _ => cached.corner.get_or_insert_with(|| mesh.corner_normals()),
-        };
-        list.get(index).copied().ok_or(RnaError::NoData)
-    })
+    let id = owner(p)?;
+    let what = if matches!(element, Element::Vertex) { "Mesh::vert_normals" } else { "Mesh::corner_normals" };
+    let all = r.derived(id, what, || normals(r, id, element))?;
+    all.get(element.index(r, p)?).copied().ok_or(RnaError::NoData)
 }
 
 /// The tangent layer of the corner at `p`: four numbers, if the mesh has one.
@@ -311,15 +366,15 @@ fn texture_space_source(r: &Rna, p: &PointerRna) -> Res<([f32; 3], [f32; 3])> {
     texture_space_of(r, from.unwrap_or(id))
 }
 
-/// `rna_Mesh_update_draw`: nothing for a mesh no one uses.
+/// `rna_Mesh_update_draw`. The original does nothing for a mesh without users, to spare importers the
+/// time; files have no count of them, and until the loader counts, all would be such.
 fn update_draw(r: &mut Rna, p: &PointerRna) -> Res<()> {
-    if mesh(r, p)?.id.us > 0 {
-        r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id);
-    }
+    r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id);
     Ok(())
 }
 
-/// The three updates of the selection modes of painting: which flags are cleared.
+/// The three updates of the selection modes of painting: which flags are cleared. The original also
+/// marks what it keeps on the GPU of the mesh; here whoever draws sees the notifier.
 fn clear_edit_flags(r: &mut Rna, p: &PointerRna, clear: i32, only_if_both: bool) -> Res<()> {
     let m: &mut Mesh = r.id_mut(p)?;
     let flag = i32::from(m.editflag);
@@ -437,14 +492,11 @@ static ELEMENTS: &[(&str, Func)] = &[
                 // Normalised to 0..1 in the layer: back to where the vertex is.
                 Some(at) => {
                     let orco: [f32; 3] = r.main()?.read(at.offset(index * 12))?;
-                    let (location, size) = texture_space_source(r, p)?;
-                    {
-                        let mut out = location;
-                        for ((o, c), s) in out.iter_mut().zip(orco).zip(size) {
-                            *o += c * s;
-                        }
-                        out
+                    let (mut out, size) = texture_space_source(r, p)?;
+                    for ((o, c), s) in out.iter_mut().zip(orco).zip(size) {
+                        *o += c * s;
                     }
+                    out
                 }
                 None => r.main()?.read(p.dna()?)?,
             };

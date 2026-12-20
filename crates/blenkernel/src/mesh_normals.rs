@@ -160,7 +160,8 @@ fn gather_to_verts(mesh: &Mesh<'_>, normal_of: impl Fn(usize, usize) -> Float3 +
 
 /// `mix_normals_corner_to_vert`: vertex normals from given corner normals, weighted as
 /// [`vert_normals`].
-fn mix_normals_corner_to_vert(mesh: &Mesh<'_>, corner_normals: &[[f32; 3]]) -> Vec<[f32; 3]> {
+#[must_use]
+pub fn mix_normals_corner_to_vert(mesh: &Mesh<'_>, corner_normals: &[[f32; 3]]) -> Vec<[f32; 3]> {
     gather_to_verts(mesh, |_, corner| corner_normals.get(corner).copied().unwrap_or([0.0; 3]))
 }
 
