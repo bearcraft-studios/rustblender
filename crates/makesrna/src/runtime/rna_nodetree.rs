@@ -124,6 +124,120 @@ fn socket_type_label(type_: i32) -> &'static str {
     }
 }
 
+/// The `label_fn` of the sockets that have one in their node's declaration.
+fn declared_label(r: &Rna, node: &PointerRna, socket: &bNodeSocket) -> Res<Option<&'static str>> {
+    use consts::*;
+    let n: &bNode = r.dna(node)?;
+    let (kind, identifier) = (str_of(&n.idname), str_of(&socket.identifier));
+    let storage = || {
+        let at = node.dna()?.offset(offset_of!(bNode, storage));
+        r.main()?.follow(at)?.ok_or(RnaError::NoData)
+    };
+    let (operation, input) = (i32::from(n.custom1), i32::from(socket.in_out) == SOCK_IN);
+    Ok(Some(match (&*kind, &*identifier) {
+        ("ShaderNodeMath", "Value") if input => match operation {
+            NODE_MATH_POWER => "Base",
+            NODE_MATH_DEGREES => "Radians",
+            NODE_MATH_RADIANS => "Degrees",
+            _ => "Value",
+        },
+        ("ShaderNodeMath", "Value_001") => match operation {
+            NODE_MATH_WRAP => "Max",
+            NODE_MATH_MULTIPLY_ADD => "Multiplier",
+            NODE_MATH_LESS_THAN | NODE_MATH_GREATER_THAN => "Threshold",
+            NODE_MATH_PINGPONG => "Scale",
+            NODE_MATH_SNAP => "Increment",
+            NODE_MATH_POWER => "Exponent",
+            NODE_MATH_LOGARITHM => "Base",
+            _ => "Value",
+        },
+        ("ShaderNodeMath", "Value_002") => match operation {
+            NODE_MATH_WRAP => "Min",
+            NODE_MATH_MULTIPLY_ADD => "Addend",
+            NODE_MATH_COMPARE => "Epsilon",
+            NODE_MATH_SMOOTH_MAX | NODE_MATH_SMOOTH_MIN => "Distance",
+            _ => "Value",
+        },
+        ("FunctionNodeIntegerMath", "Value") if input => {
+            if operation == NODE_INTEGER_MATH_POWER {
+                "Base"
+            } else {
+                "Value"
+            }
+        }
+        ("FunctionNodeIntegerMath", "Value_001") => match operation {
+            NODE_INTEGER_MATH_MULTIPLY_ADD => "Multiplier",
+            NODE_INTEGER_MATH_POWER => "Exponent",
+            _ => "Value",
+        },
+        ("FunctionNodeIntegerMath", "Value_002") => {
+            if operation == NODE_INTEGER_MATH_MULTIPLY_ADD {
+                "Addend"
+            } else {
+                "Value"
+            }
+        }
+        ("GeometryNodeMeshLine", "Offset") => {
+            let line: &dna::NodeGeometryMeshLine = r.main()?.dna(storage()?)?;
+            if i32::from(line.mode) == GEO_NODE_MESH_LINE_MODE_END_POINTS { "End Location" } else { "Offset" }
+        }
+        (
+            "ShaderNodeCombineColor"
+            | "ShaderNodeSeparateColor"
+            | "FunctionNodeCombineColor"
+            | "FunctionNodeSeparateColor",
+            color @ ("Red" | "Green" | "Blue"),
+        ) => {
+            let mode = i32::from(r.main()?.dna::<dna::NodeCombSepColor>(storage()?)?.mode);
+            match (color, mode) {
+                ("Red", NODE_COMBSEP_COLOR_HSL | NODE_COMBSEP_COLOR_HSV) => "Hue",
+                ("Red", _) => "Red",
+                ("Green", NODE_COMBSEP_COLOR_HSL | NODE_COMBSEP_COLOR_HSV) => "Saturation",
+                ("Green", _) => "Green",
+                (_, NODE_COMBSEP_COLOR_HSL) => "Lightness",
+                (_, NODE_COMBSEP_COLOR_HSV) => "Value",
+                _ => "Blue",
+            }
+        }
+        ("CompositorNodeCombineColor" | "CompositorNodeSeparateColor", color @ ("Red" | "Green" | "Blue")) => {
+            let mode = i32::from(r.main()?.dna::<dna::NodeCMPCombSepColor>(storage()?)?.mode);
+            match (color, mode) {
+                ("Red", CMP_NODE_COMBSEP_COLOR_HSV | CMP_NODE_COMBSEP_COLOR_HSL) => "Hue",
+                ("Red", CMP_NODE_COMBSEP_COLOR_YCC | CMP_NODE_COMBSEP_COLOR_YUV) => "Y",
+                ("Red", _) => "Red",
+                ("Green", CMP_NODE_COMBSEP_COLOR_HSV | CMP_NODE_COMBSEP_COLOR_HSL) => "Saturation",
+                ("Green", CMP_NODE_COMBSEP_COLOR_YCC) => "Cb",
+                ("Green", CMP_NODE_COMBSEP_COLOR_YUV) => "U",
+                ("Green", _) => "Green",
+                (_, CMP_NODE_COMBSEP_COLOR_HSV) => "Value",
+                (_, CMP_NODE_COMBSEP_COLOR_HSL) => "Lightness",
+                (_, CMP_NODE_COMBSEP_COLOR_YCC) => "Cr",
+                (_, CMP_NODE_COMBSEP_COLOR_YUV) => "V",
+                _ => "Blue",
+            }
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// `bke::node_socket_label`. A declared socket's own label doesn't count, only its declaration's. The
+/// nodes of textures are made from templates instead (but for groups), and a type that isn't there
+/// declares nothing.
+fn socket_label(r: &Rna, p: &PointerRna) -> Res<Vec<u8>> {
+    let socket: &bNodeSocket = r.dna(p)?;
+    let node = socket_node(r, p)?;
+    let kind = str_of(&r.dna::<bNode>(&node)?.idname);
+    let declared =
+        kind == "TextureNodeGroup" || !kind.starts_with("TextureNode") && NODE_KINDS.iter().any(|k| k.0 == kind);
+    if !declared {
+        return Ok(idname(if socket.label[0] != 0 { &socket.label } else { &socket.name }));
+    }
+    Ok(match declared_label(r, &node, socket)? {
+        Some(label) => label.into(),
+        None => idname(&socket.name),
+    })
+}
+
 /// What a node type was registered with: its legacy name and class.
 fn node_kind(r: &Rna, p: &PointerRna) -> Res<(&'static str, Option<i32>)> {
     let idname = str_of(&r.dna::<bNode>(p)?.idname);
@@ -265,16 +379,7 @@ static FUNCS: &[(&str, Func)] = &[
         "rna_NodeSocket_bl_label_get",
         Func::StringGet(|r, p| Ok(socket_type_label(i32::from(r.dna::<bNodeSocket>(p)?.r#type)).into())),
     ),
-    (
-        // `bke::node_socket_label` of a socket without a declaration: its label, or else its name.
-        // A declaration's own label function (`label_fn`) waits for the node declarations.
-        "rna_NodeSocket_label_get",
-        Func::StringGet(|r, p| {
-            let s: &bNodeSocket = r.dna(p)?;
-            let shown = if s.label[0] != 0 { str_of(&s.label) } else { str_of(&s.name) };
-            Ok(shown.as_bytes().to_vec())
-        }),
-    ),
+    ("rna_NodeSocket_label_get", Func::StringGet(socket_label)),
     ("rna_node_type_get", Func::StringGet(node_type)),
     ("rna_Node_color_tag_get", Func::EnumGet(node_color_tag)),
     // A node type's name and description are those of its struct.
