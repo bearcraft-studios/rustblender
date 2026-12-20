@@ -30,6 +30,7 @@ pub mod noise;
 pub mod offset_indices;
 pub mod path_utils;
 pub mod polyfill;
+pub mod polyfill_beautify;
 pub mod rand;
 pub mod stack;
 pub mod string_utils;
