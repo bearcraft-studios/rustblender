@@ -28,6 +28,9 @@ fn main() -> std::io::Result<()> {
     for folder in ["startup", "modules"] {
         collect(&root.join(folder), "", &mut all);
     }
+    // The default key configuration's items, imported as `blender_default` (Blender's
+    // `Blender.py` puts this folder on the module path).
+    collect(&root.join("presets/keyconfig/keymap_data"), "", &mut all);
     all.sort();
     let mut text = String::from("&[\n");
     for (module, package, path) in all {

@@ -1,0 +1,3338 @@
+{
+"keymaps": {
+"all": [
+[
+"Window",
+"EMPTY",
+"WINDOW",
+0,
+33
+],
+[
+"Generic Gizmo",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"Generic Gizmo Maybe Drag",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"Generic Gizmo Tweak Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+12
+],
+[
+"View3D Gesture Circle",
+"EMPTY",
+"WINDOW",
+1,
+14
+],
+[
+"Gesture Box",
+"EMPTY",
+"WINDOW",
+1,
+10
+],
+[
+"Gesture Zoom Border",
+"EMPTY",
+"WINDOW",
+1,
+6
+],
+[
+"Gesture Straight Line",
+"EMPTY",
+"WINDOW",
+1,
+7
+],
+[
+"Gesture Lasso",
+"EMPTY",
+"WINDOW",
+1,
+1
+],
+[
+"Gesture Polyline",
+"EMPTY",
+"WINDOW",
+1,
+6
+],
+[
+"Screen Editing",
+"EMPTY",
+"WINDOW",
+0,
+14
+],
+[
+"Screen",
+"EMPTY",
+"WINDOW",
+0,
+26
+],
+[
+"Frames",
+"EMPTY",
+"WINDOW",
+0,
+17
+],
+[
+"Standard Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+8
+],
+[
+"Animation",
+"EMPTY",
+"WINDOW",
+0,
+5
+],
+[
+"Animation Channels",
+"EMPTY",
+"WINDOW",
+0,
+37
+],
+[
+"Grease Pencil",
+"EMPTY",
+"WINDOW",
+0,
+5
+],
+[
+"Grease Pencil Selection",
+"EMPTY",
+"WINDOW",
+0,
+10
+],
+[
+"Grease Pencil Edit Mode",
+"EMPTY",
+"WINDOW",
+0,
+57
+],
+[
+"Grease Pencil Draw Mode",
+"EMPTY",
+"WINDOW",
+0,
+40
+],
+[
+"Grease Pencil Sculpt Mode",
+"EMPTY",
+"WINDOW",
+0,
+27
+],
+[
+"Grease Pencil Weight Paint",
+"EMPTY",
+"WINDOW",
+0,
+26
+],
+[
+"Grease Pencil Vertex Paint",
+"EMPTY",
+"WINDOW",
+0,
+22
+],
+[
+"Grease Pencil Brush Stroke",
+"EMPTY",
+"WINDOW",
+0,
+6
+],
+[
+"Grease Pencil Fill Tool",
+"EMPTY",
+"WINDOW",
+0,
+3
+],
+[
+"Primitive Tool Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+14
+],
+[
+"Fill Tool Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+14
+],
+[
+"Interpolate Tool Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+7
+],
+[
+"Pen Tool Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+3
+],
+[
+"Object Non-modal",
+"EMPTY",
+"WINDOW",
+0,
+3
+],
+[
+"Object Mode",
+"EMPTY",
+"WINDOW",
+0,
+59
+],
+[
+"Transform Axis Target Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+9
+],
+[
+"Lattice",
+"EMPTY",
+"WINDOW",
+0,
+21
+],
+[
+"Mesh",
+"EMPTY",
+"WINDOW",
+0,
+93
+],
+[
+"Knife Tool Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+25
+],
+[
+"Custom Normals Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+14
+],
+[
+"Bevel Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+30
+],
+[
+"UV Editor",
+"EMPTY",
+"WINDOW",
+0,
+88
+],
+[
+"Font",
+"EMPTY",
+"WINDOW",
+0,
+49
+],
+[
+"Curve",
+"EMPTY",
+"WINDOW",
+0,
+45
+],
+[
+"Curve Pen Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+5
+],
+[
+"Curves",
+"EMPTY",
+"WINDOW",
+0,
+34
+],
+[
+"Point Cloud",
+"EMPTY",
+"WINDOW",
+0,
+18
+],
+[
+"Armature",
+"EMPTY",
+"WINDOW",
+0,
+52
+],
+[
+"Pose",
+"EMPTY",
+"WINDOW",
+0,
+53
+],
+[
+"Particle",
+"EMPTY",
+"WINDOW",
+0,
+30
+],
+[
+"Metaball",
+"EMPTY",
+"WINDOW",
+0,
+22
+],
+[
+"Paint Curve",
+"EMPTY",
+"WINDOW",
+0,
+15
+],
+[
+"Sculpt",
+"EMPTY",
+"WINDOW",
+0,
+67
+],
+[
+"Vertex Paint",
+"EMPTY",
+"WINDOW",
+0,
+27
+],
+[
+"Weight Paint",
+"EMPTY",
+"WINDOW",
+0,
+26
+],
+[
+"Paint Vertex Selection (Weight, Vertex)",
+"EMPTY",
+"WINDOW",
+0,
+16
+],
+[
+"Image Paint",
+"EMPTY",
+"WINDOW",
+0,
+26
+],
+[
+"Paint Face Mask (Weight, Vertex, Texture)",
+"EMPTY",
+"WINDOW",
+0,
+14
+],
+[
+"Paint Stroke Modal",
+"EMPTY",
+"WINDOW",
+1,
+1
+],
+[
+"Sculpt Curves",
+"EMPTY",
+"WINDOW",
+0,
+16
+],
+[
+"Sculpt Expand Modal",
+"EMPTY",
+"WINDOW",
+1,
+25
+],
+[
+"Mask Editing",
+"EMPTY",
+"WINDOW",
+0,
+48
+],
+[
+"Markers",
+"EMPTY",
+"WINDOW",
+0,
+25
+],
+[
+"Mesh Filter Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+6
+],
+[
+"View2D",
+"EMPTY",
+"WINDOW",
+0,
+25
+],
+[
+"User Interface",
+"EMPTY",
+"WINDOW",
+0,
+39
+],
+[
+"Eyedropper Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+7
+],
+[
+"Eyedropper ColorRamp PointSampling Map",
+"EMPTY",
+"WINDOW",
+1,
+7
+],
+[
+"Transform Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+60
+],
+[
+"Outliner",
+"OUTLINER",
+"WINDOW",
+0,
+104
+],
+[
+"3D View Generic",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View",
+"VIEW_3D",
+"WINDOW",
+0,
+116
+],
+[
+"View3D Fly Modal",
+"EMPTY",
+"WINDOW",
+1,
+39
+],
+[
+"View3D Walk Modal",
+"EMPTY",
+"WINDOW",
+1,
+50
+],
+[
+"View3D Rotate Modal",
+"EMPTY",
+"WINDOW",
+1,
+5
+],
+[
+"View3D Move Modal",
+"EMPTY",
+"WINDOW",
+1,
+1
+],
+[
+"View3D Zoom Modal",
+"EMPTY",
+"WINDOW",
+1,
+1
+],
+[
+"View3D Dolly Modal",
+"EMPTY",
+"WINDOW",
+1,
+1
+],
+[
+"View3D Placement Modal",
+"EMPTY",
+"WINDOW",
+1,
+12
+],
+[
+"View3D VR Location Scouting Capture Review Modal",
+"EMPTY",
+"WINDOW",
+1,
+6
+],
+[
+"Graph Editor Generic",
+"GRAPH_EDITOR",
+"WINDOW",
+0,
+10
+],
+[
+"Graph Editor",
+"GRAPH_EDITOR",
+"WINDOW",
+0,
+71
+],
+[
+"Image Generic",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+11
+],
+[
+"Image",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+51
+],
+[
+"Node Generic",
+"NODE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Node Editor",
+"NODE_EDITOR",
+"WINDOW",
+0,
+108
+],
+[
+"Node Link Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+6
+],
+[
+"Node Resize Modal Map",
+"EMPTY",
+"WINDOW",
+1,
+7
+],
+[
+"Property Editor",
+"PROPERTIES",
+"WINDOW",
+0,
+26
+],
+[
+"Info",
+"INFO",
+"WINDOW",
+0,
+14
+],
+[
+"File Browser",
+"FILE_BROWSER",
+"WINDOW",
+0,
+41
+],
+[
+"File Browser Main",
+"FILE_BROWSER",
+"WINDOW",
+0,
+33
+],
+[
+"File Browser Buttons",
+"FILE_BROWSER",
+"WINDOW",
+0,
+6
+],
+[
+"Dopesheet Generic",
+"DOPESHEET_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Dopesheet",
+"DOPESHEET_EDITOR",
+"WINDOW",
+0,
+68
+],
+[
+"NLA Generic",
+"NLA_EDITOR",
+"WINDOW",
+0,
+6
+],
+[
+"NLA Tracks",
+"NLA_EDITOR",
+"WINDOW",
+0,
+8
+],
+[
+"NLA Editor",
+"NLA_EDITOR",
+"WINDOW",
+0,
+49
+],
+[
+"Text Generic",
+"TEXT_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Text",
+"TEXT_EDITOR",
+"WINDOW",
+0,
+71
+],
+[
+"Video Sequence Editor",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+7
+],
+[
+"Sequencer",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+99
+],
+[
+"Preview",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+89
+],
+[
+"Sequencer Channels",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Slip Modal",
+"EMPTY",
+"WINDOW",
+1,
+12
+],
+[
+"Console",
+"CONSOLE",
+"WINDOW",
+0,
+40
+],
+[
+"Preferences",
+"PREFERENCES",
+"WINDOW",
+0,
+2
+],
+[
+"Clip",
+"CLIP_EDITOR",
+"WINDOW",
+0,
+14
+],
+[
+"Clip Editor",
+"CLIP_EDITOR",
+"WINDOW",
+0,
+76
+],
+[
+"Clip Graph Editor",
+"CLIP_EDITOR",
+"WINDOW",
+0,
+24
+],
+[
+"Clip Dopesheet Editor",
+"CLIP_EDITOR",
+"WINDOW",
+0,
+4
+],
+[
+"Spreadsheet Generic",
+"SPREADSHEET",
+"WINDOW",
+0,
+5
+],
+[
+"Region Context Menu",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"View2D Buttons List",
+"EMPTY",
+"WINDOW",
+0,
+14
+],
+[
+"Preferences_nav",
+"PREFERENCES",
+"UI",
+0,
+2
+],
+[
+"Time Scrub",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"Clip Time Scrub",
+"CLIP_EDITOR",
+"PREVIEW",
+0,
+1
+],
+[
+"Generic Gizmo Drag",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"Generic Gizmo Click Drag",
+"EMPTY",
+"WINDOW",
+0,
+2
+],
+[
+"Generic Gizmo Select",
+"EMPTY",
+"WINDOW",
+0,
+1
+],
+[
+"Toolbar Popup",
+"EMPTY",
+"TEMPORARY",
+0,
+5
+],
+[
+"Generic Tool: Annotate",
+"EMPTY",
+"WINDOW",
+0,
+2
+],
+[
+"Generic Tool: Annotate Line",
+"EMPTY",
+"WINDOW",
+0,
+2
+],
+[
+"Generic Tool: Annotate Polygon",
+"EMPTY",
+"WINDOW",
+0,
+2
+],
+[
+"Generic Tool: Annotate Eraser",
+"EMPTY",
+"WINDOW",
+0,
+2
+],
+[
+"Image Editor Tool: Sample",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Uv, Cursor",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Image Editor Tool: Uv, Tweak",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Tweak (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Box",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Box (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Circle",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Circle (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Lasso",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Select Lasso (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Uv, Rip Region",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Uv, Grab",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Image Editor Tool: Uv, Relax",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Image Editor Tool: Uv, Pinch",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Image Editor Tool: Uv, Move",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Uv, Rotate",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Uv, Scale",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Cursor",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Image Editor Tool: Mask, Tweak",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Tweak (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Box",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Box (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Circle",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Circle (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Lasso",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Select Lasso (fallback)",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Image Editor Tool: Mask, Move",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Rotate",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Scale",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Transform",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Circle",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Image Editor Tool: Mask, Box",
+"IMAGE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Node Tool: Tweak",
+"NODE_EDITOR",
+"WINDOW",
+0,
+9
+],
+[
+"Node Tool: Tweak (fallback)",
+"NODE_EDITOR",
+"WINDOW",
+0,
+9
+],
+[
+"Node Tool: Select Box",
+"NODE_EDITOR",
+"WINDOW",
+0,
+12
+],
+[
+"Node Tool: Select Box (fallback)",
+"NODE_EDITOR",
+"WINDOW",
+0,
+12
+],
+[
+"Node Tool: Select Lasso",
+"NODE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Node Tool: Select Lasso (fallback)",
+"NODE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Node Tool: Select Circle",
+"NODE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Node Tool: Select Circle (fallback)",
+"NODE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Node Tool: Links Cut",
+"NODE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Node Tool: Mute Links",
+"NODE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Node Tool: Add Reroute",
+"NODE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Cursor",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Edit Text, Select Text",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Tweak",
+"VIEW_3D",
+"WINDOW",
+0,
+9
+],
+[
+"3D View Tool: Tweak (fallback)",
+"VIEW_3D",
+"WINDOW",
+0,
+9
+],
+[
+"3D View Tool: Select Box",
+"VIEW_3D",
+"WINDOW",
+0,
+10
+],
+[
+"3D View Tool: Select Box (fallback)",
+"VIEW_3D",
+"WINDOW",
+0,
+10
+],
+[
+"3D View Tool: Select Circle",
+"VIEW_3D",
+"WINDOW",
+0,
+9
+],
+[
+"3D View Tool: Select Circle (fallback)",
+"VIEW_3D",
+"WINDOW",
+0,
+9
+],
+[
+"3D View Tool: Select Lasso",
+"VIEW_3D",
+"WINDOW",
+0,
+10
+],
+[
+"3D View Tool: Select Lasso (fallback)",
+"VIEW_3D",
+"WINDOW",
+0,
+10
+],
+[
+"3D View Tool: Transform",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Move",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Rotate",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Scale",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Shear",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Bend",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Measure",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Object, Add Primitive",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Breakdowner",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Push",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Relax",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Armature, Roll",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Armature, B-Bone Size",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Armature, Bone Envelope",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Armature, Extrude",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Armature, Extrude to Cursor",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Extrude Region",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Extrude Manifold",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Extrude Along Normals",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Extrude Individual",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Extrude to Cursor",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Inset Faces",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Bevel",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Loop Cut",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Offset Edge Loop Cut",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Knife",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Bisect",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Poly Build",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Edit Mesh, Spin",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Spin Duplicates",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Smooth",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Randomize",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Edge Slide",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Vertex Slide",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Shrink/Fatten",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Push/Pull",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, To Sphere",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Rip Region",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Mesh, Rip Edge",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Draw",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Curve Pen",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Edit Curve, Radius",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Tilt",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Randomize",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Extrude",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curve, Extrude to Cursor",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curves, Draw",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Curves, Pen",
+"VIEW_3D",
+"WINDOW",
+0,
+6
+],
+[
+"3D View Tool: Sculpt, Box Mask",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Lasso Mask",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Line Mask",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Polyline Mask",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Box Hide",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Sculpt, Lasso Hide",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Sculpt, Line Hide",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Sculpt, Polyline Hide",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Box Face Set",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Lasso Face Set",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Line Face Set",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Polyline Face Set",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Box Trim",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Lasso Trim",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Line Trim",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Polyline Trim",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Line Project",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Mesh Filter",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Cloth Filter",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Color Filter",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Sculpt, Mask by Color",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Sculpt, Face Set Edit",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Weight, Sample Weight",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Paint Weight, Sample Vertex Group",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Weight, Gradient",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Grease Pencil, Line",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Paint Grease Pencil, Polyline",
+"VIEW_3D",
+"WINDOW",
+0,
+2
+],
+[
+"3D View Tool: Paint Grease Pencil, Box",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Paint Grease Pencil, Circle",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Paint Grease Pencil, Arc",
+"VIEW_3D",
+"WINDOW",
+0,
+3
+],
+[
+"3D View Tool: Paint Grease Pencil, Curve",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Grease Pencil, Trim",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Grease Pencil, Interpolate",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Grease Pencil, Eyedropper",
+"VIEW_3D",
+"WINDOW",
+0,
+4
+],
+[
+"3D View Tool: Edit Grease Pencil, Gradient",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Edit Grease Pencil, Pen",
+"VIEW_3D",
+"WINDOW",
+0,
+6
+],
+[
+"3D View Tool: Edit Grease Pencil, Interpolate",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"3D View Tool: Paint Grease Pencil, Carver",
+"VIEW_3D",
+"WINDOW",
+0,
+1
+],
+[
+"Sequencer Tool: Select Box",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+8
+],
+[
+"Sequencer Tool: Select Box (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+8
+],
+[
+"Preview Tool: Tweak",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Preview Tool: Tweak (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Preview Tool: Select Box",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Preview Tool: Select Box (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+5
+],
+[
+"Sequencer Tool: Select Lasso",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Sequencer Tool: Select Lasso (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Preview Tool: Select Lasso",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Preview Tool: Select Lasso (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Preview Tool: Select Circle",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Preview Tool: Select Circle (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Sequencer Tool: Select Circle",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Sequencer Tool: Select Circle (fallback)",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+3
+],
+[
+"Sequencer Tool: Blade",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+7
+],
+[
+"Sequencer Tool: Slip",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Preview Tool: Cursor",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+2
+],
+[
+"Preview Tool: Sample",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Preview Tool: Move",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Preview Tool: Rotate",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+1
+],
+[
+"Preview Tool: Scale",
+"SEQUENCE_EDITOR",
+"WINDOW",
+0,
+1
+]
+],
+"items": {
+"3D View": [
+"view3d.cursor3d RIGHTMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"transform.translate RIGHTMOUSE CLICK_DRAG any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [cursor_transform=True, release_confirm=True]",
+"view3d.localview NUMPAD_SLASH PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.localview SLASH PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.localview MOUSESMARTZOOM ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.localview_remove_from NUMPAD_SLASH PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.localview_remove_from SLASH PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.rotate MOUSEROTATE ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.rotate MIDDLEMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.move MIDDLEMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.rotate TRACKPADPAN ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.move TRACKPADPAN ANY any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_pan WHEELLEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=PANLEFT]",
+"view3d.view_pan WHEELRIGHTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=PANRIGHT]",
+"view3d.zoom MIDDLEMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.dolly MIDDLEMOUSE PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_selected NUMPAD_PERIOD PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [use_all_regions=True]",
+"view3d.view_selected NUMPAD_PERIOD PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_selected BUTTON4MOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.smoothview TIMER1 ANY any1  kmNONE dirANY rep0 act1 []",
+"view3d.zoom TRACKPADZOOM ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.zoom TRACKPADPAN ANY any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.zoom NUMPAD_PLUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [delta=1]",
+"view3d.zoom NUMPAD_MINUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [delta=-1]",
+"view3d.zoom EQUAL PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [delta=1]",
+"view3d.zoom MINUS PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [delta=-1]",
+"view3d.zoom WHEELINMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [delta=1]",
+"view3d.zoom WHEELOUTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [delta=-1]",
+"view3d.dolly NUMPAD_PLUS PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [delta=1]",
+"view3d.dolly NUMPAD_MINUS PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [delta=-1]",
+"view3d.dolly EQUAL PRESS any0 s1c1a0o0h0 kmNONE dirANY rep1 act1 [delta=1]",
+"view3d.dolly MINUS PRESS any0 s1c1a0o0h0 kmNONE dirANY rep1 act1 [delta=-1]",
+"view3d.view_center_camera HOME PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_center_lock HOME PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_all HOME PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [center=False]",
+"view3d.view_all HOME PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [use_all_regions=True, center=False]",
+"view3d.view_all C PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [center=True]",
+"wm.call_menu_pie ACCENT_GRAVE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_view_pie]",
+"view3d.navigate ACCENT_GRAVE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_camera NUMPAD_0 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_axis NUMPAD_1 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=FRONT]",
+"view3d.view_axis NUMPAD_3 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=RIGHT]",
+"view3d.view_axis NUMPAD_7 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=TOP]",
+"view3d.view_axis NUMPAD_1 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [type=BACK]",
+"view3d.view_axis NUMPAD_3 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [type=LEFT]",
+"view3d.view_axis NUMPAD_7 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [type=BOTTOM]",
+"view3d.view_orbit NUMPAD_2 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [type=ORBITDOWN]",
+"view3d.view_orbit NUMPAD_4 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [type=ORBITLEFT]",
+"view3d.view_persportho NUMPAD_5 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_orbit NUMPAD_6 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [type=ORBITRIGHT]",
+"view3d.view_orbit NUMPAD_8 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [type=ORBITUP]",
+"view3d.view_pan NUMPAD_2 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [type=PANDOWN]",
+"view3d.view_pan NUMPAD_4 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [type=PANLEFT]",
+"view3d.view_pan NUMPAD_6 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [type=PANRIGHT]",
+"view3d.view_pan NUMPAD_8 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [type=PANUP]",
+"view3d.view_roll NUMPAD_4 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [type=LEFT]",
+"view3d.view_roll NUMPAD_6 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [type=RIGHT]",
+"view3d.view_orbit NUMPAD_9 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [angle=3.1415927410125732, type=ORBITRIGHT]",
+"view3d.view_axis NUMPAD_1 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=FRONT, align_active=True]",
+"view3d.view_axis NUMPAD_3 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=RIGHT, align_active=True]",
+"view3d.view_axis NUMPAD_7 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=TOP, align_active=True]",
+"view3d.view_axis NUMPAD_1 PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [type=BACK, align_active=True]",
+"view3d.view_axis NUMPAD_3 PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [type=LEFT, align_active=True]",
+"view3d.view_axis NUMPAD_7 PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [type=BOTTOM, align_active=True]",
+"view3d.view_axis MIDDLEMOUSE CLICK_DRAG any0 s0c0a1o0h0 kmNONE dirNORTH rep0 act1 [type=TOP, relative=True]",
+"view3d.view_axis MIDDLEMOUSE CLICK_DRAG any0 s0c0a1o0h0 kmNONE dirSOUTH rep0 act1 [type=BOTTOM, relative=True]",
+"view3d.view_axis MIDDLEMOUSE CLICK_DRAG any0 s0c0a1o0h0 kmNONE dirEAST rep0 act1 [type=RIGHT, relative=True]",
+"view3d.view_axis MIDDLEMOUSE CLICK_DRAG any0 s0c0a1o0h0 kmNONE dirWEST rep0 act1 [type=LEFT, relative=True]",
+"view3d.view_center_pick MIDDLEMOUSE CLICK any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.ndof_orbit_zoom NDOF_MOTION ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.ndof_orbit NDOF_MOTION ANY any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.ndof_pan NDOF_MOTION ANY any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.ndof_all NDOF_MOTION ANY any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_selected NDOF_BUTTON_FIT PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.view_roll NDOF_BUTTON_ROLL_CW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [angle=1.5707963705062866]",
+"view3d.view_roll NDOF_BUTTON_ROLL_CCW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [angle=-1.5707963705062866]",
+"view3d.view_axis NDOF_BUTTON_FRONT PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=FRONT]",
+"view3d.view_axis NDOF_BUTTON_BACK PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=BACK]",
+"view3d.view_axis NDOF_BUTTON_LEFT PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=LEFT]",
+"view3d.view_axis NDOF_BUTTON_RIGHT PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=RIGHT]",
+"view3d.view_axis NDOF_BUTTON_TOP PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=TOP]",
+"view3d.view_axis NDOF_BUTTON_BOTTOM PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [type=BOTTOM]",
+"view3d.view_axis NDOF_BUTTON_FRONT PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=FRONT, align_active=True]",
+"view3d.view_axis NDOF_BUTTON_RIGHT PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=RIGHT, align_active=True]",
+"view3d.view_axis NDOF_BUTTON_TOP PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=TOP, align_active=True]",
+"view3d.select LEFTMOUSE CLICK any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [deselect_all=True]",
+"view3d.select LEFTMOUSE CLICK any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [toggle=True]",
+"view3d.select LEFTMOUSE CLICK any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [center=True, object=True]",
+"view3d.select LEFTMOUSE CLICK any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [enumerate=True]",
+"view3d.select LEFTMOUSE CLICK any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [toggle=True, center=True]",
+"view3d.select LEFTMOUSE CLICK any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 [center=True, enumerate=True]",
+"view3d.select LEFTMOUSE CLICK any0 s1c0a1o0h0 kmNONE dirANY rep0 act1 [toggle=True, enumerate=True]",
+"view3d.select LEFTMOUSE CLICK any0 s1c1a1o0h0 kmNONE dirANY rep0 act1 [toggle=True, center=True, enumerate=True]",
+"view3d.select_box B PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.select_lasso RIGHTMOUSE CLICK_DRAG any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [mode=ADD]",
+"view3d.select_lasso RIGHTMOUSE CLICK_DRAG any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [mode=SUB]",
+"view3d.select_circle C PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.clip_border B PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.zoom_border B PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.render_border B PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.clear_render_border B PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.camera_to_view NUMPAD_0 PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.object_as_camera NUMPAD_0 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.copybuffer C PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view3d.pastebuffer V PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.context_toggle TAB PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=tool_settings.use_snap]",
+"wm.call_panel TAB PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_PT_snapping, keep_open=True]",
+"wm.call_menu_pie S PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_snap_pie]",
+"wm.context_toggle ACCENT_GRAVE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [data_path=space_data.show_gizmo]",
+"wm.call_menu_pie PERIOD PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_pivot_pie]",
+"wm.call_menu_pie COMMA PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_orientations_pie]",
+"wm.call_menu_pie Z PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_shading_pie]",
+"view3d.toggle_shading Z PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [type=WIREFRAME]",
+"view3d.toggle_xray Z PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"wm.context_toggle Z PRESS any0 s1c0a1o0h0 kmNONE dirANY rep0 act1 [data_path=space_data.overlay.show_overlays]",
+"wm.tool_set_by_id W PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=builtin.select_box, cycle=True]"
+],
+"3D View Generic": [
+"wm.context_toggle T PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=space_data.show_region_toolbar]",
+"wm.context_toggle N PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=space_data.show_region_ui]"
+],
+"Frames": [
+"screen.frame_offset LEFT_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [delta=-1]",
+"screen.frame_offset RIGHT_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [delta=1]",
+"screen.frame_jump RIGHT_ARROW PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [end=True]",
+"screen.frame_jump LEFT_ARROW PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [end=False]",
+"screen.time_jump RIGHT_ARROW PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [backward=False]",
+"screen.time_jump LEFT_ARROW PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 [backward=True]",
+"screen.keyframe_jump UP_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [next=False]",
+"screen.keyframe_jump DOWN_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [next=True]",
+"screen.keyframe_jump MEDIA_LAST PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [next=True]",
+"screen.keyframe_jump MEDIA_FIRST PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [next=False]",
+"screen.frame_offset WHEELDOWNMOUSE PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [delta=1]",
+"screen.frame_offset WHEELUPMOUSE PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [delta=-1]",
+"screen.animation_play SPACE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.animation_play SPACE PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [reverse=True]",
+"screen.animation_cancel ESC PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.animation_play MEDIA_PLAY PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.animation_cancel MEDIA_STOP PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"Object Mode": [
+"wm.call_menu_pie O PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_proportional_editing_falloff_pie]",
+"wm.context_toggle O PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=tool_settings.use_proportional_edit_objects]",
+"object.select_all A PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [action=SELECT]",
+"object.select_all A PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [action=DESELECT]",
+"object.select_all I PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [action=INVERT]",
+"object.select_all A DOUBLE_CLICK any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [action=DESELECT]",
+"object.select_more NUMPAD_PLUS PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"object.select_less NUMPAD_MINUS PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"object.select_linked L PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.select_grouped G PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.select_hierarchy LEFT_BRACKET PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=PARENT, extend=False]",
+"object.select_hierarchy LEFT_BRACKET PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [direction=PARENT, extend=True]",
+"object.select_hierarchy RIGHT_BRACKET PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=CHILD, extend=False]",
+"object.select_hierarchy RIGHT_BRACKET PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 [direction=CHILD, extend=True]",
+"object.parent_set P PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.parent_clear P PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"transform.translate G PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"transform.rotate R PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"transform.resize S PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"transform.translate LEFTMOUSE CLICK_DRAG any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"transform.mirror M PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.transform_axis_target T PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.location_clear G PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [clear_delta=False]",
+"object.rotation_clear R PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [clear_delta=False]",
+"object.scale_clear S PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [clear_delta=False]",
+"object.delete X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [use_global=False]",
+"object.delete X PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [use_global=True]",
+"object.delete DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [use_global=False, confirm=False]",
+"object.delete DEL PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [use_global=True, confirm=False]",
+"wm.call_menu A PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_add]",
+"wm.call_menu A PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_object_apply]",
+"wm.call_menu L PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_make_links]",
+"object.duplicate_move D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [OBJECT_OT_duplicate=<bpy_struct, OBJECT_OT_duplicate at 0x000001A473EFF658>, TRANSFORM_OT_translate=<bpy_struct, TRANSFORM_OT_translate at 0x000001A473EFF598>]",
+"object.duplicate_move_linked D PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [OBJECT_OT_duplicate=<bpy_struct, OBJECT_OT_duplicate at 0x000001A473EFF418>, TRANSFORM_OT_translate=<bpy_struct, TRANSFORM_OT_translate at 0x000001A473EFF358>]",
+"object.join J PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.context_toggle PERIOD PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [data_path=tool_settings.use_transform_data_origin]",
+"anim.keyframe_insert_menu K PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [always_prompt=True]",
+"anim.keyframe_delete_v3d I PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"anim.keying_set_active_set K PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"collection.create G PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"collection.objects_remove G PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"collection.objects_remove_all G PRESS any0 s1c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"collection.objects_add_active G PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"collection.objects_remove_active G PRESS any0 s1c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"object.subdivision_set ZERO PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=0, relative=False, ensure_modifier=True]",
+"object.subdivision_set ONE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=1, relative=False, ensure_modifier=True]",
+"object.subdivision_set TWO PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=2, relative=False, ensure_modifier=True]",
+"object.subdivision_set THREE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=3, relative=False, ensure_modifier=True]",
+"object.subdivision_set FOUR PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=4, relative=False, ensure_modifier=True]",
+"object.subdivision_set FIVE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [level=5, relative=False, ensure_modifier=True]",
+"wm.call_menu M PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=OBJECT_MT_move_to_collection]",
+"wm.call_menu M PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [name=OBJECT_MT_link_to_collection]",
+"object.hide_view_clear H PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"object.hide_view_set H PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [unselected=False]",
+"object.hide_view_set H PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [unselected=True]",
+"object.hide_collection H PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.call_menu RIGHTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_object_context_menu]",
+"wm.call_menu APP PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=VIEW3D_MT_object_context_menu]",
+"anim.keyframe_insert I PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"Object Non-modal": [
+"object.transfer_mode Q PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"object.mode_set TAB PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [mode=EDIT, toggle=True]",
+"view3d.object_mode_pie_or_toggle TAB PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"Property Editor": [
+"buttons.context_menu RIGHTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.space_context_cycle WHEELUPMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [direction=PREV]",
+"screen.space_context_cycle WHEELDOWNMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [direction=NEXT]",
+"buttons.start_filter F PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"buttons.clear_filter F PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"object.modifier_set_active LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.modifier_remove X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"object.modifier_remove DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"object.modifier_copy D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.add_modifier_menu A PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"object.modifier_apply A PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"object.shaderfx_remove X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"object.shaderfx_remove DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"object.shaderfx_copy D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"constraint.delete X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"constraint.delete DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"constraint.copy D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"constraint.apply A PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [report=True]",
+"sequencer.strip_modifier_duplicate D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"sequencer.add_strip_modifier_menu A PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"sequencer.strip_modifier_set_active LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"scene.set_active_compositor_effect LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"scene.remove_compositor_effect X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"scene.remove_compositor_effect DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"scene.duplicate_compositor_effect D PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"scene.add_compositor_effect_menu A PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"Screen": [
+"screen.animation_step TIMER0 ANY any1  kmNONE dirANY rep0 act1 []",
+"screen.region_blend TIMERREGION ANY any1  kmNONE dirANY rep0 act1 []",
+"screen.space_context_cycle TAB PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [direction=NEXT]",
+"screen.space_context_cycle TAB PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [direction=PREV]",
+"screen.workspace_cycle PAGE_DOWN PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [direction=NEXT]",
+"screen.workspace_cycle PAGE_UP PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [direction=PREV]",
+"screen.region_quadview Q PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"screen.repeat_last R PRESS any0 s1c0a0o0h0 kmNONE dirANY rep1 act1 []",
+"file.execute RET PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"file.execute NUMPAD_ENTER PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"file.cancel ESC PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"asset.catalog_undo Z PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"asset.catalog_redo Z PRESS any0 s1c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"ed.undo Z PRESS any0 s0c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"ed.redo Z PRESS any0 s1c1a0o0h0 kmNONE dirANY rep1 act1 []",
+"render.render F12 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [use_viewport=True]",
+"render.render F12 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [animation=True, use_viewport=True]",
+"render.render F12 PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [use_viewport=True, use_sequencer_scene=True]",
+"render.render F12 PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 [animation=True, use_viewport=True, use_sequencer_scene=True]",
+"render.view_cancel ESC PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"render.view_show F11 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"render.play_rendered_anim F11 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.screen_full_area SPACE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.screen_full_area SPACE PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 [use_hide_panels=True]",
+"screen.redo_last F9 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.userpref_show COMMA PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"Screen Editing": [
+"screen.actionzone LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [modifier=0]",
+"screen.actionzone LEFTMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [modifier=1]",
+"screen.actionzone LEFTMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [modifier=2]",
+"screen.area_split ACTIONZONE_AREA ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.area_join ACTIONZONE_AREA ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.area_dupli ACTIONZONE_AREA ANY any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.area_swap ACTIONZONE_AREA ANY any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.region_scale ACTIONZONE_REGION ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.quadview_size ACTIONZONE_REGION_QUAD ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.screen_full_area ACTIONZONE_FULLSCREEN ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [use_hide_panels=True]",
+"screen.area_move LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.area_move LEFTMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [snap=True]",
+"screen.area_move LEFTMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"screen.area_options RIGHTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"User Interface": [
+"ui.eyedropper_color E PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.eyedropper_colorramp E PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.eyedropper_colorramp_point E PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"ui.eyedropper_id E PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.eyedropper_depth E PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.eyedropper_bone E PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.copy_data_path_button C PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.copy_data_path_button C PRESS any0 s1c1a1o0h0 kmNONE dirANY rep0 act1 [full_path=True]",
+"anim.keyframe_insert_button I PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [all=True]",
+"anim.keyframe_delete_button I PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 [all=True]",
+"anim.keyframe_clear_button I PRESS any0 s1c0a1o0h0 kmNONE dirANY rep0 act1 [all=True]",
+"anim.driver_button_add D PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"anim.driver_button_remove D PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 []",
+"anim.keyingset_button_add K PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"anim.keyingset_button_remove K PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"ui.reset_default_button BACK_SPACE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [all=True]",
+"ui.list_start_filter F PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_start_filter F PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_scroll WHEELUPMOUSE ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_scroll WHEELDOWNMOUSE ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_scroll TRACKPADPAN ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_select LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_select LEFTMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [extend=True]",
+"ui.view_item_select LEFTMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [range_select=True]",
+"ui.view_item_rename F2 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_delete X PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_delete DEL PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_navigate UP_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=UP]",
+"ui.view_item_navigate DOWN_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=DOWN]",
+"ui.view_item_navigate LEFT_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=LEFT]",
+"ui.view_item_navigate RIGHT_ARROW PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [direction=RIGHT]",
+"ui.view_item_focus NUMPAD_PERIOD PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_focus BUTTON4MOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.view_item_page_scroll PAGE_UP PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [scroll_direction=UP]",
+"ui.view_item_page_scroll PAGE_DOWN PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [scroll_direction=DOWN]",
+"ui.view_item_page_scroll HOME PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [scroll_direction=TOP]",
+"ui.view_item_page_scroll END PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [scroll_direction=BOTTOM]",
+"ui.region_start_filter F PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"ui.region_clear_filter F PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []"
+],
+"View2D": [
+"view2d.scroller_activate LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroller_activate MIDDLEMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.pan MIDDLEMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.pan MIDDLEMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.pan TRACKPADPAN ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_right WHEELDOWNMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_right WHEELRIGHTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_left WHEELUPMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_left WHEELLEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_down WHEELDOWNMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_up WHEELUPMOUSE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.ndof NDOF_MOTION ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom_out WHEELOUTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom_in WHEELINMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom_out NUMPAD_MINUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 []",
+"view2d.zoom_in NUMPAD_PLUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 []",
+"view2d.zoom TRACKPADPAN ANY any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.smoothview TIMER1 ANY any1  kmNONE dirANY rep0 act1 []",
+"view2d.scroll_down WHEELDOWNMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_up WHEELUPMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_right WHEELDOWNMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_left WHEELUPMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom MIDDLEMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom TRACKPADZOOM ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom_border B PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"View2D Buttons List": [
+"view2d.scroller_activate LEFTMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroller_activate MIDDLEMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.pan MIDDLEMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.pan TRACKPADPAN ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_down WHEELDOWNMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_up WHEELUPMOUSE PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.scroll_down PAGE_DOWN PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [page=True]",
+"view2d.scroll_up PAGE_UP PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 [page=True]",
+"view2d.zoom MIDDLEMOUSE PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom TRACKPADZOOM ANY any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom TRACKPADPAN ANY any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"view2d.zoom_out NUMPAD_MINUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 []",
+"view2d.zoom_in NUMPAD_PLUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep1 act1 []",
+"view2d.reset HOME PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []"
+],
+"View3D Dolly Modal": [
+"CANCEL RIGHTMOUSE PRESS any1  kmNONE dirANY rep0 act1 []"
+],
+"View3D Move Modal": [
+"CANCEL RIGHTMOUSE PRESS any1  kmNONE dirANY rep0 act1 []"
+],
+"View3D Rotate Modal": [
+"CANCEL RIGHTMOUSE PRESS any1  kmNONE dirANY rep0 act1 []",
+"AXIS_SNAP_ENABLE LEFT_ALT PRESS any1  kmNONE dirANY rep0 act1 []",
+"AXIS_SNAP_DISABLE LEFT_ALT RELEASE any1  kmNONE dirANY rep0 act1 []",
+"AXIS_SNAP_ENABLE RIGHT_ALT PRESS any1  kmNONE dirANY rep0 act1 []",
+"AXIS_SNAP_DISABLE RIGHT_ALT RELEASE any1  kmNONE dirANY rep0 act1 []"
+],
+"View3D Zoom Modal": [
+"CANCEL RIGHTMOUSE PRESS any1  kmNONE dirANY rep0 act1 []"
+],
+"Window": [
+"wm.call_menu N PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [name=TOPBAR_MT_file_new]",
+"wm.call_menu O PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [name=TOPBAR_MT_file_open_recent]",
+"wm.open_mainfile O PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.save_mainfile S PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 [show_save_modified_images_dialog=True]",
+"wm.save_as_mainfile S PRESS any0 s1c1a0o0h0 kmNONE dirANY rep0 act1 [show_save_modified_images_dialog=True]",
+"wm.save_mainfile S PRESS any0 s0c1a1o0h0 kmNONE dirANY rep0 act1 [incremental=True, show_save_modified_images_dialog=True]",
+"wm.quit_blender Q PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.call_menu Q PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=SCREEN_MT_user_menu]",
+"screen.space_type_set_or_cycle F1 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=FILE_BROWSER]",
+"screen.space_type_set_or_cycle F2 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=CLIP_EDITOR]",
+"screen.space_type_set_or_cycle F3 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=NODE_EDITOR]",
+"screen.space_type_set_or_cycle F4 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=CONSOLE]",
+"screen.space_type_set_or_cycle F5 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=VIEW_3D]",
+"screen.space_type_set_or_cycle F6 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=GRAPH_EDITOR]",
+"screen.space_type_set_or_cycle F7 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=PROPERTIES]",
+"screen.space_type_set_or_cycle F8 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=SEQUENCE_EDITOR]",
+"screen.space_type_set_or_cycle F9 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=OUTLINER]",
+"screen.space_type_set_or_cycle F10 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=IMAGE_EDITOR]",
+"screen.space_type_set_or_cycle F11 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=TEXT_EDITOR]",
+"screen.space_type_set_or_cycle F12 PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [space_type=DOPESHEET_EDITOR]",
+"wm.call_panel NDOF_BUTTON_MENU PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=USERPREF_PT_ndof_settings]",
+"wm.context_scale_float NDOF_BUTTON_PLUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=preferences.inputs.ndof_translation_sensitivity, value=1.100000023841858]",
+"wm.context_scale_float NDOF_BUTTON_MINUS PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=preferences.inputs.ndof_translation_sensitivity, value=0.9090909361839294]",
+"wm.context_scale_float NDOF_BUTTON_PLUS PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=preferences.inputs.ndof_translation_sensitivity, value=1.5]",
+"wm.context_scale_float NDOF_BUTTON_MINUS PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 [data_path=preferences.inputs.ndof_translation_sensitivity, value=0.6666666865348816]",
+"info.reports_display_update TIMER_REPORT ANY any1  kmNONE dirANY rep0 act1 []",
+"wm.doc_view_manual_ui_context F1 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.call_panel F2 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=TOPBAR_PT_name, keep_open=False]",
+"wm.batch_rename F2 PRESS any0 s0c1a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.search_menu F3 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 []",
+"wm.call_menu F4 PRESS any0 s0c0a0o0h0 kmNONE dirANY rep0 act1 [name=TOPBAR_MT_file_context_menu]",
+"wm.toolbar_fallback_pie W PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
+"wm.toolbar SPACE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []"
+]
+}
+},
+"views": {
+"dolly in": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.675756,
+0.243306,
+-0.355954
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+0.663705
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.445587
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.447166
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"lens": 50.0,
+"region": [
+1574,
+954
+],
+"start": {
+"is_orthographic_side_view": false,
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-0.010955
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.027461
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.347147
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_all": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 15.930359,
+"view_location": [
+3.679446,
+-2.960168,
+2.951931
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-5.110813
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+-1.764996
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-14.596493
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_all center": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 15.930359,
+"view_location": [
+3.679446,
+-2.960168,
+2.951931
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-5.110813
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+-1.764996
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-14.596493
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_axis BACK": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+-1.0,
+0.0,
+0.0,
+-0.020693
+],
+[
+0.0,
+0.0,
+1.0,
+-0.000669
+],
+[
+0.0,
+1.0,
+0.0,
+-18.342022
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.0,
+-0.0,
+0.707107,
+0.707107
+]
+},
+"view_axis BOTTOM": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+1.0,
+0.0,
+0.0,
+0.020693
+],
+[
+0.0,
+-1.0,
+0.0,
+-0.046025
+],
+[
+0.0,
+0.0,
+-1.0,
+-18.387379
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.0,
+1.0,
+-0.0,
+-0.0
+]
+},
+"view_axis FRONT": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+1.0,
+0.0,
+0.0,
+0.020693
+],
+[
+0.0,
+0.0,
+-1.0,
+0.000669
+],
+[
+0.0,
+1.0,
+0.0,
+-18.342022
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.707107,
+0.707107,
+-0.0,
+-0.0
+]
+},
+"view_axis LEFT": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+-0.0,
+0.0,
+-1.0,
+0.000669
+],
+[
+-1.0,
+-0.0,
+0.0,
+-0.020693
+],
+[
+0.0,
+1.0,
+-0.0,
+-18.342022
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.5,
+0.5,
+-0.5,
+-0.5
+]
+},
+"view_axis RIGHT": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+-0.0,
+0.0,
+1.0,
+-0.000669
+],
+[
+1.0,
+-0.0,
+0.0,
+0.020693
+],
+[
+0.0,
+1.0,
+-0.0,
+-18.342022
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.5,
+0.5,
+0.5,
+0.5
+]
+},
+"view_axis TOP": {
+"is_orthographic_side_view": true,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+1.0,
+0.0,
+0.0,
+0.020693
+],
+[
+0.0,
+1.0,
+0.0,
+0.046025
+],
+[
+0.0,
+0.0,
+1.0,
+-18.388718
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+1.0,
+-0.0,
+-0.0,
+-0.0
+]
+},
+"view_axis TOP align_active": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+1.0,
+0.0,
+0.0,
+0.020693
+],
+[
+0.0,
+1.0,
+0.0,
+0.046025
+],
+[
+0.0,
+0.0,
+1.0,
+-18.388718
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+1.0,
+-0.0,
+-0.0,
+-0.0
+]
+},
+"view_orbit ORBITDOWN": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.407374,
+-0.182182,
+0.894906,
+-0.000554
+],
+[
+0.913261,
+0.079916,
+-0.39946,
+0.022844
+],
+[
+0.001258,
+0.980012,
+0.198935,
+-18.34305
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.649273,
+0.53116,
+0.344096,
+0.421795
+]
+},
+"view_orbit ORBITLEFT": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.627017,
+-0.347264,
+0.697322,
+-0.003475
+],
+[
+0.779006,
+0.279511,
+-0.56127,
+0.029361
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.347147
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.766862,
+0.474797,
+0.22733,
+0.367169
+]
+},
+"view_orbit ORBITRIGHT": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.15351,
+-0.440495,
+0.884533,
+-0.01769
+],
+[
+0.988147,
+0.068432,
+-0.137413,
+0.02369
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.347147
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.645701,
+0.399781,
+0.34247,
+0.553136
+]
+},
+"view_orbit ORBITRIGHT 180": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+-0.40403,
+0.407774,
+-0.818828,
+0.010955
+],
+[
+-0.914746,
+-0.180108,
+0.361665,
+-0.027461
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.347147
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+-0.464123,
+-0.287358,
+0.441062,
+0.712376
+]
+},
+"view_orbit ORBITUP": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.401093,
+-0.605992,
+0.686949,
+-0.020051
+],
+[
+0.916035,
+0.267106,
+-0.299223,
+0.03145
+],
+[
+-0.002162,
+0.749285,
+0.662244,
+-18.35405
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.763289,
+0.343418,
+0.225704,
+0.498509
+]
+},
+"view_persportho": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-0.010955
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.027461
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-18.347147
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "ORTHO",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_roll LEFT": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.495803,
+-0.289309,
+0.818828,
+-0.003604
+],
+[
+0.836961,
+0.410725,
+-0.361665,
+0.036465
+],
+[
+-0.23168,
+0.864642,
+0.445779,
+-18.353346
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.766861,
+0.399781,
+0.34247,
+0.367169
+]
+},
+"view_selected": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 3.208129,
+"view_location": [
+0.0,
+0.0,
+0.0
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+0.0
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.0
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-3.208129
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"zoom in": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 15.323373,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-0.010955
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.027461
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-15.282472
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"zoom out": {
+"is_orthographic_side_view": false,
+"result": [
+"FINISHED"
+],
+"view_distance": 22.065659,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_matrix": [
+[
+0.40403,
+-0.407774,
+0.818828,
+-0.010955
+],
+[
+0.914746,
+0.180108,
+-0.361665,
+0.027461
+],
+[
+-0.0,
+0.895143,
+0.445779,
+-22.024757
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+}
+}
+}

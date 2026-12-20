@@ -191,7 +191,7 @@ pub fn install(py: &mut Interp, s: &Rc<Session>) {
     blender(py, s);
 }
 
-fn standard(py: &mut Interp) {
+pub(crate) fn standard(py: &mut Interp) {
     for (name, package) in [
         ("contextlib", false),
         ("typing", false),

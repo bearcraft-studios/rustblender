@@ -12,6 +12,7 @@ pub mod context;
 pub mod draw_tag;
 pub mod event;
 pub mod event_types;
+pub mod keymap;
 pub mod list;
 pub mod rct;
 pub mod read;

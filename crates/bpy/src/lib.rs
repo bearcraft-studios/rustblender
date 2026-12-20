@@ -11,6 +11,7 @@
 
 pub mod bundled;
 mod functions;
+pub mod keymaps;
 pub mod layout;
 mod modules;
 pub mod object;
