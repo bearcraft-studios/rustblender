@@ -18,6 +18,8 @@ pub mod hash;
 pub mod heap;
 pub mod heap_simple;
 pub mod index_mask;
+pub mod kdopbvh;
+pub mod kdtree;
 pub mod math_base;
 pub mod math_color;
 pub mod math_geom;

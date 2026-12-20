@@ -1,0 +1,575 @@
+# SPDX-FileCopyrightText: 2026 BlenderCraft authors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What Blender's own base library answers, as the oracle for ours.
+
+Run inside Blender, in the background:
+
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- math OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- trees OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- ngons OUT.blend
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- mesh FILE.blend OUT.json
+
+`math`: {"checks": {function: [[inputs...], [outputs...], ...]}}, every number one Blender's own
+float, written with nine digits (enough to get the same float back). An empty output is "no answer".
+The functions are named after the C functions mathutils calls.
+`trees`: queries of mathutils' kd-tree and BVH tree on made-up points and triangles.
+`ngons`: a file of meshes with awkward polygons, for `mesh`. Save it from a neutral folder, as the
+docstring of make_test_blends.py says: Blender writes folder names into its files.
+`mesh`: the normals and triangles of every mesh of a file, as the hexadecimal bytes of the arrays.
+"""
+
+import json
+import math
+import random
+import sys
+
+import bmesh
+import bpy
+import mathutils
+from mathutils import Color, Euler, Matrix, Quaternion, Vector, bvhtree, geometry, kdtree
+
+ORDERS = ["XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"]
+AXES = ["X", "Y", "Z", "-X", "-Y", "-Z"]
+
+
+def num(x):
+    """The shortest way to write a float of 32 bits (whole numbers as such)."""
+    x = float(x)
+    if math.isnan(x) or math.isinf(x):
+        return None
+    if x == int(x) and abs(x) < 1e7 and not (x == 0.0 and math.copysign(1.0, x) < 0.0):
+        return int(x)
+    return float("%.9g" % x)
+
+
+def flat(x):
+    if x is None:
+        return []
+    if isinstance(x, (bool, int, float)):
+        return [num(x)]
+    if isinstance(x, Matrix):
+        # By column, as the matrices are in memory.
+        return [num(v) for col in x.transposed() for v in col]
+    if isinstance(x, (Vector, Quaternion, Euler, Color)):
+        return [num(v) for v in x]
+    return [n for v in x for n in flat(v)]
+
+
+def single(x):
+    """`x` as a float of 32 bits."""
+    return Vector((x, 0.0))[0]
+
+
+class Checks:
+    def __init__(self):
+        self.checks = {}
+        self.rng = random.Random(530)
+
+    def add(self, name, inputs, output):
+        self.checks.setdefault(name, []).extend([flat(inputs), flat(output)])
+
+    # Inputs: nothing special, small, large, whole numbers, zeros.
+    def f(self):
+        kind = self.rng.random()
+        x = self.rng.uniform(-2.0, 2.0)
+        if kind < 0.1:
+            x = float(self.rng.randint(-2, 2))
+        elif kind < 0.15:
+            x *= 1e-4
+        elif kind < 0.2:
+            x *= 1e3
+        return single(x)
+
+    def v(self, n=3):
+        return Vector([self.f() for _ in range(n)])
+
+    def q(self):
+        q = Quaternion([self.rng.uniform(-1.0, 1.0) for _ in range(4)])
+        if self.rng.random() < 0.15:
+            q = Quaternion([(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1), (0.5, 0.5, 0.5, 0.5)][self.rng.randrange(4)])
+        return q.normalized()
+
+    def e(self, order="XYZ"):
+        r = self.rng
+        e = [r.uniform(-4.0, 4.0) for _ in range(3)]
+        if r.random() < 0.2:
+            e[1] = math.pi / 2 * r.choice([-1, 1])
+        return Euler(e, order)
+
+    def m4(self):
+        m = Matrix.LocRotScale(self.v(), self.q(), Vector([self.f() or 1.0 for _ in range(3)]))
+        if self.rng.random() < 0.3:
+            # Sheared too.
+            m = m @ Matrix.LocRotScale(None, self.q(), Vector((1.0, 0.5, 1.5)))
+        return m
+
+
+def math_checks():
+    c = Checks()
+    r = c.rng
+    for i in range(24):
+        a, b, p = c.v(), c.v(), c.v()
+        a2, b2, p2 = c.v(2), c.v(2), c.v(2)
+        t = single(r.random())
+        c.add("normalize_vn", a, a.normalized())
+        c.add("dot_vn_vn", [a, b], single(a.dot(b)))
+        c.add("cross_v3_v3v3", [a, b], a.cross(b))
+        c.add("interp_vn", [a, b, t], a.lerp(b, t))
+        c.add("ortho_v3_v3", a, a.orthogonal())
+        c.add("ortho_v2_v2", a2, a2.orthogonal())
+        if a2.length > 0 and b2.length > 0:
+            c.add("angle_signed_v2v2", [a2, b2], a2.angle_signed(b2))
+        if a.length > 0 and b.length > 0:
+            c.add("rotation_between_vecs_to_quat", [a, b], a.rotation_difference(b))
+            c.add("reflect_v3_v3v3", [a, b], a.reflect(b))
+        for track, up in [("X", "Y"), ("-Y", "Z"), ("Z", "X"), ("-Z", "Y"), ("Y", "X"), ("-X", "Z")][i % 2::2]:
+            c.add("vec_to_quat", [a, AXES.index(track), "XYZ".index(up)], a.to_track_quat(track, up))
+
+        q1, q2 = c.q(), c.q()
+        c.add("quat_to_mat3", q1, q1.to_matrix())
+        c.add("mul_qt_qtqt", [q1, q2], q1 @ q2)
+        c.add("mul_qt_v3", [q1, a], q1 @ a)
+        c.add("interp_qt_qtqt", [q1, q2, t], q1.slerp(q2, t))
+        c.add("rotation_between_quats_to_quat", [q1, q2], q1.rotation_difference(q2))
+        raw = Quaternion(c.v(4))
+        c.add("normalize_qt", raw, raw.normalized())
+        c.add("invert_qt", raw, raw.inverted())
+        c.add("quat_to_expmap", q1, q1.to_exponential_map())
+        for axis in "XYZ":
+            swing, twist = q1.to_swing_twist(axis)
+            c.add("quat_split_swing_and_twist", [q1, "XYZ".index(axis)], [twist, swing])
+        qc = q1.copy()
+        qc.make_compatible(q2)
+        c.add("quat_to_compatible_quat", [q1, q2], qc)
+
+        for k, order in enumerate(ORDERS):
+            e = c.e(order)
+            c.add("eulO_to_mat3", [list(e), k + 1], e.to_matrix())
+            c.add("eulO_to_quat", [list(e), k + 1], e.to_quaternion())
+            c.add("quat_to_eulO", [q1, k + 1], q1.to_euler(order))
+            old = c.e(order)
+            c.add("quat_to_compatible_eulO", [q1, list(old), k + 1], q1.to_euler(order, old))
+            e2 = e.copy()
+            e2.make_compatible(old)
+            c.add("compatible_eul", [list(e), list(old)], e2)
+            if i % 6 == k:
+                e3 = e.copy()
+                angle = c.f()
+                e3.rotate_axis("XYZ"[i % 3], angle)
+                c.add("rotate_eulO", [list(e), k + 1, i % 3, angle], e3)
+
+        m1, m2 = c.m4(), c.m4()
+        c.add("determinant_m4", m1, m1.determinant())
+        c.add("determinant_m3", m1.to_3x3(), m1.to_3x3().determinant())
+        c.add("invert_m4_adjoint", m1, m1.inverted(None))
+        c.add("adjoint_m4_m4", m1, m1.adjugated())
+        c.add("mat4_to_quat", m1, m1.to_quaternion())
+        c.add("mat4_to_size", m1, m1.to_scale())
+        loc, rot, size = m1.decompose()
+        c.add("mat4_decompose", m1, [loc, rot, size])
+        for k, order in enumerate(ORDERS):
+            c.add("mat4_to_eulO", [m1, k + 1], m1.to_euler(order))
+        c.add("interp_m4_m4m4", [m1, m2, t], m1.lerp(m2, t))
+
+        # Geometry.
+        tri = [c.v(), c.v(), c.v()]
+        tri2 = [c.v(2), c.v(2), c.v(2)]
+        quad2 = [Vector((-1, -1)), Vector((1, -1.2)), Vector((1.1, 1)), Vector((-0.9, 1.3))]
+        c.add("area_tri_v3", tri, geometry.area_tri(*tri))
+        c.add("volume_tetrahedron_v3", [tri, p], geometry.volume_tetrahedron(*tri, p))
+        c.add("normal_poly_v3", tri + [p], geometry.normal(*tri, p))
+        poly = [c.v() for _ in range(5)]
+        c.add("normal_poly_v3", poly, geometry.normal(*poly))
+        c.add("closest_on_tri_to_point_v3", [p, tri], geometry.closest_point_on_tri(p, *tri))
+        c.add("isect_point_tri_v3", [p, tri], geometry.intersect_point_tri(p, *tri))
+        c.add("isect_point_tri_v2", [p2, tri2], geometry.intersect_point_tri_2d(p2, *tri2))
+        c.add("isect_point_quad_v2", [p2, quad2], geometry.intersect_point_quad_2d(p2, *quad2))
+        c.add("closest_to_line_v3", [p, a, b], geometry.intersect_point_line(p, a, b))
+        c.add("closest_to_line_segment_v3", [p, a, b], geometry.intersect_point_line_segment(p, a, b))
+        hit = geometry.intersect_line_line(a, b, p, tri[0])
+        c.add("isect_line_line_v3", [a, b, p, tri[0]], hit)
+        c.add("isect_seg_seg_v2_point", [a2, b2, p2, tri2[0]], geometry.intersect_line_line_2d(a2, b2, p2, tri2[0]))
+        c.add("isect_line_plane_v3", [a, b, p, tri[0]], geometry.intersect_line_plane(a, b, p, tri[0]))
+        co, no = geometry.intersect_plane_plane(a, b, p, tri[0])
+        c.add("isect_plane_plane_v3", [a, b, p, tri[0]], [] if co is None else [co, no])
+        radius = abs(c.f()) + 0.1
+        c.add("isect_line_sphere_v3", [a, b, p * 0.3, radius], [x for x in geometry.intersect_line_sphere(a, b, p * 0.3, radius, False) if x])
+        c.add("isect_line_sphere_v2", [a2, b2, p2, radius], [x for x in geometry.intersect_line_sphere_2d(a2, b2, p2, radius, False) if x])
+        if b.length > 0:
+            c.add("dist_signed_to_plane_v3", [a, p, b], geometry.distance_point_to_plane(a, p, b))
+        c.add("isect_tri_tri_v2", [tri2, a2, b2, p2], geometry.intersect_tri_tri_2d(*tri2, a2, b2, p2))
+        tri3 = [c.v(), c.v(), c.v()]
+        c.add("transform_point_by_tri_v3", [p, tri, tri3], geometry.barycentric_transform(p, *tri, *tri3))
+        direction = (tri[0] + tri[1] + tri[2]) / 3 - p
+        c.add("isect_ray_tri", [tri, direction, p], geometry.intersect_ray_tri(*tri, direction, p, True))
+
+        col = Color([r.random() if i else 0.0 for _ in range(3)])
+        c.add("rgb_to_hsv", col, col.hsv)
+        col2 = Color((0, 0, 0))
+        hsv = Vector([r.random() for _ in range(3)])
+        col2.hsv = hsv
+        c.add("hsv_to_rgb", hsv, col2)
+
+    from bpy_extras.io_utils import axis_conversion
+    for fa in AXES:
+        for ua in AXES:
+            for fb in AXES[:3]:
+                for ub in AXES:
+                    if fa[-1] != ua[-1] and fb[-1] != ub[-1]:
+                        m = axis_conversion(fa, ua, fb, ub)
+                        c.add("mat3_from_axis_conversion", [AXES.index(x) for x in (fa, ua, fb, ub)], m)
+    function_nodes(c)
+    names = {}
+    for name in ["Bone.L", "Bone.R.001", "l_arm", "R-leg", "ArmLeft", "LEFTarm", "legright.004", "Bone", "L", "x.l.12",
+                 "left", "leftover", "upright", "Rightmost", "a.Left.b", "eyeLid.R", "BONE_RIGHT", "Left Right"]:
+        names[name] = [bpy.utils.flip_name(name), bpy.utils.flip_name(name, strip_digits=True)]
+    return {"checks": c.checks, "flip_side_name": names}
+
+
+def function_nodes(c):
+    """Functions only node trees reach: each is run on the points of a mesh."""
+    n = 24
+    me = bpy.data.meshes.new("points")
+    me.from_pydata([c.v() for _ in range(n)], [], [])
+    ob = bpy.data.objects.new("points", me)
+    bpy.context.scene.collection.objects.link(ob)
+    mats = [c.m4() for _ in range(n)]
+    mats2, points = [c.m4() for _ in range(n)], [c.v() for _ in range(n)]
+    for name, values in [("m", mats), ("m2", mats2)]:
+        attr = me.attributes.new(name, "FLOAT4X4", "POINT")
+        attr.data.foreach_set("value", [v for m in values for col in m.transposed() for v in col])
+    attr = me.attributes.new("v", "FLOAT_VECTOR", "POINT")
+    attr.data.foreach_set("vector", [x for p in points for x in p])
+    ids = [c.rng.randrange(-1000, 100000) for _ in range(n)]
+    attr = me.attributes.new("id", "INT", "POINT")
+    for a, i in zip(attr.data, ids):
+        a.value = i
+
+    def run(make, data_type):
+        tree = bpy.data.node_groups.new("t", "GeometryNodeTree")
+        tree.interface.new_socket("G", in_out="INPUT", socket_type="NodeSocketGeometry")
+        tree.interface.new_socket("G", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        nodes, links = tree.nodes, tree.links
+        gin, gout = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+        store = nodes.new("GeometryNodeStoreNamedAttribute")
+        store.data_type, store.domain = data_type, "POINT"
+        store.inputs["Name"].default_value = "out"
+        links.new(gin.outputs[0], store.inputs["Geometry"])
+        links.new(store.outputs[0], gout.inputs[0])
+
+        def named(name, kind):
+            node = nodes.new("GeometryNodeInputNamedAttribute")
+            node.data_type = kind
+            node.inputs["Name"].default_value = name
+            return next(s for s in node.outputs if s.enabled and s.name == "Attribute")
+
+        links.new(make(nodes, links, named), next(s for s in store.inputs if s.enabled and s.name == "Value"))
+        mod = ob.modifiers.new("n", "NODES")
+        mod.node_group = tree
+        dg = bpy.context.evaluated_depsgraph_get()
+        out = ob.evaluated_get(dg).data.attributes["out"].data
+        width = {"FLOAT4X4": 16, "FLOAT_VECTOR": 3, "FLOAT": 1}[data_type]
+        values = [0.0] * (n * width)
+        out.foreach_get("vector" if data_type == "FLOAT_VECTOR" else "value", values)
+        ob.modifiers.remove(mod)
+        return [values[i:i + width] for i in range(0, n * width, width)]
+
+    def invert(nodes, links, named):
+        node = nodes.new("FunctionNodeInvertMatrix")
+        links.new(named("m", "FLOAT4X4"), node.inputs[0])
+        return node.outputs[0]
+
+    for m, got in zip(mats, run(invert, "FLOAT4X4")):
+        c.add("invert_m4_m4", m, got)
+
+    def two(node_type, first, second):
+        def make(nodes, links, named):
+            node = nodes.new(node_type)
+            links.new(named(*first), node.inputs[0])
+            links.new(named(*second), node.inputs[1])
+            return node.outputs[0]
+        return make
+
+    m_attr, v_attr = ("m", "FLOAT4X4"), ("v", "FLOAT_VECTOR")
+    for m, m2, got in zip(mats, mats2, run(two("FunctionNodeMatrixMultiply", m_attr, ("m2", "FLOAT4X4")), "FLOAT4X4")):
+        c.add("mul_m4_m4m4", [m, m2], got)
+    for name, node_type in [("mul_m4_v3", "FunctionNodeTransformPoint"), ("mul_mat3_m4_v3", "FunctionNodeTransformDirection")]:
+        for m, p, got in zip(mats, points, run(two(node_type, v_attr, m_attr), "FLOAT_VECTOR")):
+            c.add(name, [m, p], got)
+
+    def random_value(kind, seed):
+        def make(nodes, links, named):
+            node = nodes.new("FunctionNodeRandomValue")
+            node.data_type = kind
+            links.new(named("id", "INT"), node.inputs["ID"])
+            node.inputs["Seed"].default_value = seed
+            for s in node.inputs:
+                if s.enabled and s.name == "Min":
+                    s.default_value = 0.0 if kind == "FLOAT" else (0.0, 0.0, 0.0)
+                if s.enabled and s.name == "Max":
+                    s.default_value = 1.0 if kind == "FLOAT" else (1.0, 1.0, 1.0)
+            return next(s for s in node.outputs if s.enabled)
+        return make
+
+    for seed in (0, 7, -3):
+        for i, got in zip(ids, run(random_value("FLOAT", seed), "FLOAT")):
+            c.add("hash_to_float", [seed, i], got)
+        for i, got in zip(ids, run(random_value("FLOAT_VECTOR", seed), "FLOAT_VECTOR")):
+            c.add("hash_to_float3", [seed, i], got)
+
+    def separate(which):
+        def make(nodes, links, named):
+            node = nodes.new("FunctionNodeSeparateTransform")
+            links.new(named("m", "FLOAT4X4"), node.inputs[0])
+            return node.outputs[which]
+        return make
+
+    for m, got in zip(mats, run(separate(2), "FLOAT_VECTOR")):
+        c.add("math::to_scale", m, got)
+
+    # `BLI_array_randomize`: which vertices "select random" picks for a seed and a ratio.
+    grid = bpy.data.meshes.new("grid")
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=15, y_segments=15, size=1.0)
+    bm.to_mesh(grid)
+    bm.free()
+    og = bpy.data.objects.new("grid", grid)
+    bpy.context.scene.collection.objects.link(og)
+    bpy.context.view_layer.objects.active = og
+    for seed in (0, 1, 42, 100000):
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_mode(type="VERT")
+        bpy.ops.mesh.select_all(action="DESELECT")
+        bpy.ops.mesh.select_random(ratio=0.5, seed=seed)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        c.add("array_randomize", [seed, 0.5, len(grid.vertices)], [v.select for v in grid.vertices])
+
+    # `BLI_rng_new_srandom`: random vertex weights, the seed made from the object's name.
+    group = og.vertex_groups.new(name="w")
+    group.add(range(len(grid.vertices)), 1.0, "REPLACE")
+    mod = og.modifiers.new("w", "VERTEX_WEIGHT_EDIT")
+    mod.vertex_group, mod.falloff_type = "w", "RANDOM"
+    for name in ("grid", "Alpha", "x.001"):
+        og.name = name
+        og.update_tag()
+        grid.update_tag()
+        ev = og.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        c.add("rng_srandom", list(name.encode()), [v.groups[0].weight for v in ev.vertices][:32])
+
+
+def tree_checks():
+    """Points and triangles come from a generator the test runs too: see `lcg` there."""
+    state = 1
+
+    def lcg(steps):
+        nonlocal state
+        state = (state * 1664525 + 1013904223) & 0xFFFFFFFF
+        return ((state >> 8) % steps) / steps
+
+    out = {"kdtree": [], "bvhtree": [], "overlap": []}
+    for count, steps in [(1, 64), (2, 64), (500, 8), (3000, 1 << 20), (5000, 32)]:
+        state = count
+        pts = [Vector([lcg(steps) for _ in range(3)]) for _ in range(count)]
+        tree = kdtree.KDTree(count)
+        for i, p in enumerate(pts):
+            tree.insert(p, i)
+        tree.balance()
+        queries = []
+        for _ in range(40):
+            q = Vector([lcg(97) for _ in range(3)])
+            _, index, dist = tree.find(q)
+            near = [[i, num(single(d))] for _, i, d in tree.find_n(q, 7)]
+            within = sorted([i, num(single(d))] for _, i, d in tree.find_range(q, 0.11))
+            queries.append({"nearest": [index, num(single(dist))], "n": near, "range": within})
+        out["kdtree"].append({"count": count, "steps": steps, "queries": queries})
+
+    def triangles(count, size):
+        co, tris = [], []
+        for i in range(count):
+            at = Vector([lcg(1 << 16) for _ in range(3)])
+            co += [at + Vector([lcg(1 << 16) * size for _ in range(3)]) for _ in range(3)]
+            tris.append((3 * i, 3 * i + 1, 3 * i + 2))
+        return co, tris
+
+    for count, size in [(1, 0.5), (10, 0.5), (700, 0.2), (4000, 0.06)]:
+        state = count
+        co, tris = triangles(count, size)
+        tree = bvhtree.BVHTree.FromPolygons(co, tris, all_triangles=True)
+        rays, nearest = [], []
+        for _ in range(60):
+            at = Vector([lcg(1009) for _ in range(3)])
+            to = Vector([lcg(1009) for _ in range(3)])
+            hit = tree.ray_cast(at - (to - at) * 2, to - at)
+            rays.append([] if hit[0] is None else [hit[2], flat([hit[0], hit[1], hit[3]])])
+            got = tree.find_nearest(at)
+            nearest.append([got[2], flat([got[0], got[1], got[3]])])
+        out["bvhtree"].append({"count": count, "size": size, "rays": rays, "nearest": nearest})
+        if count > 1:
+            co2, tris2 = triangles(count // 2, size)
+            other = bvhtree.BVHTree.FromPolygons(co2, tris2, all_triangles=True)
+            out["overlap"].append({"count": count, "size": size, "pairs": [list(p) for p in tree.overlap(other)],
+                                   "self": [list(p) for p in tree.overlap(tree)]})
+    return out
+
+
+def ngon_file(path):
+    """Polygons of every awkward kind: random stars, combs, spirals, with corners in line and corners
+    on one spot, lying flat and at an angle, and the two kinds of quads."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rng = random.Random(7)
+    verts, faces = [], []
+
+    def add(points, m):
+        start = len(verts)
+        verts.extend(m @ Vector((x, y, 0.0)) for x, y in points)
+        faces.append(list(range(start, start + len(points))))
+
+    for i in range(120):
+        m = Matrix.LocRotScale(Vector((rng.uniform(-5, 5), rng.uniform(-5, 5), rng.uniform(-5, 5))),
+                               Euler([rng.uniform(-4, 4) if i % 3 else 0.0 for _ in range(3)]), None)
+        n = rng.choice([3, 4, 5, 6, 7, 9, 12, 20, 33, 64])
+        kind = i % 6
+        if kind == 0:
+            pts = [(math.cos(k / n * math.tau) * rng.uniform(0.2, 1), math.sin(k / n * math.tau) * rng.uniform(0.2, 1))
+                   for k in range(n)]
+        elif kind == 1:
+            pts = [(math.cos(k / n * math.tau), math.sin(k / n * math.tau)) for k in range(n)]
+        elif kind == 2:
+            teeth = max(2, n // 4)
+            pts = [(k * 0.5, 1.0 if k % 2 else 0.1) for k in range(teeth * 2)] + [(teeth, -0.5), (0.0, -0.5)]
+        elif kind == 3:
+            turns = [(math.cos(k * 0.6) * (0.2 + k * 0.1), math.sin(k * 0.6) * (0.2 + k * 0.1)) for k in range(n)]
+            inner = [(x * 0.8, y * 0.8) for x, y in reversed(turns)]
+            pts = turns + inner
+        elif kind == 4:
+            pts = [(k * 0.25, 0.0) for k in range(n)] + [(n * 0.25 - 0.25, 1.0), (0.0, 1.0)]
+        else:
+            pts = [(rng.randint(-2, 2) * 0.5, rng.randint(-2, 2) * 0.5) for _ in range(n)]
+        add(pts, m)
+    me = bpy.data.meshes.new("ngons")
+    me.from_pydata(verts, [], faces)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("ngons", me))
+
+    # Subdivided bumpy shapes: vertices of one face far apart in memory.
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1.0)
+    for v in bm.verts:
+        v.co *= 1.0 + 0.2 * math.sin(v.co.x * 7) * math.cos(v.co.y * 5)
+    me = bpy.data.meshes.new("bumpy")
+    bm.to_mesh(me)
+    bm.free()
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("bumpy", me))
+
+    # Enough faces for Blender to make the edges on many threads, the vertices in no order.
+    n = 34
+    order = list(range((n + 1) * (n + 1)))
+    rng.shuffle(order)
+    verts = [None] * len(order)
+    for i, at in enumerate(order):
+        x, y = i % (n + 1), i // (n + 1)
+        verts[at] = (x * 0.1, y * 0.1, round(math.sin(x * 0.5) * math.cos(y * 0.3), 3))
+    faces = [[order[k] for k in (i + i // n, i + i // n + 1, i + i // n + n + 2, i + i // n + n + 1)] for i in range(n * n)]
+    rng.shuffle(faces)
+    me = bpy.data.meshes.new("shuffled")
+    me.from_pydata(verts, [], faces)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("shuffled", me))
+
+    # Loose vertices, faces back to back, wire.
+    me = bpy.data.meshes.new("odd")
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0.2), (0, 1, 0), (3, 4, 12), (0, 0, 0)], [(0, 4)],
+                   [(0, 1, 2, 3), (3, 2, 1, 0)])
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("odd", me))
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
+
+
+DOMAINS = ["POINT", "EDGE", "FACE", "CORNER"]
+
+
+def domain_checks(me):
+    """Attribute values stored on one domain and read on another, by a node tree. What is stored is
+    made from the element's number; the test makes the same."""
+    ob = next(o for o in bpy.data.objects if o.data == me)
+    sizes = [len(me.vertices), len(me.edges), len(me.polygons), len(me.loops)]
+    kinds = {
+        "FLOAT_VECTOR": ("vector", 3, lambda i: ((i * 7) % 11 / 3, i * 0.37, -i)),
+        "INT": ("value", 1, lambda i: ((i * i) % 17 - 5,)),
+        "BOOLEAN": ("value", 1, lambda i: ((i * 5) % 7 < 4,)),
+    }
+    for domain, size in zip(DOMAINS, sizes):
+        for kind, (prop, _, value) in kinds.items():
+            attr = me.attributes.new(f"{kind}_{domain}", kind, domain)
+            attr.data.foreach_set(prop, [x for i in range(size) for x in value(i)])
+    out = {}
+    for kind, (prop, width, _) in kinds.items():
+        for source in DOMAINS:
+            for target, size in zip(DOMAINS, sizes):
+                if source == target:
+                    continue
+                tree = bpy.data.node_groups.new("t", "GeometryNodeTree")
+                tree.interface.new_socket("G", in_out="INPUT", socket_type="NodeSocketGeometry")
+                tree.interface.new_socket("G", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+                nodes, links = tree.nodes, tree.links
+                gin, gout = nodes.new("NodeGroupInput"), nodes.new("NodeGroupOutput")
+                store = nodes.new("GeometryNodeStoreNamedAttribute")
+                store.data_type, store.domain = kind, target
+                store.inputs["Name"].default_value = "out"
+                node = nodes.new("GeometryNodeInputNamedAttribute")
+                node.data_type = kind
+                node.inputs["Name"].default_value = f"{kind}_{source}"
+                links.new(gin.outputs[0], store.inputs["Geometry"])
+                links.new(store.outputs[0], gout.inputs[0])
+                links.new(next(s for s in node.outputs if s.enabled and s.name == "Attribute"),
+                          next(s for s in store.inputs if s.enabled and s.name == "Value"))
+                mod = ob.modifiers.new("n", "NODES")
+                mod.node_group = tree
+                data = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.attributes["out"].data
+                values = [0] * (size * width)
+                data.foreach_get(prop, values)
+                ob.modifiers.remove(mod)
+                out[f"{kind} {source} {target}"] = [num(v) if kind != "BOOLEAN" else int(v) for v in values]
+    return out
+
+
+def mesh_checks(path):
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    out = {}
+    for me in list(bpy.data.meshes):
+        def array(items, name, width, kind="f"):
+            import array as arrays
+            a = arrays.array(kind, [0]) * (len(items) * width)
+            items.foreach_get(name, a)
+            return a.tobytes().hex()
+
+        # "BEAUTY" triangles, through the same code as the Triangulate modifier.
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.faces.ensure_lookup_table()
+        origin = {v.index: v.index for v in bm.verts}
+        beauty = []
+        for face in [f for f in bm.faces if len(f.verts) > 4]:
+            index = face.index
+            made = bmesh.ops.triangulate(bm, faces=[face], quad_method="FIXED", ngon_method="BEAUTY")
+            beauty.append([index, [[origin[v.index] for v in f.verts] for f in made["faces"]]])
+        bm.free()
+        out[me.name] = {
+            "face_normals": array(me.polygon_normals, "vector", 3),
+            "vert_normals": array(me.vertex_normals, "vector", 3),
+            "corner_normals": array(me.corner_normals, "vector", 3),
+            "corner_tris": array(me.loop_triangles, "loops", 3, "i"),
+            "beauty": beauty if me.name == "ngons" else [],
+        }
+        if me.name in ("bumpy", "odd"):
+            out[me.name]["domains"] = domain_checks(me)
+    return {"meshes": out}
+
+
+argv = sys.argv[sys.argv.index("--") + 1:]
+if argv[0] == "ngons":
+    ngon_file(argv[1])
+else:
+    result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1])}[argv[0]]()
+    result["blender_version"] = list(bpy.app.version)
+    with open(argv[-1], "w", encoding="utf-8", newline="\n") as f:
+        json.dump(result, f, separators=(",", ":"), sort_keys=True)
+        f.write("\n")
