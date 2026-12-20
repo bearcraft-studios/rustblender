@@ -32,6 +32,7 @@ pub mod mod_mirror;
 pub mod mod_simpledeform;
 pub mod mod_smooth;
 pub mod mod_solidify;
+pub mod mod_subsurf;
 pub mod mod_triangulate;
 pub mod mod_uvwarp;
 pub mod mod_warp;
@@ -39,5 +40,6 @@ pub mod mod_wave;
 pub mod mod_weld;
 pub mod mod_wireframe;
 pub mod modifier;
+pub mod subdiv;
 
 pub use modifier::{Modifier, ModifierEvalContext, Object, mesh_calc_modifiers};

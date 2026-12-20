@@ -60,6 +60,8 @@ def floats(values):
 
 def attribute(attr):
     prop, n, kind = TYPES[attr.data_type]
+    # Held as one value for all, which new elements then have too. Looking at the values ends that.
+    is_single = attr.storage_type == "SINGLE"
     size = len(attr.data)
     values = [0.0 if kind != "i" else 0] * (size * n)
     if attr.data_type == "BOOLEAN":
@@ -71,7 +73,8 @@ def attribute(attr):
         values = [int(v) for v in values]
     if size > 1 and values == values[:n] * size:
         values = values[:n]
-    return [attr.name, attr.domain, attr.data_type, floats(values) if kind == "f" else values]
+    out = [attr.name, attr.domain, attr.data_type, floats(values) if kind == "f" else values]
+    return [*out, "SINGLE"] if size > 1 and is_single else out
 
 
 def dump(me):

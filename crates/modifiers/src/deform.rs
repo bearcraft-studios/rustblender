@@ -98,6 +98,23 @@ pub fn mix_deform_verts(src: &[Vec<DeformWeight>], from: &[usize]) -> Vec<Deform
     out
 }
 
+/// The same with weights.
+#[must_use]
+pub fn mix_deform_verts_weighted(src: &[Vec<DeformWeight>], from: &[usize], weights: &[f32]) -> Vec<DeformWeight> {
+    let mut out: Vec<DeformWeight> = Vec::new();
+    for (&i, &factor) in from.iter().zip(weights) {
+        for dw in src.get(i).into_iter().flatten() {
+            let weight = dw.weight * factor;
+            match out.iter_mut().find(|o| o.def_nr == dw.def_nr) {
+                Some(o) => o.weight += weight,
+                None => out.push(DeformWeight { def_nr: dw.def_nr, weight }),
+            }
+        }
+    }
+    out.sort_by_key(|dw| dw.def_nr);
+    out
+}
+
 /// `BKE_object_defgroup_flip_map`: for each group the one of the other side, if there is one.
 #[must_use]
 pub fn defgroup_flip_map(names: &[String]) -> Vec<Option<u32>> {

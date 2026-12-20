@@ -6,7 +6,8 @@
 //!
 //!     cargo run --release -p blendercraft-modifiers --example modifiers_bench -- 100000 4000000
 //!
-//! With `RAYON_NUM_THREADS=1` on one thread. The best of three, in milliseconds.
+//! With `RAYON_NUM_THREADS=1` on one thread, with `MOD_TYPES=NAME,NAME` only some. The best of three, in
+//! milliseconds.
 
 // A tool, not a part of the program: it may stop when something is wrong.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
@@ -48,7 +49,7 @@ fn sheet(n: usize) -> MeshData {
 type Case = (&'static str, i32, fn(&mut Modifier));
 
 fn main() {
-    let stack: [Case; 12] = [
+    let stack: [Case; 15] = [
         ("MIRROR", eModifierType_Mirror, |_| {}),
         ("ARRAY", eModifierType_Array, |_| {}),
         ("ARRAY use_merge_vertices=True", eModifierType_Array, |m| {
@@ -77,7 +78,19 @@ fn main() {
                 m.lim_flags = 0;
             }
         }),
+        ("SUBSURF levels=1", eModifierType_Subsurf, |_| {}),
+        ("SUBSURF levels=2", eModifierType_Subsurf, |m| {
+            if let Modifier::Subsurf(m) = m {
+                m.levels = 2;
+            }
+        }),
+        ("SUBSURF levels=1 use_limit_surface=False", eModifierType_Subsurf, |m| {
+            if let Modifier::Subsurf(m) = m {
+                m.flags |= eSubsurfModifierFlag_UseRecursiveSubdivision;
+            }
+        }),
     ];
+    let only = std::env::var("MOD_TYPES").unwrap_or_default();
     let sizes: Vec<usize> = std::env::args().skip(1).map(|a| a.parse().unwrap()).collect();
     let (object, objects) = (Object::default(), HashMap::new());
     let ctx = ModifierEvalContext::new(&object, &objects);
@@ -87,8 +100,12 @@ fn main() {
         for (name, kind, set) in &stack {
             // These go through an edit mesh, which is timed by itself.
             if verts > 1_000_000
-                && [eModifierType_Triangulate, eModifierType_EdgeSplit, eModifierType_Bevel].contains(kind)
+                && ([eModifierType_Triangulate, eModifierType_EdgeSplit, eModifierType_Bevel].contains(kind)
+                    || name.contains("levels=2"))
             {
+                continue;
+            }
+            if !only.is_empty() && !only.split(',').any(|o| name.split(' ').next() == Some(o)) {
                 continue;
             }
             let mut md = Modifier::new(*kind).unwrap();

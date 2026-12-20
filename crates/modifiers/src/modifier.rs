@@ -13,8 +13,8 @@
 use crate::dna_modifier_types::*;
 use crate::{
     mod_array, mod_bevel, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit, mod_hook, mod_mask,
-    mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_triangulate, mod_uvwarp, mod_warp, mod_wave, mod_weld,
-    mod_wireframe,
+    mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_triangulate, mod_uvwarp, mod_warp,
+    mod_wave, mod_weld, mod_wireframe,
 };
 use blenlib::math_matrix::Float4x4;
 use bmesh::bmesh_mesh_convert::MeshData;
@@ -120,6 +120,7 @@ macro_rules! modifiers {
 }
 
 modifiers! {
+    Subsurf(SubsurfModifierData) = eModifierType_Subsurf;
     Build(BuildModifierData) = eModifierType_Build;
     Mirror(MirrorModifierData) = eModifierType_Mirror;
     Decimate(DecimateModifierData) = eModifierType_Decimate;
@@ -175,6 +176,7 @@ impl Modifier {
             Self::Displace(md) => mod_displace::is_disabled(md),
             Self::Hook(md) => mod_hook::is_disabled(md),
             Self::Smooth(md) => mod_smooth::is_disabled(md),
+            Self::Subsurf(md) => mod_subsurf::is_disabled(md, ctx),
             Self::Warp(md) => mod_warp::is_disabled(md),
             _ => false,
         }
@@ -195,6 +197,7 @@ impl Modifier {
             Self::Build(md) => mod_build::modify_mesh(md, ctx, &mesh),
             Self::Mask(md) => mod_mask::modify_mesh(md, mesh),
             Self::Solidify(md) => mod_solidify::modify_mesh(md, ctx, mesh),
+            Self::Subsurf(md) => mod_subsurf::modify_mesh(md, ctx, mesh),
             Self::UVWarp(md) => mod_uvwarp::modify_mesh(md, ctx, mesh),
             Self::Wave(md) => deform(mesh, |mesh, co| mod_wave::deform_verts(md, ctx, mesh, co)),
             Self::Hook(md) => deform(mesh, |mesh, co| mod_hook::deform_verts(md, ctx, mesh, co)),

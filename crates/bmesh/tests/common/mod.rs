@@ -113,10 +113,13 @@ pub fn load_mesh(v: &Value) -> MeshData {
         }
         let values = attr_values(kind, &a[3]);
         let size = [mesh.positions.len(), mesh.edges.len(), mesh.faces_num(), mesh.corner_verts.len()][domain as usize];
-        // One value stands for all; in the original's memory they are there one by one.
+        // One value stands for all; whether it is one in the original's memory too is said.
         let data = if values.len() == 1 && size > 1 { AttrData::Single(values) } else { AttrData::Array(values) };
-        let data =
-            if matches!(data, AttrData::Single(_)) { AttrData::Array(spread(data.values(), size)) } else { data };
+        let data = if matches!(data, AttrData::Single(_)) && a.get(4).is_none() {
+            AttrData::Array(spread(data.values(), size))
+        } else {
+            data
+        };
         mesh.attributes.add(Attribute { name: name.to_owned(), domain, data });
     }
     (mesh.active_uv_map, mesh.default_uv_map) = (uv.clone(), uv);

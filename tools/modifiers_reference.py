@@ -13,7 +13,8 @@ Run inside Blender, in the background:
 the meshes as in `bmesh_reference.py`. A case is {"op": the modifier's type, "in": mesh, "args": what was set,
 "md": [[type, the settings as they are in memory], ...], "ctime": frame, "mesh": the result}. In the settings
 pointers to objects are the object's number, all others are zero. `some`: every third case without the
-largest, which is what the repository has. `times`: seconds the dependency graph needs for each modifier on a
+largest and without those of `needs_patches`, which is what the repository has. The original works on several
+threads: the last digit of a few places (up to 1e-6) is another one at each run. `times`: seconds the dependency graph needs for each modifier on a
 grid.
 """
 
@@ -50,6 +51,9 @@ def layouts():
 
 
 LAYOUTS = layouts()
+
+# Types of modifiers to time, all if empty.
+ONLY = set(filter(None, os.environ.get("MOD_TYPES", "").split(",")))
 
 # The struct of each type of modifier.
 STRUCTS = {
@@ -215,10 +219,39 @@ def cases():
     yield "UV_WARP", {"offset": (0.2, -0.1), "scale": (1.5, 0.7), "rotation": 0.4}, few
     yield "UV_WARP", {"object_from": 1, "object_to": 2, "vertex_group": "Group", "center": (0.3, 0.6)}, few
     yield "UV_WARP", {"object_from": 1, "object_to": 2, "axis_u": "Z", "axis_v": "X", "uv_layer": "Second"}, few
+    all_meshes = [*many, "rings", "flat"]
+    yield "SUBSURF", {}, all_meshes
+    yield "SUBSURF", {"levels": 2}, all_meshes
+    yield "SUBSURF", {"levels": 3}, ["cube", "ngons", "odd"]
+    yield "SUBSURF", {"levels": 2, "use_limit_surface": False}, all_meshes
+    yield "SUBSURF", {"levels": 1, "use_limit_surface": False, "boundary_smooth": "PRESERVE_CORNERS"}, many
+    yield "SUBSURF", {"levels": 2, "boundary_smooth": "PRESERVE_CORNERS"}, many
+    yield "SUBSURF", {"levels": 2, "subdivision_type": "SIMPLE"}, all_meshes
+    yield "SUBSURF", {"levels": 1, "use_creases": False}, all_meshes
+    yield "SUBSURF", {"levels": 4, "use_creases": False}, ["odd", "ngons"]
+    for quality in (1, 2, 5, 10):
+        yield "SUBSURF", {"levels": 2, "quality": quality}, [*few, "odd"]
+    for uv in ("NONE", "PRESERVE_CORNERS", "PRESERVE_CORNERS_AND_JUNCTIONS", "PRESERVE_CORNERS_JUNCTIONS_AND_CONCAVE",
+               "PRESERVE_BOUNDARIES", "SMOOTH_ALL"):
+        yield "SUBSURF", {"levels": 2, "uv_smooth": uv}, [*few, "odd", "holed", "tube", "flat", "rings"]
+        yield "SUBSURF", {"levels": 1, "uv_smooth": uv, "use_limit_surface": False}, [*few, "flat", "ico"]
     # Several one after another.
     yield [("MIRROR", {}), ("BEVEL", {"segments": 2, "width": 0.05}), ("SMOOTH", {})], None, few
     yield [("ARRAY", {"count": 3}), ("SIMPLE_DEFORM", {"angle": 2.0}), ("WELD", {"merge_threshold": 0.1}),
            ("TRIANGULATE", {})], None, few
+    yield [("MIRROR", {}), ("SUBSURF", {"levels": 1}), ("SUBSURF", {"levels": 1}), ("DISPLACE", {"strength": 0.1})], None, few
+
+
+def needs_patches(stack, me):
+    """Whether points of a subdivision surface lie between those its patches end at: there the original has
+    Gregory patches around vertices without four edges, which aren't ported yet."""
+    for kind, props in stack:
+        if kind != "SUBSURF" or not props.get("use_limit_surface", True):
+            continue
+        if props.get("subdivision_type") == "SIMPLE":
+            return props.get("levels", 1) > 1 and any(p.loop_total != 4 for p in me.polygons)
+        return props.get("levels", 1) > props.get("quality", 3)
+    return False
 
 
 def plain(x):
@@ -277,6 +310,8 @@ def reference_all(path, only=None, step=1, largest=None):
             # Which of two equal vertices is merged depends on the C library's `qsort`.
             if step > 1 and label == "ARRAY" and name == "doubled":
                 continue
+            if step > 1 and needs_patches(stack, meshes[name]):
+                continue
             main.data = meshes[name]
             main.modifiers.clear()
             for kind, props in stack:
@@ -284,6 +319,10 @@ def reference_all(path, only=None, step=1, largest=None):
                 link = {k: others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
+            count = len(main.modifiers)
+            if stack[-1][0] == "SUBSURF":
+                # One that comes last is left to the drawing code. This one gives back what it gets.
+                settings_of(main.modifiers.new("After", "EDGE_SPLIT"), {"use_edge_angle": False, "use_edge_sharp": False})
             graph = bpy.context.evaluated_depsgraph_get()
             graph.update()
             got = ref.dump(main.evaluated_get(graph).data)
@@ -291,7 +330,7 @@ def reference_all(path, only=None, step=1, largest=None):
                 "op": label,
                 "in": name,
                 "args": {k: plain(v) for _, p in stack for k, v in p.items()},
-                "md": [settings(md, numbers) for md in main.modifiers],
+                "md": [settings(md, numbers) for md in main.modifiers[:count]],
                 "ctime": scene.frame_current_final,
                 "mesh": got,
             }
@@ -334,21 +373,34 @@ def reference_times(path, sizes):
             ("DISPLACE", {}),
             ("EDGE_SPLIT", {}),
             ("BEVEL", {"limit_method": "NONE"}),
+            ("SUBSURF", {"levels": 1}),
+            ("SUBSURF", {"levels": 2}),
+            ("SUBSURF", {"levels": 1, "use_limit_surface": False}),
         ):
             # These go through an edit mesh, which is timed by itself.
-            if verts > 1_000_000 and kind in ("TRIANGULATE", "EDGE_SPLIT", "BEVEL"):
+            if verts > 1_000_000 and (kind in ("TRIANGULATE", "EDGE_SPLIT", "BEVEL") or props.get("levels") == 2):
+                continue
+            if ONLY and kind not in ONLY:
                 continue
             ob.modifiers.clear()
             md = ob.modifiers.new(kind, kind)
             settings_of(md, props)
-            best = 1e9
+            if kind == "SUBSURF":
+                # The last one is left to the drawing code.
+                settings_of(ob.modifiers.new("After", "EDGE_SPLIT"), {"use_edge_angle": False, "use_edge_sharp": False})
+            best, first = 1e9, None
             for _ in range(3):
                 ob.update_tag()
                 me.update_tag()
                 bpy.context.view_layer.update()
                 evaluated = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
                 best = min(best, evaluated.modifiers[0].execution_time)
-            row[" ".join([kind, *(f"{k}={v}" for k, v in props.items())])] = best
+                first = first or best
+            name = " ".join([kind, *(f"{k}={v}" for k, v in props.items())])
+            row[name] = best
+            if kind == "SUBSURF":
+                # Later ones find the tables of the first, as long as only the places change.
+                row[name + " (first)"] = first
         out[str(len(me.vertices))] = row
         print(verts, row)
         bpy.data.objects.remove(ob)

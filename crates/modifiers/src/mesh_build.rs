@@ -65,14 +65,28 @@ pub fn has_data(mesh: &MeshData, domain: AttrDomain) -> bool {
 /// Gives `dst` the attributes and layers of one domain of `src`, for elements that each come from the one
 /// `from` names.
 pub fn gather_domain(src: &MeshData, dst: &mut MeshData, domain: AttrDomain, from: &[usize]) {
+    // A mesh made after another has a value for each element, also where that has a single one for all.
+    let size = domain_size(src, domain);
+    let of_single: Vec<usize> = from.iter().map(|&i| if i < size { 0 } else { usize::MAX }).collect();
     for attr in src.attributes.iter().filter(|a| a.domain == domain) {
+        let data = AttrData::Array(match &attr.data {
+            AttrData::Single(v) => gather(v, &of_single),
+            AttrData::Array(v) => gather(v, from),
+        });
+        dst.attributes.add(Attribute { name: attr.name.clone(), domain, data });
+    }
+    gather_layers(src, dst, domain, from);
+}
+
+/// The attributes alone, but for some. A single value for all elements stays one, for new ones too.
+pub fn gather_attributes(src: &MeshData, dst: &mut MeshData, domain: AttrDomain, from: &[usize], skip: &[String]) {
+    for attr in src.attributes.iter().filter(|a| a.domain == domain && !skip.contains(&a.name)) {
         let data = match &attr.data {
             AttrData::Single(v) => AttrData::Single(v.clone()),
             AttrData::Array(v) => AttrData::Array(gather(v, from)),
         };
         dst.attributes.add(Attribute { name: attr.name.clone(), domain, data });
     }
-    gather_layers(src, dst, domain, from);
 }
 
 /// The layers alone.
