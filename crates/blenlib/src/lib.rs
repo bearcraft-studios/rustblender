@@ -37,6 +37,7 @@ pub mod math_rotation;
 pub mod math_solvers;
 pub mod math_vector;
 pub mod math_vector_types;
+pub mod mesh_intersect;
 pub mod noise;
 pub mod noise_c;
 pub mod offset_indices;
