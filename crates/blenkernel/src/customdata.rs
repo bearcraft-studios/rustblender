@@ -15,14 +15,20 @@ pub mod cd {
     pub const MEDGE: i64 = 3;
     pub const PROP_FLOAT: i64 = 10;
     pub const PROP_INT32: i64 = 11;
+    pub const PROP_BYTE_COLOR: i64 = 17;
+    pub const PROP_FLOAT4X4: i64 = 20;
     pub const PROP_INT16_2D: i64 = 22;
+    pub const PROP_FLOAT4: i64 = 24;
     pub const CUSTOMLOOPNORMAL: i64 = 41;
     pub const MPOLY: i64 = 25;
     pub const MLOOP: i64 = 26;
+    pub const PROP_INT8: i64 = 45;
     pub const PROP_INT32_2D: i64 = 46;
+    pub const PROP_COLOR: i64 = 47;
     pub const PROP_FLOAT3: i64 = 48;
     pub const PROP_FLOAT2: i64 = 49;
     pub const PROP_BOOL: i64 = 50;
+    pub const PROP_QUATERNION: i64 = 52;
 }
 
 /// One layer of a `CustomData` (a mesh's per-vertex, per-edge, per-face or per-corner data).

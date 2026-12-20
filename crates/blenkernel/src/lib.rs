@@ -6,10 +6,13 @@
 //! struct-of-arrays form, objects and their transforms, what a scene shows in the viewport, and
 //! the viewport's saved view, all read from a [`blenloader::BlendFile`].
 
+pub mod attribute_storage;
 pub mod camera;
 pub mod customdata;
 pub mod material;
 pub mod mesh;
+pub mod mesh_attributes;
+pub mod mesh_calc_edges;
 pub mod mesh_geometry;
 pub mod mesh_normals;
 pub mod mesh_tessellate;
