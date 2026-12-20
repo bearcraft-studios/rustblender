@@ -24,6 +24,7 @@ mod bench;
 mod check_files;
 mod image;
 mod memory;
+mod program;
 mod save;
 mod scene_view;
 mod ui;
@@ -77,7 +78,7 @@ fn use_own_driver_cache() {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  rustblender info FILE\n  rustblender render FILE --out PNG [--size WxH] [--camera]\n  rustblender view FILE\n  rustblender ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  rustblender check-files DIR|LIST [--out TSV]\n  rustblender compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  rustblender info FILE\n  rustblender render FILE --out PNG [--size WxH] [--camera]\n  rustblender view [FILE]\n  rustblender ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N] [--click X,Y;X,Y]\n  rustblender bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  rustblender save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  rustblender check-files DIR|LIST [--out TSV]\n  rustblender compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)
@@ -123,7 +124,7 @@ fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut raw = std::env::args().skip(1);
     let Some(cmd) = raw.next() else { return usage() };
-    let args = Args::parse(raw, &["out", "size", "blender", "runs", "scale", "workspace"]);
+    let args = Args::parse(raw, &["out", "size", "blender", "runs", "scale", "workspace", "click"]);
     let file = || args.positional.first().map(PathBuf::from);
     let result = match cmd.as_str() {
         "info" => match file() {
@@ -136,10 +137,7 @@ fn main() -> ExitCode {
             }
             _ => return usage(),
         },
-        "view" => match file() {
-            Some(f) => viewer::run(&f),
-            None => return usage(),
-        },
+        "view" => viewer::run(file().as_deref()),
         "ui" => ui::run(file().as_deref(), &args, started),
         "bench" => match file() {
             Some(f) => bench::run(&f, &args),

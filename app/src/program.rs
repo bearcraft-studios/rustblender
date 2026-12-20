@@ -1,0 +1,1007 @@
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The program behind a window: the file's interface laid out, its regions filled with what the
+//! interface's scripts ask for, drawn, and answering the pointer. The same for the command that
+//! makes pictures (`ui`) and for the real window (`view`).
+
+mod popups;
+
+use crate::scene_view::frame_settings;
+use blenkernel::DisplayScene;
+use blenkernel::camera::{CameraParams, ZOOM_INIT_PERSP, sensor_size};
+use blenkernel::view3d::{self, RV3D_CAMOB, RV3D_ORTHO, RV3D_PERSP, Shading, ViewSetup};
+use blenloader::BlendFile;
+use bpy::layout::replay;
+use bpy::{PanelSteps, PanelsOf, Scripts, Shared};
+use draw::{Gpu, GpuScene, Renderer};
+use editors::context::Context as Place;
+use editors::interface::button::{Block, ButtonType, flag};
+use editors::interface::panel::{self, Panel, Surroundings};
+use editors::interface::style::{Ui, style_default};
+use editors::interface::view2d;
+use editors::interface::widgets::draw_block;
+use editors::outliner::tree::{Store, store_flag};
+use editors::outliner::{self, Outliner};
+use editors::regions;
+use editors::screen::draw::{RegionPaint, WindowPaint, window_drawn, window_paint};
+use interface::list::DrawList;
+use interface::window::{clear_pictures, color};
+use interface::{Frame, ListPainter, Placed, Shape, Target, WindowPainter};
+use rna::{Data, DataPtr, FileData, PointerRna, RnaData};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use windowmanager::rct;
+use windowmanager::screen::{RegionData, region_draw, region_type};
+use windowmanager::space::{SpaceData, space_type};
+use windowmanager::{AreaRef, Context, RegionId, WindowId};
+
+/// The default start-up file, as Blender 5.3.1 has it.
+pub static STARTUP: &[u8] = include_bytes!("../../assets/startup.blend");
+
+/// Window pictures hold display values, so writing them converts nothing.
+pub const WINDOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Arrays of data (a mesh's points) the interface's scripts never read are left out of the copy they
+/// see; until there is one Main for everything, that copy would double a big file.
+const LARGEST_DATA: usize = 1 << 16;
+
+pub type RegionKey = (AreaRef, RegionId);
+
+/// A picture of the window: a region's, or an open popup's by its place among them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PictureKey {
+    Region(RegionKey),
+    Popup(usize),
+}
+
+/// What a region shows besides its background.
+enum Content {
+    Header(Block),
+    Panels(Vec<Panel>, Surroundings),
+    Tree(Box<Outliner>),
+}
+
+/// A region as it was laid out last.
+struct Shown {
+    content: Content,
+    /// Where the view's origin is in the region.
+    offset: [f32; 2],
+    size: [i32; 2],
+}
+
+/// A button of a region: its block's place among the panels, and its own.
+type ButtonAt = (RegionKey, usize, usize);
+
+pub struct Program {
+    pub ctx: Context,
+    pub win: WindowId,
+    file: BlendFile,
+    display: DisplayScene,
+    data: Rc<RefCell<FileData>>,
+    scripts: Scripts,
+    fonts: blenfont::Fonts,
+    style: dna::uiStyle,
+    shown: HashMap<RegionKey, Shown>,
+    /// What is open in each Outliner.
+    trees: HashMap<RegionKey, Store>,
+    list: DrawList,
+    hover: Option<ButtonAt>,
+    /// The menus and pop-overs that are open, each from the one before it.
+    pub popups: Vec<popups::Open>,
+    /// Something was closed, so that what was under it has to be put together again.
+    popups_changed: bool,
+    /// What went wrong in the interface's scripts, each once.
+    pub problems: Vec<String>,
+    /// How long scripts and layouts took for the last frame.
+    pub layout_time: Duration,
+}
+
+/// What draws a program's window.
+pub struct Painter {
+    pub gpu: Gpu,
+    renderer: Renderer,
+    scene: GpuScene,
+    window: WindowPainter<PictureKey>,
+    lists: ListPainter,
+}
+
+/// The device the solid view draws with, as the interface's drawing takes it.
+fn target(gpu: &Gpu) -> Target<'_> {
+    Target { device: &gpu.device, queue: &gpu.queue, pipeline_cache: gpu.pipeline_cache.as_ref().map(|c| &c.cache) }
+}
+
+/// The blocks of a file the interface's scripts can see. A file without an interface gets the
+/// windows, workspaces and screens of `windows`.
+fn visible_data(file: &BlendFile, windows: Option<&BlendFile>) -> Result<FileData, String> {
+    let blocks = |f: &BlendFile| -> Result<Vec<blenloader::writefile::BlockOut<'static>>, String> {
+        let (blocks, _) = blenloader::upgrade::upgraded_blocks(f).map_err(|e| e.to_string())?;
+        Ok(blocks
+            .into_iter()
+            .filter(|b| &b.code != b"DATA" || b.data.len() <= LARGEST_DATA)
+            .map(|b| blenloader::writefile::BlockOut { data: b.data.into_owned().into(), ..b })
+            .collect())
+    };
+    let mut all = blocks(file)?;
+    if let Some(w) = windows {
+        let of_window = |code: &[u8; 4]| matches!(code, b"WM\0\0" | b"WS\0\0" | b"SN\0\0" | b"SR\0\0");
+        let mut inside = false;
+        all.extend(blocks(w)?.into_iter().filter(|b| {
+            if &b.code != b"DATA" {
+                inside = of_window(&b.code);
+            }
+            inside
+        }));
+    }
+    Ok(FileData::new(&all))
+}
+
+/// What a 3D view region shows, from its view.
+fn region_view(file: &BlendFile, display: &DisplayScene, v3d: &dna::View3D, rv3d: &dna::RegionView3D) -> ViewSetup {
+    let s = &v3d.shading;
+    let shading = Shading {
+        light: i64::from(s.light),
+        color_type: i64::from(s.color_type),
+        flag: i64::from(s.flag),
+        single_color: s.single_color,
+        background_type: i64::from(s.background_type),
+        background_color: s.background_color,
+        object_outline_color: s.object_outline_color,
+        studio_light: dna::str_of(&s.studio_light).into_owned(),
+        studiolight_rot_z: s.studiolight_rot_z,
+    };
+    let persp = i64::from(rv3d.persp);
+    let scene = display.scene.and_then(|b| file.block(b));
+    if persp == RV3D_CAMOB
+        && let (Some(scene), Some((world, data))) = (scene, display.camera)
+    {
+        return ViewSetup { shading, ..view3d::camera_view(file, scene, world, data) };
+    }
+    let persp = if persp == RV3D_CAMOB { RV3D_PERSP } else { persp };
+    let mut params = CameraParams {
+        lens: v3d.lens,
+        clip_start: v3d.clip_start,
+        clip_end: v3d.clip_end,
+        zoom: ZOOM_INIT_PERSP,
+        ..Default::default()
+    };
+    if persp == RV3D_ORTHO {
+        params.clip_end *= 0.5;
+        params.clip_start = -params.clip_end;
+        params.is_ortho = true;
+        params.ortho_scale = rv3d.dist * sensor_size(params.sensor_fit, params.sensor_x, params.sensor_y) / params.lens;
+    }
+    params.clamp();
+    let viewmat = view3d::viewmatrix_from_rv3d(rv3d.viewquat, rv3d.dist, rv3d.ofs, persp);
+    ViewSetup { viewmat, params, size: [1, 1], shading, persp }
+}
+
+fn placed(r: &RegionPaint) -> Placed<PictureKey> {
+    Placed {
+        key: PictureKey::Region((r.area, r.region)),
+        x: r.rect.xmin,
+        y: r.rect.ymin,
+        width: (rct::size_x(&r.rect) + 1).max(1) as u32,
+        height: (rct::size_y(&r.rect) + 1).max(1) as u32,
+        blend: r.overlap,
+    }
+}
+
+fn popup_placed(p: &Program, n: usize) -> Option<Placed<PictureKey>> {
+    let r = p.popups.get(n)?.popup.region;
+    Some(Placed {
+        key: PictureKey::Popup(n),
+        x: r.xmin,
+        y: r.ymin,
+        width: (rct::size_x(&r) + 1).max(1) as u32,
+        height: (rct::size_y(&r) + 1).max(1) as u32,
+        blend: true,
+    })
+}
+
+fn frame_shapes(paint: &WindowPaint) -> Frame {
+    Frame {
+        borders: paint
+            .borders
+            .iter()
+            .map(|b| Shape { rect: b.rect, color: color(b.color), params: [b.scale, b.width, 0.0, 0.0] })
+            .collect(),
+        outlines: paint
+            .outlines
+            .iter()
+            .map(|o| Shape { rect: o.rect, color: color(o.color), params: [o.line_width, o.radius, 0.0, 0.0] })
+            .collect(),
+    }
+}
+
+/// The smallest rectangle around all: first pixel and size, y up.
+fn union_of<'a>(list: impl Iterator<Item = &'a Placed<PictureKey>>) -> Option<[u32; 4]> {
+    let mut all: Option<[i32; 4]> = None;
+    for p in list {
+        let (x2, y2) = (p.x + p.width as i32, p.y + p.height as i32);
+        all = Some(match all {
+            Some([a, b, c, d]) => [a.min(p.x), b.min(p.y), c.max(x2), d.max(y2)],
+            None => [p.x, p.y, x2, y2],
+        });
+    }
+    let [x1, y1, x2, y2] = all?.map(|v| v.max(0) as u32);
+    Some([x1, y1, x2.saturating_sub(x1), y2.saturating_sub(y1)])
+}
+
+/// The bytes of an editor's own DNA struct, and which struct it is.
+fn space_bytes(s: &SpaceData) -> Option<(usize, &[u8])> {
+    use dna::DnaStruct;
+    macro_rules! all {
+        ($($v:ident),+) => {
+            match s {
+                SpaceData::Unknown => None,
+                $(SpaceData::$v(d) => Some((sdna_index(&**d), bytemuck::bytes_of(&**d))),)+
+            }
+        };
+    }
+    fn sdna_index<T: DnaStruct>(_: &T) -> usize {
+        T::SDNA_INDEX
+    }
+    all!(
+        View3D,
+        Graph,
+        Outliner,
+        Properties,
+        File,
+        Image,
+        Info,
+        Seq,
+        Text,
+        Action,
+        Nla,
+        Script,
+        Node,
+        Console,
+        UserPref,
+        Clip,
+        TopBar,
+        StatusBar,
+        Spreadsheet,
+        Project
+    )
+}
+
+/// Takes an editor's settings back from the data scripts and buttons change.
+fn space_from(s: &mut SpaceData, bytes: &[u8]) {
+    macro_rules! all {
+        ($($v:ident),+) => {
+            match s {
+                SpaceData::Unknown => {}
+                $(SpaceData::$v(d) => {
+                    let into = bytemuck::bytes_of_mut(&mut **d);
+                    if let Some(b) = bytes.get(..into.len()) {
+                        into.copy_from_slice(b);
+                    }
+                })+
+            }
+        };
+    }
+    all!(
+        View3D,
+        Graph,
+        Outliner,
+        Properties,
+        File,
+        Image,
+        Info,
+        Seq,
+        Text,
+        Action,
+        Nla,
+        Script,
+        Node,
+        Console,
+        UserPref,
+        Clip,
+        TopBar,
+        StatusBar,
+        Spreadsheet,
+        Project
+    );
+}
+
+/// The tab of the Properties editor as panels name it (`buttons_main_region_context_string`).
+fn properties_tab(tab: i16) -> &'static str {
+    match tab {
+        0 => "render",
+        1 => "scene",
+        2 => "world",
+        3 => "object",
+        4 => "data",
+        5 => "material",
+        6 => "texture",
+        7 => "particle",
+        8 => "physics",
+        9 => "bone",
+        10 => "modifier",
+        11 => "constraint",
+        12 => "bone_constraint",
+        13 => "view_layer",
+        14 => "tool",
+        15 => "shaderfx",
+        16 => "output",
+        17 => "collection",
+        18 => "strip",
+        19 => "strip_modifier",
+        20 => "compositor",
+        _ => "",
+    }
+}
+
+/// The button of a block at a place, that does something.
+fn find_button(block: &Block, offset: [f32; 2], at: [f32; 2]) -> Option<usize> {
+    block.buttons.iter().rposition(|b| {
+        let r = block.pixel_rect(&b.rect, offset);
+        let inside = at[0] >= r.xmin as f32 && at[0] < r.xmax as f32 && at[1] >= r.ymin as f32 && at[1] < r.ymax as f32;
+        let passive = matches!(
+            b.kind,
+            ButtonType::Label
+                | ButtonType::Sepr
+                | ButtonType::SeprLine
+                | ButtonType::SeprSpacer
+                | ButtonType::Roundbox
+                | ButtonType::ListBox
+        );
+        inside && !passive && !b.has(flag::DISABLED | flag::HIDDEN | flag::SCROLLED)
+    })
+}
+
+impl Program {
+    pub fn new(file: BlendFile, ctx: Context, win: WindowId, own_window: bool) -> Result<Program, String> {
+        let startup =
+            if own_window { None } else { Some(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?) };
+        let display = DisplayScene::read(&file);
+        let data = Rc::new(RefCell::new(visible_data(&file, startup.as_ref())?));
+        let shared: Shared = data.clone();
+        let mut scripts = Scripts::new(makesrna::blender_rna(), shared, bpy::bundled::find)?;
+        scripts.load_interface()?;
+        Ok(Program {
+            ctx,
+            win,
+            file,
+            display,
+            data,
+            scripts,
+            fonts: blenfont::Fonts::bundled(),
+            style: style_default(),
+            shown: HashMap::new(),
+            trees: HashMap::new(),
+            list: DrawList::default(),
+            hover: None,
+            popups: Vec::new(),
+            popups_changed: false,
+            problems: Vec::new(),
+            layout_time: Duration::ZERO,
+        })
+    }
+
+    fn note(&mut self, all: impl IntoIterator<Item = (String, usize)>) {
+        for (p, _) in all {
+            if !self.problems.contains(&p) {
+                log::warn!("{p}");
+                self.problems.push(p);
+            }
+        }
+    }
+
+    /// Where a region is among the data scripts see. What is new since the file was read gets its
+    /// data here, and the sizes scripts ask for are brought up to date.
+    fn place(&mut self, (aref, id): RegionKey) -> Place {
+        let win = self.win;
+        let window_address = self.ctx.windows.get(win).map(|w| w.address).unwrap_or_default();
+        let screen_address = self.ctx.active_screen(win).map(|s| s.address).unwrap_or_default();
+        let mut data = self.data.borrow_mut();
+        let data: &mut dyn RnaData = &mut *data;
+        let manager = data.ids(*b"WM").first().copied();
+        let window = manager.and_then(|m| data.find(m, window_address));
+        let screen = manager.and_then(|m| data.find(m, screen_address));
+        let mut place = Place { manager, window, screen, ..Place::default() };
+        let owner = if matches!(aref, AreaRef::Global(_)) { manager } else { screen.or(manager) };
+        let (Some(owner), Some(area)) = (owner, self.ctx.area_mut(win, aref)) else { return place };
+
+        if let Some(s) = area.spacedata.iter_mut().next()
+            && let Some((index, bytes)) = space_bytes(&s.data)
+        {
+            let at = data.find(owner, s.address).filter(|a| !s.address.is_null() && data.sdna_index(*a) == index);
+            let at = at.unwrap_or_else(|| data.alloc(owner, index, bytes));
+            s.address = at.addr;
+            place.space = Some(at);
+        }
+        place.area = data.find(owner, area.address).filter(|_| !area.address.is_null());
+        if let Some(d) = place.area.and_then(|a| data.dna_mut::<dna::ScrArea>(a).ok()) {
+            (d.spacetype, d.winx, d.winy, d.totrct) = (area.spacetype, area.winx, area.winy, area.totrct);
+            d.spacedata.first_ = place.space.map(|s| s.addr).unwrap_or_default();
+        }
+        if let Some(r) = area.regionbase.get_mut(id) {
+            place.region = data.find(owner, r.address).filter(|_| !r.address.is_null());
+            if let Some(d) = place.region.and_then(|a| data.dna_mut::<dna::ARegion>(a).ok()) {
+                (d.winx, d.winy, d.winrct, d.regiontype) = (r.winx, r.winy, r.winrct, r.regiontype);
+                (d.alignment, d.flag) = (r.alignment, r.flag);
+                (d.v2d.cur, d.v2d.mask, d.v2d.tot) = (r.v2d.cur, r.v2d.mask, r.v2d.tot);
+            }
+        }
+        place
+    }
+
+    /// Takes over what buttons and scripts changed in the editors' settings.
+    fn pull_spaces(&mut self) {
+        let data = self.data.borrow();
+        let data: &dyn RnaData = &*data;
+        let Some(manager) = data.ids(*b"WM").first().copied() else { return };
+        let screen = self.ctx.active_screen(self.win).and_then(|s| data.find(manager, s.address));
+        for aref in self.ctx.area_refs(self.win) {
+            let owner = if matches!(aref, AreaRef::Global(_)) { manager } else { screen.unwrap_or(manager) };
+            let Some(area) = self.ctx.area_mut(self.win, aref) else { continue };
+            for s in area.spacedata.iter_mut().filter(|s| !s.address.is_null()) {
+                if let Some(bytes) = data.find(owner, s.address).and_then(|at| data.bytes(at)) {
+                    space_from(&mut s.data, bytes);
+                }
+            }
+            area.tag_redraw();
+        }
+    }
+
+    /// The name scripts have for a number of an enum every panel has.
+    fn word(&self, property: &str, value: i32) -> String {
+        let brna = self.scripts.s.brna;
+        let prop = brna.struct_find("Panel").and_then(|p| brna.struct_find_property(p, property));
+        let items = match prop.map(|p| &brna.prop(p).kind) {
+            Some(rna::PropertyKind::Enum(k)) => k.items(),
+            _ => &[],
+        };
+        rna::enum_from_value(items, value)
+            .and_then(|i| items.get(i))
+            .map_or_else(String::new, |i| i.identifier.to_string())
+    }
+
+    /// What the panels of a region's tab ask for.
+    fn panels(&mut self, r: &RegionPaint, place: Place, space: &str, region: &str) -> Vec<PanelSteps> {
+        let tab = match self.ctx.area(self.win, r.area).and_then(|a| a.spacedata.first()).map(|s| &s.data) {
+            Some(SpaceData::Properties(p)) if r.regiontype == region_type::WINDOW => Some(properties_tab(p.mainb)),
+            _ => None,
+        };
+        let saved = self.scripts.s.read(|rna| Ok(place.region.map(|r| bpy::session::saved_panels(rna, r))));
+        let saved = saved.ok().flatten().unwrap_or_default();
+        let find = |name: &str| saved.iter().find(|s| s.0 == name).map(|s| (s.1, s.2));
+        self.scripts.panels(place, PanelsOf { space, region, context: tab, category: None }, &find)
+    }
+
+    /// Runs something with what a region's contents are laid out with.
+    fn with_place<T>(
+        &self,
+        place: &Place,
+        spacetype: i8,
+        regiontype: i16,
+        size: [i32; 2],
+        f: impl FnOnce(&regions::Place<'_, '_>) -> T,
+    ) -> T {
+        let brna = self.scripts.s.brna;
+        let data = self.data.borrow();
+        let rna = rna::Rna::new(brna, &*data);
+        let scene = editors::context::Reader { c: place, rna: &rna }.scene();
+        let unit = scene.and_then(|s| rna.main().ok()?.dna::<dna::Scene>(s).ok().map(|s| s.unit));
+        let area = place.area.zip(brna.struct_find("Area"));
+        f(&regions::Place {
+            ui: self.ui(spacetype, regiontype),
+            rna: &rna,
+            unit: unit.unwrap_or_else(bytemuck::Zeroable::zeroed),
+            area: area.map(|(a, t)| PointerRna::new(place.screen, t, Data::Dna(a))),
+            size,
+        })
+    }
+
+    fn ui(&self, spacetype: i8, regiontype: i16) -> Ui<'_> {
+        Ui {
+            user: &self.ctx.user,
+            theme: &self.ctx.theme,
+            style: &self.style,
+            fonts: &self.fonts,
+            spacetype,
+            regiontype,
+        }
+    }
+
+    /// Lays out what a region shows, if it is one the scripts fill.
+    fn lay_out(&mut self, r: &RegionPaint) -> Option<Shown> {
+        let key = (r.area, r.region);
+        let size = [rct::size_x(&r.rect) + 1, rct::size_y(&r.rect) + 1];
+        let place = self.place(key);
+        let (space, region) =
+            (self.word("bl_space_type", i32::from(r.spacetype)), self.word("bl_region_type", i32::from(r.regiontype)));
+        enum Asked {
+            Header(String, Vec<bpy::layout::Step>),
+            Panels(Vec<PanelSteps>),
+            Tree,
+        }
+        let asked = match r.regiontype {
+            region_type::HEADER | region_type::TOOL_HEADER => {
+                *self.scripts.s.place.borrow_mut() = place;
+                let class = self.scripts.header_class(&space, &region)?;
+                let name = self.scripts.s.word(&class, "bl_idname").unwrap_or_default();
+                let steps = self.scripts.s.clone().steps(&mut self.scripts.py, &class, "draw", &[]);
+                Asked::Header(name, steps)
+            }
+            region_type::WINDOW | region_type::NAV_BAR
+                if matches!(r.spacetype, space_type::PROPERTIES | space_type::USERPREF) =>
+            {
+                Asked::Panels(self.panels(r, place, &space, &region))
+            }
+            region_type::TOOLS => Asked::Panels(self.panels(r, place, &space, &region)),
+            region_type::WINDOW if r.spacetype == space_type::OUTLINER => Asked::Tree,
+            _ => return None,
+        };
+
+        let v2d = self.ctx.region(self.win, r.area, r.region)?.v2d;
+        let mut store = matches!(asked, Asked::Tree).then(|| self.trees.remove(&key)).flatten();
+        let laid = self.with_place(&place, r.spacetype, r.regiontype, size, |at| match asked {
+            Asked::Header(name, steps) => {
+                let global = matches!(r.spacetype, space_type::TOPBAR | space_type::STATUSBAR);
+                let laid = regions::header(at, &name, global, |i, root| replay(i, root, &steps));
+                Some((Content::Header(laid.block), [laid.width, size[1]], laid.problems))
+            }
+            Asked::Panels(steps) => {
+                let tools = r.regiontype == region_type::TOOLS;
+                let around = Surroundings { overlap: r.overlap, floating: false, tools, tabs: 0 };
+                let mut problems = Vec::new();
+                let width = (v2d.cur.xmax - v2d.cur.xmin).round() as i32;
+                let contents = steps.into_iter().map(PanelSteps::contents).collect();
+                let narrow = r.regiontype == region_type::NAV_BAR;
+                let (panels, reach) = panel::lay_out_all(at, &around, contents, width, narrow, &mut problems);
+                Some((Content::Panels(panels, around), [reach[0], -reach[1]], problems))
+            }
+            Asked::Tree => {
+                let read = || Some(Store::read(at.rna.main().ok()?, place.space?));
+                let store = store.get_or_insert_with(|| read().unwrap_or_default());
+                let mut t = outliner::lay_out(at, &place, store, &v2d)?;
+                let (reach, problems) = (t.reach, std::mem::take(&mut t.problems));
+                Some((Content::Tree(Box::new(t)), reach, problems))
+            }
+        });
+        if let Some(s) = store {
+            self.trees.insert(key, s);
+        }
+        let Some((content, reach, problems)) = laid else {
+            self.note([("the Outliner shows only view layers yet".to_owned(), 1)]);
+            return None;
+        };
+        let script_problems = self.scripts.s.problems.take();
+        self.note(script_problems.into_iter().chain(problems));
+        let user = self.ctx.user;
+        let v2d = &mut self.ctx.region_mut(self.win, r.area, r.region)?.v2d;
+        view2d::tot_rect_set(&user, v2d, reach[0], reach[1]);
+        let offset = [-v2d.cur.xmin, -v2d.cur.ymin];
+        Some(Shown { content, offset, size })
+    }
+
+    /// What to draw in a region, on a background that is clear or the region's own.
+    fn region_list(&mut self, r: &RegionPaint) -> bool {
+        let key = (r.area, r.region);
+        let rebuild = r.do_draw & region_draw::NO_REBUILD == 0 || !self.shown.contains_key(&key);
+        if rebuild {
+            let t = Instant::now();
+            match self.lay_out(r) {
+                Some(s) => self.shown.insert(key, s),
+                None => self.shown.remove(&key),
+            };
+            self.layout_time += t.elapsed();
+        }
+        let top =
+            self.ctx.region(self.win, r.area, r.region).is_some_and(|r| r.side() == windowmanager::screen::align::TOP);
+        let Some(shown) = self.shown.get(&key) else { return false };
+        // Apart from the rest while it is filled.
+        let mut list = std::mem::take(&mut self.list);
+        let ui = self.ui(r.spacetype, r.regiontype);
+        list.clear();
+        match &shown.content {
+            Content::Header(b) => {
+                if r.regiontype == region_type::TOOL_HEADER && r.overlap {
+                    regions::draw_sections(&ui, &mut list, b, shown.offset, shown.size, top);
+                }
+                draw_block(&ui, &mut list, b, shown.offset, shown.size);
+            }
+            Content::Panels(p, around) => panel::draw(&ui, &mut list, around, p, shown.offset, shown.size),
+            Content::Tree(t) => t.draw(&ui, &mut list, shown.offset, shown.size),
+        }
+        self.list = list;
+        true
+    }
+
+    // The pointer.
+
+    fn region_at(&self, xy: [i32; 2]) -> Option<(RegionKey, [f32; 2])> {
+        let t = editors::screen::query::event_target(&self.ctx, self.win, xy)?;
+        Some(((t.area, t.region?), [t.mval[0] as f32, t.mval[1] as f32]))
+    }
+
+    /// The button at a place of the window.
+    fn button_at(&self, xy: [i32; 2]) -> Option<ButtonAt> {
+        let (key, at) = self.region_at(xy)?;
+        let shown = self.shown.get(&key)?;
+        let find = |block: &Block, offset: [f32; 2]| find_button(block, offset, at);
+        match &shown.content {
+            Content::Header(b) => find(b, shown.offset).map(|i| (key, 0, i)),
+            Content::Tree(t) => find(&t.block, shown.offset).map(|i| (key, 0, i)),
+            Content::Panels(all, _) => panel::flat(all).iter().enumerate().find_map(|(n, p)| {
+                let offset = [shown.offset[0] + p.at[0] as f32, shown.offset[1] + p.at[1] as f32];
+                find(&p.block, offset).map(|i| (key, n, i))
+            }),
+        }
+    }
+
+    fn block_mut(&mut self, (key, n, _): ButtonAt) -> Option<&mut Block> {
+        match &mut self.shown.get_mut(&key)?.content {
+            Content::Header(b) => Some(b),
+            Content::Tree(t) => Some(&mut t.block),
+            Content::Panels(all, _) => panel::flat_mut(all, n),
+        }
+    }
+
+    fn redraw_region(&mut self, (area, region): RegionKey, rebuild: bool) {
+        if let Some(r) = self.ctx.region_mut(self.win, area, region) {
+            if rebuild { r.tag_redraw() } else { r.tag_redraw_no_rebuild() }
+        }
+    }
+
+    /// The pointer moved: the button under it lights up. Whether anything has to be drawn.
+    pub fn pointer_moved(&mut self, xy: [i32; 2]) -> bool {
+        if let Some(changed) = self.popup_pointer(xy) {
+            self.popups_changed |= changed;
+            return changed;
+        }
+        let lines = self.hover_line(xy);
+        let now = self.button_at(xy);
+        if now == self.hover {
+            return lines;
+        }
+        for (at, on) in [(self.hover, false), (now, true)] {
+            let Some(at) = at else { continue };
+            if let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get_mut(at.2)) {
+                b.active = on;
+                b.flag = if on { b.flag | flag::HOVER } else { b.flag & !flag::HOVER };
+            }
+            self.redraw_region(at.0, false);
+        }
+        self.hover = now;
+        true
+    }
+
+    /// The Outliner's line under the pointer lights up; whether another one did before.
+    fn hover_line(&mut self, xy: [i32; 2]) -> bool {
+        let unit = windowmanager::userdef::unit(&self.ctx.user);
+        let here = self.region_at(xy);
+        let mut changed = Vec::new();
+        for (key, s) in &mut self.shown {
+            let Content::Tree(t) = &mut s.content else { continue };
+            let at = here.filter(|h| h.0 == *key).map(|h| [h.1[0] - s.offset[0], h.1[1] - s.offset[1]]);
+            if t.hover(at, unit) {
+                changed.push(*key);
+            }
+        }
+        for key in &changed {
+            self.redraw_region(*key, false);
+        }
+        !changed.is_empty()
+    }
+
+    /// Opens or closes the Outliner's line whose arrow is there.
+    fn click_arrow(&mut self, xy: [i32; 2]) -> bool {
+        let Some((key, at)) = self.region_at(xy) else { return false };
+        let unit = windowmanager::userdef::unit(&self.ctx.user);
+        let Some(Shown { content: Content::Tree(t), offset, .. }) = self.shown.get(&key) else { return false };
+        let Some(entry) = t.arrow_at([at[0] - offset[0], at[1] - offset[1]], unit) else { return false };
+        let Some(store) = self.trees.get_mut(&key) else { return false };
+        store.set(entry, store_flag::CLOSED, store.flag(entry) & store_flag::CLOSED == 0);
+        self.redraw_region(key, true);
+        true
+    }
+
+    /// Presses what is at a place: properties that are on or off, choices, tabs and panels' headers.
+    /// Fields and operators wait for the event system; what would run is logged.
+    pub fn click(&mut self, xy: [i32; 2]) -> bool {
+        if let Some(done) = self.popup_click(xy) {
+            self.popups_changed = true;
+            return done;
+        }
+        let Some(at) = self.button_at(xy) else { return self.click_panel(xy) || self.click_arrow(xy) };
+        let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return false };
+        if b.kind == ButtonType::Tab && b.link.is_none() && b.operation.is_none() {
+            let found = self.ctx.workspaces.iter_ids().find(|(_, w)| w.name == b.str).map(|(id, _)| id);
+            let Some(ws) = found else { return false };
+            editors::screen::edit::workspace_change(&mut self.ctx, self.win, ws);
+            editors::screen::edit::screen_refresh(&mut self.ctx, self.win);
+            self.shown.clear();
+            self.hover = None;
+            return true;
+        }
+        if self.open_from(at) {
+            self.popups_changed = true;
+            return true;
+        }
+        self.press(&b)
+    }
+
+    /// Does what a button stands for; whether it did.
+    fn press(&mut self, b: &editors::interface::button::Button) -> bool {
+        if let Some(o) = &b.operation {
+            log::info!("{}: operators aren't there yet", o.name);
+            return false;
+        }
+        let Some(l) = b.link.as_deref() else { return false };
+        let on = b.value != 0.0;
+        let done = match b.kind {
+            ButtonType::Checkbox | ButtonType::CheckboxN | ButtonType::Toggle | ButtonType::IconToggle => {
+                self.scripts.s.write(|r| {
+                    if l.index > 0 || matches!(r.rna_or_id(&l.ptr, l.prop)?.array_len, Some(n) if n > 0) {
+                        r.boolean_set_index(&l.ptr, l.prop, l.index.max(0) as usize, !on)?;
+                    } else {
+                        r.boolean_set(&l.ptr, l.prop, !on)?;
+                    }
+                    r.property_update(&l.ptr, l.prop)
+                })
+            }
+            ButtonType::Row | ButtonType::Tab | ButtonType::ButMenu => self.scripts.s.write(|r| {
+                r.enum_set(&l.ptr, l.prop, b.hardmax as i32)?;
+                r.property_update(&l.ptr, l.prop)
+            }),
+            _ => return false,
+        };
+        if let Err(e) = done {
+            self.note([(e.to_string(), 1)]);
+        }
+        self.pull_spaces();
+        true
+    }
+
+    /// Opens or closes the panel whose header is there.
+    fn click_panel(&mut self, xy: [i32; 2]) -> bool {
+        let Some((key, at)) = self.region_at(xy) else { return false };
+        let unit = windowmanager::userdef::unit(&self.ctx.user) as f32;
+        let Some(Shown { content: Content::Panels(all, _), offset, .. }) = self.shown.get(&key) else { return false };
+        let hit = panel::flat(all).into_iter().find(|p| {
+            let top = offset[1] + (p.at[1] + p.size[1]) as f32;
+            let left = offset[0] + p.at[0] as f32;
+            !p.kind.no_header
+                && at[1] >= top
+                && at[1] < top + unit * 1.25
+                && at[0] >= left
+                && at[0] < left + p.size[0] as f32
+        });
+        let Some((name, open)) = hit.map(|p| (p.kind.idname.clone(), p.open)) else { return false };
+        self.save_panel(key, &name, !open);
+        self.redraw_region(key, true);
+        true
+    }
+
+    /// Keeps whether a panel is open with its region, as files have it.
+    fn save_panel(&mut self, key: RegionKey, name: &str, open: bool) {
+        const CLOSED: i16 = 1 << 2;
+        let place = self.place(key);
+        let Some(region) = place.region else { return };
+        let mut data = self.data.borrow_mut();
+        let data: &mut dyn RnaData = &mut *data;
+        let Ok(list) = data.dna::<dna::ARegion>(region).map(|r| r.panels) else { return };
+        let mut lists = vec![list];
+        let mut found: Option<DataPtr> = None;
+        let mut last = None;
+        while let Some(list) = lists.pop() {
+            for p in editors::context::list_items(data, region, &list) {
+                let Ok(d) = data.dna::<dna::Panel>(p) else { continue };
+                if dna::str_of(&d.panelname) == name {
+                    found = Some(p);
+                }
+                lists.push(d.children);
+                last = Some((p, d.sortorder));
+            }
+        }
+        if found.is_none() {
+            // `BKE_panel_new`, at the end of the region's list.
+            let mut new: dna::Panel = bytemuck::Zeroable::zeroed();
+            for (d, s) in new.panelname.iter_mut().zip(name.bytes().take(63)) {
+                *d = s;
+            }
+            new.sortorder = last.map_or(0, |l| l.1 + 1);
+            let at = data.alloc(region, <dna::Panel as dna::DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&new));
+            let Ok(r) = data.dna_mut::<dna::ARegion>(region) else { return };
+            let before = r.panels.last_;
+            r.panels.last_ = at.addr;
+            if r.panels.first_.is_null() {
+                r.panels.first_ = at.addr;
+            } else if let Some(b) = data.find(region, before)
+                && let Ok(p) = data.dna_mut::<dna::Panel>(b)
+            {
+                p.next = at.addr;
+            }
+            found = Some(at);
+        }
+        if let Some(p) = found.and_then(|p| data.dna_mut::<dna::Panel>(p).ok()) {
+            p.flag = if open { p.flag & !CLOSED } else { p.flag | CLOSED };
+        }
+    }
+
+    /// Scrolls the region at a place; whether it could.
+    pub fn scroll(&mut self, xy: [i32; 2], steps: f32) -> bool {
+        let Some((key, _)) = self.region_at(xy) else { return false };
+        let user = self.ctx.user;
+        let across = matches!(self.shown.get(&key).map(|s| &s.content), Some(Content::Header(_)));
+        let by = steps * windowmanager::userdef::unit(&user) as f32 * 2.0;
+        let Some(r) = self.ctx.region_mut(self.win, key.0, key.1) else { return false };
+        if !self.shown.contains_key(&key) {
+            return false;
+        }
+        let before = r.v2d.cur;
+        if across {
+            r.v2d.cur.xmin -= by;
+            r.v2d.cur.xmax -= by;
+        } else {
+            r.v2d.cur.ymin += by;
+            r.v2d.cur.ymax += by;
+        }
+        view2d::cur_rect_validate(&user, &mut r.v2d);
+        if (before.xmin, before.ymin) == (r.v2d.cur.xmin, r.v2d.cur.ymin) {
+            return false;
+        }
+        r.tag_redraw();
+        true
+    }
+
+    /// Whether something has to be drawn.
+    pub fn is_tagged(&self) -> bool {
+        let region = |a: AreaRef| {
+            self.ctx.area(self.win, a).is_some_and(|a| a.regionbase.iter().any(|r| r.runtime.do_draw != 0))
+        };
+        self.popups_changed
+            || self.ctx.active_screen(self.win).is_some_and(|s| s.do_draw)
+            || self.ctx.area_refs(self.win).into_iter().any(region)
+    }
+
+    /// Has a region drawn again.
+    pub fn tag(&mut self, key: RegionKey) {
+        self.redraw_region(key, true);
+    }
+
+    /// The 3D view at a place, to look around in.
+    pub fn view_at(&mut self, xy: [i32; 2]) -> Option<(RegionKey, &mut dna::RegionView3D)> {
+        let (key, _) = self.region_at(xy)?;
+        Some((key, self.view(key)?))
+    }
+
+    pub fn view(&mut self, (area, region): RegionKey) -> Option<&mut dna::RegionView3D> {
+        match &mut self.ctx.region_mut(self.win, area, region)?.data {
+            RegionData::View3D(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+impl Painter {
+    pub fn new(
+        gpu: Gpu,
+        renderer: Renderer,
+        program: &Program,
+        format: wgpu::TextureFormat,
+    ) -> Result<Painter, String> {
+        let scene = GpuScene::build(&gpu, &program.file, &program.display)?;
+        let window = WindowPainter::new(target(&gpu), format);
+        let lists = ListPainter::new(target(&gpu), interface::window::PICTURE_FORMAT);
+        gpu.save_pipeline_cache();
+        Ok(Painter { gpu, renderer, scene, window, lists })
+    }
+
+    pub fn picture_bytes(&self) -> u64 {
+        self.window.picture_bytes()
+    }
+
+    /// Draws the regions that are tagged and puts the window together: only the pixels of those
+    /// regions, unless the frame itself changed or `all` is asked for. Returns how many regions were
+    /// drawn.
+    pub fn draw(&mut self, p: &mut Program, view: &wgpu::TextureView, size: (u32, u32), all: bool) -> usize {
+        p.layout_time = Duration::ZERO;
+        let paint = window_paint(&p.ctx, p.win);
+        let mut places: Vec<Placed<PictureKey>> = paint.regions.iter().map(placed).collect();
+        // Where a popup closed, what is under it shows again.
+        let popups_changed = std::mem::take(&mut p.popups_changed);
+        let whole = all || popups_changed || p.ctx.active_screen(p.win).is_some_and(|s| s.do_draw);
+        let mut dirty: Vec<(&RegionPaint, Placed<PictureKey>)> = Vec::new();
+        for (r, at) in paint.regions.iter().zip(&places) {
+            let (_, fresh) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
+            if fresh || r.do_draw != 0 {
+                dirty.push((r, *at));
+            }
+        }
+        let mut again = Vec::new();
+        for (r, at) in &dirty {
+            if r.spacetype == space_type::VIEW3D && r.regiontype == region_type::WINDOW && self.draw_view(p, r, at) {
+                if self.renderer.needs_redraw() {
+                    again.push((r.area, r.region));
+                }
+                continue;
+            }
+            let filled = p.region_list(r);
+            let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
+            // What a tool header lies over shows between its parts.
+            let clear =
+                if filled && r.overlap && r.regiontype == region_type::TOOL_HEADER { [0; 4] } else { r.background };
+            clear_pictures(target(&self.gpu), std::iter::once((picture, clear, r.overlap)));
+            if filled {
+                let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let size = (at.width, at.height);
+                self.lists.draw(target(&self.gpu), &mut encoder, &picture.view, size, None, &p.list, &p.fonts);
+                self.gpu.queue.submit([encoder.finish()]);
+            }
+        }
+        if dirty.is_empty() && !whole {
+            return 0;
+        }
+        let drawn = dirty.len();
+        if popups_changed {
+            for n in 0..p.popups.len() {
+                places.extend(self.draw_popup(p, n));
+            }
+        } else {
+            places.extend((0..p.popups.len()).filter_map(|n| popup_placed(p, n)));
+        }
+        let damage = if whole { None } else { union_of(dirty.iter().map(|(_, at)| at)) };
+        let frame = frame_shapes(&paint);
+        self.window.compose(target(&self.gpu), view, size, &places, &frame, damage);
+        window_drawn(&mut p.ctx, p.win);
+        // A view still gathers samples of its edges.
+        for (area, region) in again {
+            if let Some(r) = p.ctx.region_mut(p.win, area, region) {
+                r.tag_redraw();
+            }
+        }
+        drawn
+    }
+
+    /// Draws an open popup; where its picture goes.
+    fn draw_popup(&mut self, p: &mut Program, n: usize) -> Option<Placed<PictureKey>> {
+        let at = popup_placed(p, n)?;
+        let mut list = std::mem::take(&mut p.list);
+        list.clear();
+        p.popups.get(n)?.popup.draw(&p.ui(0, region_type::TEMPORARY), &mut list);
+        p.list = list;
+        let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
+        clear_pictures(target(&self.gpu), std::iter::once((picture, [0; 4], true)));
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let size = (at.width, at.height);
+        self.lists.draw(target(&self.gpu), &mut encoder, &picture.view, size, None, &p.list, &p.fonts);
+        self.gpu.queue.submit([encoder.finish()]);
+        Some(at)
+    }
+
+    /// While a view moves it is drawn with fewer samples.
+    pub fn set_navigating(&mut self, on: bool) {
+        self.renderer.is_navigating = on;
+    }
+
+    /// The solid view of a 3D view region. `false` when it has none.
+    fn draw_view(&mut self, p: &Program, r: &RegionPaint, at: &Placed<PictureKey>) -> bool {
+        let Some(area) = p.ctx.area(p.win, r.area) else { return false };
+        let data = area.regionbase.get(r.region).map(|r| &r.data);
+        let (Some(SpaceData::View3D(v3d)), Some(RegionData::View3D(rv3d))) =
+            (area.spacedata.first().map(|s| &s.data), data)
+        else {
+            return false;
+        };
+        let view = region_view(&p.file, &p.display, v3d, rv3d);
+        let settings = frame_settings(&view, &p.display, false, at.width, at.height);
+        let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
+        // Each view keeps its own samples.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            at.key.hash(&mut h);
+            h.finish()
+        };
+        self.renderer.render_view(key, &self.gpu, &self.scene, &settings, &picture.linear, at.width, at.height);
+        true
+    }
+}
