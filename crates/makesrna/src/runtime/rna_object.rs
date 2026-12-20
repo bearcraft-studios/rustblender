@@ -9,16 +9,17 @@
 //! Objects.
 
 use crate::consts::{
-    ME_SYMMETRY_X, ME_SYMMETRY_Y, ME_SYMMETRY_Z, OB_ARMATURE, OB_CURVES_LEGACY, OB_DUPLICOLLECTION, OB_DUPLIVERTS,
-    OB_EMPTY, OB_FONT, OB_GREASE_PENCIL, OB_LATTICE, OB_MESH, OB_SURF, PARBONE, PAROBJECT, PARVERT1, PARVERT3,
-    ROT_MODE_AXISANGLE,
+    ME_EDIT_MIRROR_VERTEX_GROUPS, ME_SYMMETRY_X, ME_SYMMETRY_Y, ME_SYMMETRY_Z, OB_ARMATURE, OB_CAMERA, OB_CURVES,
+    OB_CURVES_LEGACY, OB_DUPLICOLLECTION, OB_DUPLIVERTS, OB_EMPTY, OB_FONT, OB_GPENCIL_LEGACY, OB_GREASE_PENCIL,
+    OB_LAMP, OB_LATTICE, OB_LIGHTPROBE, OB_MBALL, OB_MESH, OB_MODE_WEIGHT_PAINT, OB_POINTCLOUD, OB_SPEAKER, OB_SURF,
+    OB_VOLUME, PARBONE, PAROBJECT, PARVERT1, PARVERT3, ROT_MODE_AXISANGLE,
 };
 use blenlib::math_rotation::{axis_angle_to_mat3, eulo_to_mat3, normalize_qt, quat_to_mat3};
 use blenlib::{Float3x3, add_v3, mul_v3_v3};
 use dna::{Mesh, Object};
 use rna::{
-    CollectionPropertyIterator, Data, DataPtr, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna,
-    RnaError, item,
+    CollectionPropertyIterator, Data, DataPtr, EnumPropertyItem, Func, PROP_EDITABLE, PointerRna, PropId, Registry,
+    Res, Rna, RnaError, item,
 };
 use std::borrow::Cow;
 use std::mem::offset_of;
@@ -92,7 +93,7 @@ fn slot_index(p: &PointerRna) -> Res<(DataPtr, usize)> {
 }
 
 /// `BKE_object_material_get`, by a number from 0.
-fn object_material(r: &Rna, ob: DataPtr, index: usize) -> Res<Option<DataPtr>> {
+pub(super) fn object_material(r: &Rna, ob: DataPtr, index: usize) -> Res<Option<DataPtr>> {
     let main = r.main()?;
     let object: &Object = main.dna(ob)?;
     let Some(data) = main.follow(ob.offset(offset_of!(Object, data)))? else { return Ok(None) };
@@ -117,6 +118,34 @@ fn material_slots_begin(r: &Rna, iter: &mut CollectionPropertyIterator, p: &Poin
     let items: Res<Vec<_>> = (0..n).map(|i| r.pointer_create_with_parent(p, slot, Data::Dna(ob.offset(i)))).collect();
     super::gathered(iter, items?);
     Ok(())
+}
+
+/// Whether the one who has the material of a slot, the object or its data, can be changed.
+fn material_editable(r: &Rna, p: &PointerRna, index: i32) -> Res<(u32, Option<&'static str>)> {
+    let ob = p.owner_id.ok_or(RnaError::NoData)?;
+    let object: &Object = r.id(p)?;
+    let on_object = match usize::try_from(index) {
+        Ok(i) if !object.matbits.is_null() && object.actcol != 0 => is_slot_on_object(r, ob, i)?,
+        _ => true,
+    };
+    let holder = if on_object { Some(ob) } else { r.main()?.follow(ob.offset(offset_of!(Object, data)))? };
+    let editable = holder.is_some_and(|id| r.id_is_linked(id) == Ok(false));
+    Ok((if editable { PROP_EDITABLE } else { 0 }, None))
+}
+
+/// The vertex groups of the object's data and the number of the active one, from 1.
+fn active_group(r: &Rna, p: &PointerRna) -> Res<Option<(DataPtr, i32)>> {
+    let main = r.main()?;
+    let Some(list) = super::vertex_groups::list(r, p)? else { return Ok(None) };
+    let data = main.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
+    let data = data.ok_or(RnaError::NoData)?;
+    let index = match main.dna::<dna::ID>(data)?.name {
+        [b'M', b'E', ..] => main.dna::<Mesh>(data)?.vertex_group_active_index,
+        [b'L', b'T', ..] => main.dna::<dna::Lattice>(data)?.vertex_group_active_index,
+        [b'G', b'D', ..] => main.dna::<dna::bGPdata>(data)?.vertex_group_active_index,
+        _ => main.dna::<dna::GreasePencil>(data)?.vertex_group_active_index,
+    };
+    Ok(Some((list, index)))
 }
 
 /// `BKE_object_to_mat4`: location, rotation and scale with their deltas, without a parent.
@@ -224,6 +253,90 @@ static FUNCS: &[(&str, Func)] = &[
     (
         "rna_LightLinking_blocker_collection_get",
         Func::PointerGet(|r, p| linking_collection(r, p, offset_of!(dna::LightLinking, blocker_collection))),
+    ),
+    (
+        // `ID_IS_EDITABLE`: nothing here is linked but what says so.
+        "rna_Object_active_material_editable",
+        Func::Editable(|r, p| material_editable(r, p, r.id::<Object>(p)?.actcol - 1)),
+    ),
+    ("rna_MaterialSlot_material_editable", Func::Editable(|r, p| material_editable(r, p, slot_index(p)?.1 as i32))),
+    (
+        "rna_Object_mesh_symmetry_yz_editable",
+        Func::Editable(|r, p| {
+            let data = r.main()?.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
+            let (true, Some(mesh)) = (is_mesh(r, p)?, data) else { return Ok((0, None)) };
+            let mirrors = i32::from(r.main()?.dna::<Mesh>(mesh)?.editflag) & ME_EDIT_MIRROR_VERTEX_GROUPS != 0;
+            let locked = r.id::<Object>(p)?.mode == OB_MODE_WEIGHT_PAINT && mirrors;
+            Ok((if locked { 0 } else { PROP_EDITABLE }, None))
+        }),
+    ),
+    (
+        "rna_Object_data_typef",
+        Func::PointerType(|r, p| {
+            let name = match i32::from(r.dna::<Object>(p)?.r#type) {
+                OB_EMPTY => "Image",
+                OB_MESH => "Mesh",
+                OB_CURVES_LEGACY | OB_SURF | OB_FONT => "Curve",
+                OB_MBALL => "MetaBall",
+                OB_LAMP => "Light",
+                OB_CAMERA => "Camera",
+                OB_LATTICE => "Lattice",
+                OB_ARMATURE => "Armature",
+                OB_SPEAKER => "Speaker",
+                OB_LIGHTPROBE => "LightProbe",
+                OB_GPENCIL_LEGACY => "Annotation",
+                OB_GREASE_PENCIL => "GreasePencil",
+                OB_CURVES => "Curves",
+                OB_POINTCLOUD => "PointCloud",
+                OB_VOLUME => "Volume",
+                _ => "ID",
+            };
+            super::of_name(r, name).map(Some)
+        }),
+    ),
+    (
+        "rna_Object_active_vertex_group_index_get",
+        Func::IntGet(|r, p| Ok(active_group(r, p)?.map_or(-1, |(_, index)| index - 1))),
+    ),
+    (
+        "rna_Object_active_vertex_group_get",
+        Func::PointerGet(|r, p| match active_group(r, p)? {
+            Some((list, index)) => super::nth(r, p, list, index - 1, "VertexGroup"),
+            None => Ok(PointerRna::default()),
+        }),
+    ),
+    (
+        "rna_Object_active_vertex_group_index_range",
+        Func::IntRange(|r, p, v| {
+            let n = super::vertex_groups::list(r, p)?.map_or(Ok(0), |l| super::count(r, l))?;
+            (v.min, v.max) = (0, (n - 1).max(0));
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Object_active_shape_key_index_range",
+        Func::IntRange(|r, p, v| {
+            let data = r.main()?.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
+            let key = data.map(|d| super::rna_armature::key_of(r, d)).transpose()?.flatten();
+            let n = key.map_or(Ok(0), |k| super::count(r, k.offset(offset_of!(dna::Key, block))))?;
+            (v.min, v.max) = (0, (n - 1).max(0));
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Object_active_particle_system_get",
+        Func::PointerGet(|r, p| {
+            let found = super::rna_particle::active_particles(r, p.owner_id.ok_or(RnaError::NoData)?)?;
+            let data = found.map_or(Data::Null, |f| Data::Dna(f.1));
+            r.pointer_create_with_parent(p, super::of_name(r, "ParticleSystem")?, data)
+        }),
+    ),
+    (
+        "rna_Object_active_particle_system_index_get",
+        Func::IntGet(|r, p| {
+            let found = super::rna_particle::active_particles(r, p.owner_id.ok_or(RnaError::NoData)?)?;
+            Ok(found.map_or(0, |f| f.0 as i32))
+        }),
     ),
     ("rna_Object_active_shape_key_get", Func::PointerGet(active_shape_key)),
     ("rna_Object_matrix_basis_get", Func::FloatArrayGet(matrix_basis)),

@@ -13,7 +13,9 @@ use super::rna_screen::links;
 use crate::consts::{self, SELECT};
 use crate::define::node_ui_text::NODE_KINDS;
 use dna::{bNode, bNodeLink, bNodeSocket, bNodeTree, bNodeTreeInterface, str_of};
-use rna::{Data, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, StructRna, str_escape};
+use rna::{
+    Data, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, StructRna, item, str_escape,
+};
 use std::borrow::Cow;
 use std::mem::offset_of;
 
@@ -170,6 +172,58 @@ static TREE_TYPES: &[(&str, &str, &str)] = &[
     ("TextureNodeTree", "Texture Node Editor", "Edit textures using nodes"),
 ];
 
+/// The kinds of node trees as a menu, in the order they are registered in
+/// (`RNA_enum_node_tree_types_itemf_impl`).
+pub(super) static TREE_ITEMS: &[EnumPropertyItem] = &[
+    item(
+        0,
+        "GeometryNodeTree",
+        consts::ICON_GEOMETRY_NODES,
+        "Geometry Node Editor",
+        "Advanced geometry editing and tools creation using nodes",
+    ),
+    item(
+        1,
+        "CompositorNodeTree",
+        consts::ICON_NODE_COMPOSITING,
+        "Compositor",
+        "Create effects and post-process renders, images, and the 3D Viewport",
+    ),
+    item(
+        2,
+        "ShaderNodeTree",
+        consts::ICON_NODE_MATERIAL,
+        "Shader Editor",
+        "Edit materials, lights, and world shading using nodes",
+    ),
+    item(3, "TextureNodeTree", consts::ICON_NODE_TEXTURE, "Texture Node Editor", "Edit textures using nodes"),
+];
+
+/// `rna_node_tree_idname_to_enum`.
+pub(super) fn tree_number(idname: &[u8]) -> i32 {
+    let idname = str_of(idname);
+    TREE_ITEMS.iter().find(|i| i.identifier == idname).map_or(-1, |i| i.value)
+}
+
+/// `find_socket_by_key`: by identifier, but for the nodes whose identifiers are no names, or by
+/// name.
+fn socket_named(r: &Rna, p: &PointerRna, list: usize, key: &str) -> Res<Option<PointerRna>> {
+    let main = r.main()?;
+    let sockets = links(r, p.dna()?.offset(list))?;
+    let idname = str_of(&r.dna::<bNode>(p)?.idname);
+    let by_identifier = !matches!(&*idname, "ShaderNodeMix" | "ShaderNodeMapRange");
+    for identifier in [true, false] {
+        for &at in sockets.iter().filter(|_| by_identifier || !identifier) {
+            let s: &bNodeSocket = main.dna(at)?;
+            let name = if identifier { str_of(&s.identifier) } else { str_of(&s.name) };
+            if s.flag as i32 & consts::SOCK_UNAVAIL == 0 && name == key {
+                return r.pointer_create_with_parent(p, super::of_name(r, "NodeSocket")?, Data::Dna(at)).map(Some);
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn tree_type(r: &Rna, p: &PointerRna) -> Res<&'static (&'static str, &'static str, &'static str)> {
     let idname = str_of(&r.dna::<bNodeTree>(p)?.idname);
     TREE_TYPES.iter().find(|t| t.0 == idname).ok_or_else(|| RnaError::NotPorted(format!("type {idname}").into()))
@@ -191,6 +245,19 @@ fn tree_color_tags(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [Enum
 }
 
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_NodeInputs_lookup_string",
+        Func::CollectionLookupString(|r, p, key| socket_named(r, p, offset_of!(bNode, inputs), key)),
+    ),
+    (
+        "rna_NodeOutputs_lookup_string",
+        Func::CollectionLookupString(|r, p, key| socket_named(r, p, offset_of!(bNode, outputs), key)),
+    ),
+    ("rna_SpaceNodeEditor_tree_type_itemf", Func::EnumItems(|_, _, _| Ok(Cow::Borrowed(TREE_ITEMS)))),
+    (
+        "rna_SpaceNodeEditor_tree_type_get",
+        Func::EnumGet(|r, p| Ok(tree_number(&r.dna::<dna::SpaceNode>(p)?.tree_idname))),
+    ),
     ("rna_NodeSocket_path", Func::StructPath(socket_path)),
     ("rna_NodeSocket_is_linked_get", Func::BoolGet(is_linked)),
     ("rna_NodeSocket_link_limit_get", Func::IntGet(link_limit)),

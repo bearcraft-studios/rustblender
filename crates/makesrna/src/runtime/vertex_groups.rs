@@ -33,6 +33,12 @@ fn groups(r: &Rna, p: &PointerRna) -> Res<Option<Vec<DataPtr>>> {
     list(r, p)?.map(|l| links(r, l)).transpose()
 }
 
+/// The names of an object's vertex groups.
+pub fn names(r: &Rna, object: DataPtr) -> Res<Vec<Vec<u8>>> {
+    let groups = groups(r, &r.id_pointer_create(object)?)?.unwrap_or_default();
+    groups.into_iter().map(|g| Ok(chars(&r.main()?.dna::<bDeformGroup>(g)?.name))).collect()
+}
+
 /// `rna_object_vgroup_name_index_get`: the name of group number `index`.
 pub fn name_of(r: &Rna, p: &PointerRna, index: i32) -> Res<Vec<u8>> {
     let groups = groups(r, p)?.unwrap_or_default();

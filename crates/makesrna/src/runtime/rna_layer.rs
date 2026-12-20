@@ -89,7 +89,46 @@ fn active_index(r: &Rna, p: &PointerRna, list: usize, active: usize) -> Res<i32>
     Ok(index.map_or(-1, |i| i as i32))
 }
 
+/// The layer collection of one name or number among those in another.
+fn child(r: &Rna, p: &PointerRna, found: Option<DataPtr>) -> Res<Option<PointerRna>> {
+    let Some(at) = found else { return Ok(None) };
+    r.pointer_create_with_parent(p, super::of_name(r, "LayerCollection")?, rna::Data::Dna(at)).map(Some)
+}
+
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_LayerCollection_children_lookupint",
+        Func::CollectionLookupInt(|r, p, key| {
+            let all = links(r, p.dna()?.offset(offset_of!(LayerCollection, layer_collections)))?;
+            child(r, p, usize::try_from(key).ok().and_then(|i| all.get(i)).copied())
+        }),
+    ),
+    (
+        "rna_LayerCollection_children_lookupstring",
+        Func::CollectionLookupString(|r, p, key| {
+            let main = r.main()?;
+            for at in links(r, p.dna()?.offset(offset_of!(LayerCollection, layer_collections)))? {
+                let Some(c) = main.follow(at.offset(offset_of!(LayerCollection, collection)))? else { continue };
+                if chars(&main.dna::<ID>(c)?.name).get(2..) == Some(key.as_bytes()) {
+                    return child(r, p, Some(at));
+                }
+            }
+            Ok(None)
+        }),
+    ),
+    (
+        "rna_ViewLayer_active_layer_collection_get",
+        Func::PointerGet(|r, p| {
+            super::pointed(r, p, p.dna()?.offset(offset_of!(ViewLayer, active_collection)), "LayerCollection")
+        }),
+    ),
+    (
+        "rna_LayerObjects_active_object_get",
+        Func::PointerGet(|r, p| match r.main()?.follow(p.dna()?.offset(offset_of!(ViewLayer, basact)))? {
+            Some(base) => pointed_id(r, base.offset(offset_of!(Base, object))),
+            None => Ok(PointerRna::default()),
+        }),
+    ),
     (
         "rna_ViewLayer_active_aov_index_get",
         Func::IntGet(|r, p| active_index(r, p, offset_of!(ViewLayer, aovs), offset_of!(ViewLayer, active_aov))),

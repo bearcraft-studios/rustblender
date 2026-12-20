@@ -7,9 +7,14 @@
 
 A line per value: the path from `bpy.data`, a tab, the value; and for each struct (`@path`) the
 path the original gives from its ID to it. Data that belongs to each ID is gone
-into; pointers to other IDs give their names. Of long collections only the first items are read.
+into; pointers to other IDs give their names. Of long collections only the first items are read, and
+the first of every type.
+
+`@ro` after a property: it can't be changed now, though its definition doesn't say so. `@menu`: the
+items an enum has now (identifier, name and icon), when they aren't those of its definition.
 """
 
+import re
 import struct
 import sys
 
@@ -18,6 +23,7 @@ import mathutils
 import zstandard
 
 ITEMS = 4  # of each collection
+MOST = 2000  # looked through for other types
 DEPTH = 8
 # Where this program is says nothing about the file.
 PROGRAM = bpy.path.native_pathsep(bpy.app.binary_path).rpartition("\\")[0] or "/no program"
@@ -55,6 +61,34 @@ def value(p, v):
     return esc((v if isinstance(v, str) else v.decode("latin-1")).replace(PROGRAM, "<program>"))
 
 
+# Icons after the last one are pictures made while the program runs, numbered as they come: -1.
+LAST_ICON = max(i.value for i in bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items)
+# Asking for the items of these, or whether they can be changed, stops the program without a window.
+NO_MENU = {"Region.active_panel_category"}
+NO_LOCK = {"Region.search_filter"}
+
+
+def menu(data, p, v):
+    """The items an enum has now: asking for one that doesn't exist names them all."""
+    if f"{data.bl_rna.identifier}.{p.identifier}" in NO_MENU:
+        return None
+    bad = "\x01"
+    try:
+        setattr(data, p.identifier, {bad} if p.is_enum_flag else bad)
+    except TypeError as e:
+        found = str(e).partition(" not found in (")
+        if not found[1]:
+            return None
+        items = re.findall(r"'((?:[^'\\\\]|\\\\.)*)'", found[2])
+    except Exception:  # read-only
+        return None
+    if items == [i.identifier for i in p.enum_items_static if i.identifier]:
+        return None
+    ui = bpy.types.UILayout
+    icon = [ui.enum_item_icon(data, p.identifier, i) for i in items]
+    return ";".join(f"{i}|{esc(ui.enum_item_name(data, p.identifier, i))}|{n if n <= LAST_ICON else -1}" for i, n in zip(items, icon))
+
+
 def is_id(x):
     return isinstance(x, bpy.types.ID)
 
@@ -74,6 +108,9 @@ def walk(data, owner, path, depth, seen):
         if name in {"rna_type", "session_uid"} or (p.is_runtime and not isinstance(data, bpy.types.Node)):
             continue
         here = f"{path}.{name}"
+        known = f"{data.bl_rna.identifier}.{name}" not in NO_LOCK
+        if known and not p.is_readonly and data.is_property_readonly(name):
+            out.append(f"{here}@ro\t1")
         try:
             v = getattr(data, name)
         except Exception as e:  # what has no value here says so
@@ -90,9 +127,14 @@ def walk(data, owner, path, depth, seen):
                     walk(v, v if is_id(v) else owner, here, depth + 1, seen)
         elif p.type == "COLLECTION":
             out.append(f"{here}\tlen {len(v)}")
+            types = set()
             for i, x in enumerate(v):
-                if i >= ITEMS:
+                new = type(x) not in types
+                types.add(type(x))
+                if i >= MOST:
                     break
+                if i >= ITEMS and not new:
+                    continue
                 if x is None:
                     out.append(f"{here}[{i}]\tNone")
                 elif is_id(x):
@@ -103,6 +145,8 @@ def walk(data, owner, path, depth, seen):
                         walk(x, owner, f"{here}[{i}]", depth + 1, seen)
         else:
             out.append(f"{here}\t{value(p, v)}")
+            if p.type == "ENUM" and (items := menu(data, p, v)) is not None:
+                out.append(f"{here}@menu\t{items}")
 
 
 for coll in bpy.data.bl_rna.properties:

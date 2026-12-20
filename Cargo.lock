@@ -319,6 +319,7 @@ dependencies = [
 name = "blendercraft-makesrna"
 version = "0.0.1"
 dependencies = [
+ "blendercraft-blenkernel",
  "blendercraft-blenlib",
  "blendercraft-blenloader",
  "blendercraft-dna",

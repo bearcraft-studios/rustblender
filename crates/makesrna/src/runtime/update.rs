@@ -63,7 +63,7 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Bone_update_renamed", Func::Update(|r, p, _| { r.add_notifier(consts::NC_GEOM | consts::ND_DATA | consts::NA_RENAME, p.owner_id); r.add_notifier(consts::NC_ANIMATION | consts::ND_ANIMCHAN, p.owner_id); Ok(()) })),
     ("rna_CacheFileLayer_update", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_SYNC_TO_EVAL)?; r.add_notifier(consts::NC_OBJECT | consts::ND_DRAW, None); Ok(()) })),
     ("rna_CollectionLightLinking_update", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_HIERARCHY)?; r.relations_tag_update(); Ok(()) })),
-    ("rna_Collection_color_tag_update", Func::Update(|r, _, _| { let scene = r.scene; r.add_notifier(consts::NC_SCENE | consts::ND_LAYER_CONTENT, scene); Ok(()) })),
+    ("rna_Collection_color_tag_update", Func::Update(|r, _, _| { let scene = r.context.and_then(|c| c.scene); r.add_notifier(consts::NC_SCENE | consts::ND_LAYER_CONTENT, scene); Ok(()) })),
     ("rna_CollisionSettings_update", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_TRANSFORM | consts::ID_RECALC_GEOMETRY)?; r.add_notifier(consts::NC_OBJECT | consts::ND_DRAW, p.owner_id); Ok(()) })),
     ("rna_Color_mapping_update", Func::Update(|_, _, _| { Ok(()) })),
     ("rna_CurveMapping_extend_update", Func::Update(|r, _, _| { r.add_notifier(consts::NC_NODE | consts::NA_EDITED, None); r.add_notifier(consts::NC_SCENE | consts::ND_SEQUENCER, None); Ok(()) })),

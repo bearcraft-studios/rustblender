@@ -72,6 +72,18 @@ static FUNCS: &[(&str, Func)] = &[
         }),
     ),
     ("rna_PropertyGroup_refine", Func::StructRefine(|_, p| p.type_.ok_or(RnaError::NoData))),
+    (
+        "rna_ID_name_editable",
+        Func::Editable(|r, p| {
+            let id: &dna::ID = r.dna(p)?;
+            if !id.lib.is_null() {
+                return Ok((0, Some("Linked data-blocks cannot be renamed")));
+            }
+            // `BKE_vfont_is_builtin`.
+            let builtin = id.name.starts_with(b"VF") && super::chars(&r.dna::<dna::VFont>(p)?.filepath) == b"<builtin>";
+            Ok(if builtin { (0, Some("Built-in fonts cannot be renamed")) } else { (rna::PROP_EDITABLE, None) })
+        }),
+    ),
     ("rna_IDPreview_get", Func::PointerGet(preview_get)),
     ("rna_ID_name_get", Func::StringGet(name_get)),
     (

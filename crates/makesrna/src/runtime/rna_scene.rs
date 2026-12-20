@@ -60,7 +60,56 @@ fn cursor_matrix(r: &Rna, p: &PointerRna, v: &mut [f32]) -> Res<()> {
     Ok(())
 }
 
+/// `BKE_freestyle_lineset_get_active` and its number.
+fn active_lineset(r: &Rna, p: &PointerRna) -> Res<Option<(usize, DataPtr)>> {
+    for (i, at) in links(r, p.dna()?.offset(offset_of!(dna::FreestyleConfig, linesets)))?.into_iter().enumerate() {
+        if r.main()?.dna::<dna::FreestyleLineSet>(at)?.flags & consts::FREESTYLE_LINESET_CURRENT != 0 {
+            return Ok(Some((i, at)));
+        }
+    }
+    Ok(None)
+}
+
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_FreestyleSettings_active_lineset_get",
+        Func::PointerGet(|r, p| {
+            let data = active_lineset(r, p)?.map_or(Data::Null, |(_, at)| Data::Dna(at));
+            r.pointer_create_with_parent(p, super::of_name(r, "FreestyleLineSet")?, data)
+        }),
+    ),
+    (
+        "rna_FreestyleSettings_active_lineset_index_get",
+        Func::IntGet(|r, p| Ok(active_lineset(r, p)?.map_or(0, |(i, _)| i as i32))),
+    ),
+    (
+        // `BKE_imtype_requires_linear_float`.
+        "rna_ImageFormatSettings_has_linear_colorspace_get",
+        Func::BoolGet(|r, p| {
+            use consts::*;
+            let linear = [
+                R_IMF_IMTYPE_CINEON,
+                R_IMF_IMTYPE_DPX,
+                R_IMF_IMTYPE_RADHDR,
+                R_IMF_IMTYPE_OPENEXR,
+                R_IMF_IMTYPE_MULTILAYER,
+            ];
+            Ok(linear.contains(&i32::from(r.dna::<dna::ImageFormatData>(p)?.imtype as u8)))
+        }),
+    ),
+    (
+        "rna_ImageFormatSettings_file_format_itemf",
+        Func::EnumItems(|r, p, _| {
+            use super::items as tables;
+            let items = match i32::from(r.dna::<dna::ImageFormatData>(p)?.media_type as u8) {
+                consts::MEDIA_TYPE_IMAGE => tables::image_type_items,
+                consts::MEDIA_TYPE_MULTI_LAYER_IMAGE => tables::multi_layer_image_type_items,
+                consts::MEDIA_TYPE_VIDEO => tables::video_image_type_items,
+                _ => crate::define::rna_scene::rna_enum_image_type_all_items,
+            };
+            Ok(std::borrow::Cow::Borrowed(items))
+        }),
+    ),
     ("rna_Scene_use_nodes_get", Func::BoolGet(|_, _| Ok(true))),
     ("rna_Material_use_nodes_get", Func::BoolGet(|_, _| Ok(true))),
     ("rna_World_use_nodes_get", Func::BoolGet(|_, _| Ok(true))),

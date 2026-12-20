@@ -14,9 +14,10 @@ name = "makesrna"
 rna.workspace = true
 dna.workspace = true
 blenlib.workspace = true
+blenkernel.workspace = true
+bytemuck.workspace = true
 
 [dev-dependencies]
-bytemuck.workspace = true
 blenloader.workspace = true
 zstd.workspace = true
 

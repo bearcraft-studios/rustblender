@@ -58,7 +58,7 @@ def convert(names, statements, known):
             continue
         m = re.match(r"WM_main_add_notifier\(([^,]+), (.+)\)$", s)
         if m and flags(m[1]) and (m[2] in owner or m[2] == "nullptr" or (scene and m[2] in (scene, f"&{scene}->id"))):
-            who = "None" if m[2] == "nullptr" else "p.owner_id" if m[2] in owner else "r.scene"
+            who = "None" if m[2] == "nullptr" else "p.owner_id" if m[2] in owner else "r.context.and_then(|c| c.scene)"
             out.append(("notify", f"{flags(m[1])}, {who}"))
             continue
         m = re.match(r"(rna_\w+)\(\w+, \w+, " + re.escape(ptr) + r"\)$", s)
@@ -94,9 +94,9 @@ def main():
     rows, files = [], set()
     for name in sorted(wanted & set(known)):
         body = "".join({"tag": f" tag(r, p, {a})?;", "relations": " r.relations_tag_update();",
-                        "notify": f" r.add_notifier({a});"}[k].replace("r.scene);", "scene);") for k, a in known[name])
+                        "notify": f" r.add_notifier({a});"}[k].replace("r.context.and_then(|c| c.scene));", "scene);") for k, a in known[name])
         if "scene);" in body:
-            body = " let scene = r.scene;" + body
+            body = " let scene = r.context.and_then(|c| c.scene);" + body
         r, p = (x if re.search(rf"\b{x}\b", body) else "_" for x in "rp")
         rows.append(f'    ("{name}", Func::Update(|{r}, {p}, _| {{{body} Ok(()) }})),\n')
         files.add(found[name][0])

@@ -11,6 +11,9 @@
 #[rustfmt::skip]
 // Written as the original has it; the types of members are not looked up twice.
 #[allow(
+    unused_parens,
+    unused_variables,
+    clippy::double_parens,
     clippy::unnecessary_cast,
     clippy::useless_conversion,
     clippy::possible_missing_else,
@@ -22,19 +25,32 @@
 )]
 mod access;
 #[rustfmt::skip]
+mod color_names;
+#[rustfmt::skip]
+#[allow(non_upper_case_globals, unused_parens, unused_variables, clippy::double_parens)]
+#[allow(clippy::unnecessary_cast, clippy::useless_conversion, clippy::manual_clamp, clippy::needless_bool)]
+mod items;
+#[rustfmt::skip]
 #[allow(clippy::unnecessary_cast)]
 mod refine;
 #[allow(non_snake_case)]
 mod rna_ID;
+mod rna_armature;
+mod rna_attribute;
+mod rna_brush;
 mod rna_camera;
+mod rna_color;
+mod rna_grease_pencil;
 mod rna_image;
 mod rna_layer;
 mod rna_mesh;
 mod rna_nodetree;
 mod rna_object;
+mod rna_particle;
 mod rna_rna;
 mod rna_scene;
 mod rna_screen;
+mod rna_space;
 mod types;
 #[rustfmt::skip]
 mod update;
@@ -49,11 +65,19 @@ pub fn registry() -> Registry {
     rna::register_iterators(&mut r);
     r.add(crate::define::node_rna::NODE_ITEMS);
     access::register(&mut r);
+    items::register(&mut r);
     refine::register(&mut r);
     types::register(&mut r);
     update::register(&mut r);
     rna_ID::register(&mut r);
+    rna_armature::register(&mut r);
+    rna_attribute::register(&mut r);
+    rna_brush::register(&mut r);
+    rna_grease_pencil::register(&mut r);
+    rna_particle::register(&mut r);
+    rna_space::register(&mut r);
     rna_camera::register(&mut r);
+    rna_color::register(&mut r);
     rna_image::register(&mut r);
     rna_layer::register(&mut r);
     rna_mesh::register(&mut r);
@@ -110,6 +134,16 @@ fn nth(r: &Rna, p: &PointerRna, at: DataPtr, index: i32, type_name: &str) -> Res
 /// `RNA_id_pointer_create` with the ID the pointer at `at` points at.
 fn pointed_id(r: &Rna, at: DataPtr) -> Res<PointerRna> {
     r.main()?.follow(at)?.map_or(Ok(PointerRna::default()), |id| r.id_pointer_create(id))
+}
+
+/// The number of links in the list at `at`.
+fn count(r: &Rna, at: DataPtr) -> Res<i32> {
+    Ok(rna_screen::links(r, at)?.len() as i32)
+}
+
+/// What the pointer at `at` points at, which must be there.
+fn target(r: &Rna, at: DataPtr) -> Res<DataPtr> {
+    r.main()?.follow(at)?.ok_or(RnaError::NoData)
 }
 
 /// The text the pointer at `at` points at.

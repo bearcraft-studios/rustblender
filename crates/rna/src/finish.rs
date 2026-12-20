@@ -453,6 +453,15 @@ impl BlenderRna {
             p.flag_internal |= PROP_INTERN_RAW_ACCESS;
         }
         p.dna = DnaInfo::get().and_then(|d| property_access(d, &p.def));
+        // DNA doesn't keep the sign of a `short`: an unsigned property is the `unsigned short` of
+        // the original's C struct (the line style's dashes read 65535, not -1).
+        if p.type_ == PROP_INT
+            && p.subtype == PROP_UNSIGNED
+            && let Some(d) = p.dna.as_mut()
+            && d.prim == Prim::I16
+        {
+            d.prim = Prim::U16;
+        }
     }
 
     /// The callbacks the definitions name that aren't ported, each with how many properties,

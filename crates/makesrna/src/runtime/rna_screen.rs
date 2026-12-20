@@ -219,6 +219,19 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Space_view2d_sync_get", Func::BoolGet(view2d_sync)),
     ("rna_Screen_is_scrubbing_get", Func::BoolGet(|r, p| Ok(r.dna::<bScreen>(p)?.scrubbing != 0))),
     ("rna_Screen_fullscreen_get", Func::BoolGet(screen_fullscreen)),
+    // What is typed to search and which tab of a sidebar is open are made with the window
+    // (`ARegion::runtime`, `SpaceProperties::runtime`): data alone has none.
+    ("rna_Region_search_filter_get", Func::StringGet(|_, _| Ok(Vec::new()))),
+    ("rna_SpaceProperties_search_filter_get", Func::StringGet(|_, _| Ok(Vec::new()))),
+    // So are the tools (`bToolRef::runtime`).
+    ("rna_WorkSpaceTool_use_brushes_get", Func::BoolGet(|_, _| Ok(false))),
+    ("rna_WorkSpaceTool_has_datablock_get", Func::BoolGet(|_, _| Ok(false))),
+    ("rna_WorkSpaceTool_index_get", Func::IntGet(|_, _| Ok(0))),
+    ("rna_WorkSpaceTool_brush_type_get", Func::EnumGet(|_, _| Ok(-1))),
+    ("rna_WorkSpaceTool_widget_get", Func::StringGet(|_, _| Ok(Vec::new()))),
+    // A volume's grids are read from its file when asked for, which waits for OpenVDB.
+    ("rna_Volume_grids_length", Func::CollectionLength(|_, _| Ok(0))),
+    ("rna_VolumeGrids_active_index_get", Func::IntGet(|_, _| Ok(0))),
     ("BKE_screen_path_to_space", Func::StructPath(path_to_space)),
     (
         "BKE_screen_path_to_area",

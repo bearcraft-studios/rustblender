@@ -20,6 +20,8 @@ import dna_defaults
 HERE = os.path.dirname(os.path.abspath(__file__))
 CAST = r"(?:static_cast|id_cast|reinterpret_cast)<(?:const )?(\w+) \*>\(\s*ptr->(data|owner_id)\)$"
 DECL = re.compile(r"^(?:const )?(\w+) \*\s*(\w+) = (?:" + CAST + r"|ptr->data_as<(\w+)>\(\)$)")
+# The data a pointer member of the last declared one points at.
+DECL2 = re.compile(r"^(?:const )?(\w+) \*\s*(\w+) = (?:(?:static_cast|reinterpret_cast|id_cast)<(?:const )?(\w+) \*>\(\s*)?(\w+)->([\w.]+)\)?$")
 RUST_WORDS = {"type", "use", "ref", "mod", "loop", "move", "in", "match", "final", "box"}
 INTS = {"char", "uchar", "int8_t", "short", "ushort", "int", "int64_t", "uint64_t"}
 
@@ -38,8 +40,12 @@ def functions(path):
 class Body:
     """One function's expressions, with the types of its variables."""
 
+    inline = {}  # name: (parameter, expression) of functions that only tell something of their data
+
     def __init__(self, dna, consts):
         self.dna, self.c, self.vars, self.value, self.used = dna, consts, {}, None, set()
+        self.base = {}  # where each variable's data is
+        self.value_name = None
 
     def layout(self, ty):
         ty = self.dna.struct_static.get(ty, ty)
@@ -98,6 +104,30 @@ class Body:
         return p if ty == "int" else f"i32::from({p} as u8)" if ty == "char" else \
             f"i32::from({p})" if ty in ("short", "ushort", "uchar", "int8_t") else f"{p} as i32"
 
+    def through(self, m):
+        """Declares the data behind a pointer (DECL2)."""
+        if m[4] not in self.vars or (m[3] and m[3] != m[1]):
+            raise Cant("declaration")
+        tree = cpp.Parser(cpp.tokenize(f"{m[4]}->{m[5]}")).expr()
+        place, ty, ptr, dims = self.place(tree)
+        if not ptr or dims or (not m[3] and ty != m[1]):
+            raise Cant("declaration")
+        self.layout(m[1])
+        _, path = self.offset(tree)
+        self.base[m[2]] = f"super::target(r, {self.base[m[4]]}.offset(offset_of!(dna::{self.vars[m[4]]}, {path})))?"
+        self.vars[m[2]] = m[1]
+
+    def counted(self, e, what, want):
+        """The length of a list in the data's own struct."""
+        p, ty, ptr, dims = self.place(e)
+        var, path = self.offset(e)
+        if ty != "ListBase" or ptr or dims:
+            raise Cant("count")
+        at = f"{self.base[var]}.offset(offset_of!(dna::{self.vars[var]}, {path}))"
+        if what == "is_empty":
+            return f"super::count(r, {at})? == 0"
+        return f"super::count(r, {at})?"
+
     def const(self, name):
         e = self.c.find(name, ["blender"])
         v = self.c.value(name, ["blender"])
@@ -115,6 +145,8 @@ class Body:
             return self.value_as(want)
         if k in ("member", "index") or (k == "name" and e[1] in self.vars):
             return self.read(e, want)
+        if k == "name" and e[1] in ("true", "false"):
+            return e[1] if want == "bool" else str(int(e[1] == "true")) + (".0" if want == "f32" else "")
         if k in ("name", "num"):
             if k == "name":
                 path, v = self.const(e[1])
@@ -129,6 +161,18 @@ class Body:
             if isinstance(v, float):
                 raise Cant("float constant")
             return str(int(v)) if k == "num" else text
+        if k == "call" and e[1] == ("name", "ELEM"):
+            x = self.expr(e[2][0], "i32")
+            t = f"[{', '.join(self.expr(a, 'i32') for a in e[2][1:])}].contains(&({x}))"
+            return t if want == "bool" else f"i32::from({t})"
+        if k == "call" and e[1][0] == "member" and not e[2] and e[1][3] in ("count", "is_empty"):
+            return self.counted(e[1][1], e[1][3], want)
+        if k == "call" and e[1][0] == "name" and e[1][1].split("::")[-1] in self.inline and len(e[2]) == 1:
+            param, body = self.inline[e[1][1].split("::")[-1]]
+            a = e[2][0]
+            if a[:2] != ("un", "*") or a[2][0] != "name":
+                raise Cant("inline")
+            return f"({self.expr(cpp.Parser(cpp.tokenize(body.replace(param + '.', a[2][1] + '->').replace(f'({param})', f'(*{a[2][1]})'))).expr(), want)})"
         if k in ("cast", "construct") or (k == "call" and e[1][0] == "name" and len(e[2]) == 1):
             ty = e[1] if k != "call" else e[1][1]
             x = e[2] if k == "cast" else e[2][0]
@@ -142,6 +186,8 @@ class Body:
                 e[1][1] in ("std::min", "std::max", "min_ii", "max_ii", "min_ff", "max_ff", "std::clamp", "clamp_i", "clamp_f"):
             a = [self.wrap(self.expr(x, want)) for x in e[2]]
             f = e[1][1].replace("std::", "").split("_")[0]
+            if f != "clamp" and re.match(r"-?[\d.]+$", a[0]):
+                a.reverse()  # a number by itself has no type to call this on
             return f"{a[0]}.clamp({a[1]}, {a[2]})" if f == "clamp" else f"{a[0]}.{f}({a[1]})"
         if k == "un" and e[1] == "!":
             t = self.wrap(self.expr(e[2], "bool"))
@@ -159,6 +205,9 @@ class Body:
                 a, b = self.expr(a, "bool"), self.expr(b, "bool")
                 plain = "true" if op == "&&" else "false"
                 t = b if a == plain else a if b == plain else f"{self.wrap(a)} {op} {self.wrap(b)}"
+            elif op in ("==", "!=") and b in (("name", "true"), ("name", "false")):
+                yes = (b[1] == "true") == (op == "==")
+                t = self.expr(a, "bool") if yes else f"!{self.wrap(self.expr(a, 'bool'))}"
             elif op in ("==", "!=", "<", ">", "<=", ">="):
                 kind = "f32" if self.is_float(a) or self.is_float(b) else "i32"
                 if ("name", "nullptr") in (a, b):
@@ -291,12 +340,44 @@ def statements(toks):
             other = None
             if j < len(toks) and toks[j].text == "else":
                 if toks[j + 1].text == "if":
-                    raise Cant("else if")
-                other, j = block(j + 1)
+                    # Everything that still belongs to this chain.
+                    start = j + 1
+                    while j < len(toks) and toks[j].text == "else" and toks[j + 1].text == "if":
+                        _, j = cpp.call_args(toks, j + 3)
+                        _, j = block(j + 1)
+                    if j < len(toks) and toks[j].text == "else":
+                        _, j = block(j + 1)
+                    other = statements(toks[start:j])
+                else:
+                    other, j = block(j + 1)
             out.append(("if", args[0], then, other))
             i = j
             continue
-        if toks[i].text in ("switch", "for", "while", "do", "{"):
+        if toks[i].text == "switch":
+            args, j = cpp.call_args(toks, i + 2)
+            j += 2  # past the bracket and the brace
+            cases = []
+            while toks[j].text != "}":
+                labels = []
+                while toks[j].text in ("case", "default"):
+                    k = next(k for k in range(j, len(toks)) if toks[k].text == ":")
+                    labels.append(toks[j + 1:k] if toks[j].text == "case" else None)
+                    j = k + 1
+                if not labels:
+                    raise Cant("switch")
+                start = j
+                depth = 0
+                while depth or toks[j].text not in ("case", "default", "}"):
+                    depth += (toks[j].text == "{") - (toks[j].text == "}")
+                    j += 1
+                inner = toks[start:j]
+                if inner and inner[0].text == "{" and inner[-1].text == "}":
+                    inner = inner[1:-1]
+                cases.append((labels, [s for s in statements(inner) if s != "break"]))
+            out.append(("switch", args[0], cases))
+            i = j + 1
+            continue
+        if toks[i].text in ("for", "while", "do", "{"):
             raise Cant(toks[i].text)
         j = next(j for j in range(i, len(toks)) if toks[j].text == ";")
         out.append("".join((" " if t.sp and k else "") + t.text for k, t in enumerate(toks[i:j])))
@@ -393,6 +474,8 @@ def returned(body, st, want):
         if not first.startswith("return ") or rest:
             raise Cant("shape")
         return f"Ok({body.expr(cpp.Parser(cpp.tokenize(first[7:])).expr(), want)})"
+    if first[0] != "if":
+        raise Cant("switch")
     cond = body.expr(cpp.Parser(first[1]).expr(), "bool")
     other = returned(body, rest if first[3] is None else first[3], want)
     if first[3] is not None and rest:
@@ -408,6 +491,8 @@ def changes(body, st):
             if s.startswith("return"):
                 raise Cant("early return")
             out += body.statement(s) + " "
+        elif s[0] != "if":
+            raise Cant("switch")
         else:
             out += f"if {body.expr(cpp.Parser(s[1]).expr(), 'bool')} {{ {changes(body, s[2])}}} "
             if s[3] is not None:
@@ -426,10 +511,18 @@ def convert(body, ret, params, text, is_enum):
         if m[1] != (m[3] or m[5]):
             raise Cant("declaration")
         body.vars[m[2]] = m[1]
+        body.base[m[2]] = "p.owner_id.ok_or(rna::RnaError::NoData)?" if m[4] == "owner_id" else "p.dna()?"
         lets.append((m[2], m[1]))
         owner.append(m[4] == "owner_id")
         st.pop(0)
+    behind = []
+    while lets and st and isinstance(st[0], str) and (m := DECL2.match(st[0])):
+        body.through(m)
+        behind.append(m[2])
+        st.pop(0)
     if len(params) == 1 and ret == "PointerRNA" and st:
+        if behind:
+            raise Cant("pointer behind a pointer")
         return "PointerGet", pointer(body, st, lets, owner)
     if not lets or not st:
         raise Cant("shape")
@@ -441,6 +534,18 @@ def convert(body, ret, params, text, is_enum):
         get = "r.id" if own else "r.dna"
         head += f"let {name}: &dna::{ty} = {get}(p)?; "
         head_mut += f"let {name}: &mut dna::{ty} = {get}_mut(p)?; "
+    for name in behind:
+        head += f"let {name}: &dna::{body.vars[name]} = r.main()?.dna({body.base[name]})?; "
+    if behind:
+        # Only the data behind is changed, and what led there isn't asked again.
+        head_mut = (f"let at = {body.base[behind[-1]]}; let {behind[-1]}: &mut dna::{body.vars[behind[-1]]} = "
+                    "r.main_mut()?.dna_mut(at)?; ")
+        after = re.split(r"\b" + behind[-1] + r" =", text, maxsplit=1)[1].partition(";")[2]
+        setter = ret == "void" and len(params) == 2 and not re.match(r"(char|float|int|bool) (\*|\w+\[)", params[1])
+        if setter and (len(behind) > 1 or any(re.search(rf"\b{n}\b", after) for n, _ in lets)):
+            raise Cant("two structs to change")
+        if setter:
+            lets = lets[:1]
     head, head_mut = head.strip(), head_mut.strip()
     body.value_name = None
     if len(params) == 1 and ret in ("bool", "int", "float"):
@@ -489,8 +594,16 @@ def convert(body, ret, params, text, is_enum):
     return kind, f"|r, p, v| {{ {own}{head_mut} {changed}Ok(()) }}"
 
 
+def inline(path):
+    """The functions of a file that return one expression of a reference."""
+    text, _ = cpp.preprocess(open(path, encoding="utf-8").read(), cpp.DEFINES)
+    for m in re.finditer(r"^(?:static )?bool (\w+)\(const \w+ &(\w+)\)\n\{\n\s*(?:BLI_assert[^;]*;\s*)?return ([^;]*);\s*\}", text, re.M):
+        Body.inline[m[1]] = (m[2], " ".join(m[3].split()))
+
+
 def main():
     src, cache = sys.argv[1:3]
+    inline(os.path.join(src, "source/blender/blenkernel/intern/brush.cc"))
     consts = cpp.Constants.load(src, cache)
     dna = dna_defaults.Defaults(src, consts)
     uses = ""

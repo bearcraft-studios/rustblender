@@ -32,6 +32,8 @@ pub enum Data {
     EnumItem(Arc<EnumPropertyItem>),
     /// The RNA itself (`BlenderRNA *`).
     BlenderRna,
+    /// Something the program has a table of and files don't, by its number: a studio light.
+    Number(i32),
 }
 
 /// A property of a struct, or an ID property used as one (`PropertyRNA *`, which the original
@@ -166,6 +168,25 @@ pub enum ReportType {
     Error,
 }
 
+/// What callbacks read of `bContext`: where the pointer is and what is active there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct ContextPointers {
+    pub window_manager: Option<DataPtr>,
+    pub window: Option<DataPtr>,
+    pub workspace: Option<DataPtr>,
+    pub screen: Option<DataPtr>,
+    /// The user's settings (`U`).
+    pub preferences: Option<DataPtr>,
+    pub area: Option<DataPtr>,
+    pub region: Option<DataPtr>,
+    /// The editor the area shows (`CTX_wm_space_data`).
+    pub space: Option<DataPtr>,
+    pub scene: Option<DataPtr>,
+    pub view_layer: Option<DataPtr>,
+    /// The active object.
+    pub object: Option<DataPtr>,
+}
+
 enum MainRef<'a> {
     None,
     Shared(&'a dyn RnaData),
@@ -179,8 +200,9 @@ enum MainRef<'a> {
 pub struct Rna<'a> {
     pub brna: &'a BlenderRna,
     main: MainRef<'a>,
-    /// The active scene (`CTX_data_scene`).
-    pub scene: Option<DataPtr>,
+    /// What is active, for callbacks that ask `bContext`. `None` as the original's null context:
+    /// menus then have every item they can have.
+    pub context: Option<ContextPointers>,
     pub events: Vec<UpdateEvent>,
     pub reports: Vec<(ReportType, String)>,
 }
@@ -189,19 +211,19 @@ impl<'a> Rna<'a> {
     /// For reading.
     #[must_use]
     pub fn new(brna: &'a BlenderRna, main: &'a dyn RnaData) -> Rna<'a> {
-        Rna { brna, main: MainRef::Shared(main), scene: None, events: Vec::new(), reports: Vec::new() }
+        Rna { brna, main: MainRef::Shared(main), context: None, events: Vec::new(), reports: Vec::new() }
     }
 
     /// For reading and writing.
     #[must_use]
     pub fn new_mut(brna: &'a BlenderRna, main: &'a mut dyn RnaData) -> Rna<'a> {
-        Rna { brna, main: MainRef::Exclusive(main), scene: None, events: Vec::new(), reports: Vec::new() }
+        Rna { brna, main: MainRef::Exclusive(main), context: None, events: Vec::new(), reports: Vec::new() }
     }
 
     /// Without any data: definitions only.
     #[must_use]
     pub fn definitions(brna: &'a BlenderRna) -> Rna<'a> {
-        Rna { brna, main: MainRef::None, scene: None, events: Vec::new(), reports: Vec::new() }
+        Rna { brna, main: MainRef::None, context: None, events: Vec::new(), reports: Vec::new() }
     }
 
     pub fn main(&self) -> Res<&dyn RnaData> {
