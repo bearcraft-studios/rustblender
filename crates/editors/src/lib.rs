@@ -7,6 +7,7 @@
 //! Nothing here draws by itself: regions and the frame are described as shapes in window pixels
 //! ([`screen::draw`]), which the `draw` crate puts on the GPU.
 
+pub mod armature;
 pub mod asset_shelf;
 pub mod context;
 pub mod interface;

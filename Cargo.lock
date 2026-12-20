@@ -1595,6 +1595,7 @@ name = "rustblender-animrig"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "flate2",
  "rustblender-blenkernel",
  "rustblender-blenlib",
  "rustblender-blenloader",
@@ -1746,8 +1747,11 @@ name = "rustblender-editors"
 version = "0.0.1"
 dependencies = [
  "bytemuck",
+ "flate2",
  "log",
+ "rustblender-animrig",
  "rustblender-blenfont",
+ "rustblender-blenkernel",
  "rustblender-blenlib",
  "rustblender-blenloader",
  "rustblender-dna",
