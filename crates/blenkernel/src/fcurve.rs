@@ -586,7 +586,7 @@ pub fn fcurve_correct_bezpart(v1: [f32; 2], v2: &mut [f32; 2], v3: &mut [f32; 2]
 fn solve_cubic(c0: f64, c1: f64, c2: f64, c3: f64) -> Option<f32> {
     let in_range = |x: f64| {
         let x = x as f32;
-        (x >= -1.0e-10 && x <= 1.000_001).then_some(x)
+        (-1.0e-10..=1.000_001).contains(&x).then_some(x)
     };
     if c3 != 0.0 {
         let mut a = c2 / c3;
@@ -713,7 +713,7 @@ pub fn fcurve_delete_keys_selected(fcu: &mut FCurve) -> bool {
     let mut kept = 0;
     for b in &fcu.bezt {
         if selected(b) {
-            if i32::try_from(kept).is_ok_and(|k| k == fcu.active_keyframe_index) {
+            if fcu.active_keyframe_index == kept {
                 fcu.active_keyframe_index = FCURVE_ACTIVE_KEYFRAME_NONE;
             }
         } else {

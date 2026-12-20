@@ -235,9 +235,11 @@ fn generator_evaluate(data: &FModGenerator, cvalue: f32, evaltime: f32) -> f32 {
         }
         FCM_GENERATOR_POLYNOMIAL_FACTORISED => data
             .coefficients
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .take(usize::try_from(data.poly_order).unwrap_or(0))
-            .fold(1.0, |value, c| if let [a, b] = c { value * (a * evaltime + b) } else { value }),
+            .fold(1.0, |value, [a, b]| value * (a * evaltime + b)),
         _ => return cvalue,
     };
     if data.poly_order == 0 {
