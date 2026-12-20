@@ -9,7 +9,10 @@
 
 //! IDs.
 
-use crate::consts::{ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED, ID_TAG_NO_MAIN, ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN};
+use crate::consts::{
+    ID_FLAG_EMBEDDED_DATA, ID_FLAG_LINKED_AND_PACKED, ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED, ID_TAG_NO_MAIN,
+    ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN,
+};
 use rna::{Data, Func, PROP_EDITABLE, PointerRna, Registry, Res, Rna, RnaError, rna_id_type_name};
 use std::mem::offset_of;
 
@@ -77,7 +80,14 @@ static FUNCS: &[(&str, Func)] = &[
         Func::Editable(|r, p| {
             let id: &dna::ID = r.dna(p)?;
             if !id.lib.is_null() {
-                return Ok((0, Some("Linked data-blocks cannot be renamed")));
+                let packed = i32::from(id.flag) & ID_FLAG_LINKED_AND_PACKED != 0;
+                let linked = "Linked data-blocks cannot be renamed";
+                return Ok((0, Some(if packed { "Packed data-blocks cannot be renamed" } else { linked })));
+            }
+            // `BKE_id_is_in_global_main`: the node trees, master collections and the like inside of
+            // other IDs are in no list of `Main`.
+            if i32::from(id.flag) & ID_FLAG_EMBEDDED_DATA != 0 {
+                return Ok((0, Some("Data-blocks not in global Main data-base cannot be renamed")));
             }
             // `BKE_vfont_is_builtin`.
             let builtin = id.name.starts_with(b"VF") && super::chars(&r.dna::<dna::VFont>(p)?.filepath) == b"<builtin>";
