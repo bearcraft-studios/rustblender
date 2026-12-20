@@ -9,10 +9,15 @@
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use blenkernel::curve_bevlist::Nurb;
-use blenkernel::rig_enums::{CU_BEZIER, CU_NURB_CYCLIC};
+mod common;
+
+use blenkernel::curve_bevlist::{Curve, Nurb};
+use blenkernel::displist::{CurveGeometry, CurveObjects, curve_displists, curve_geometry, is_converted_to_mesh};
+use blenkernel::mesh_data::MeshData;
+use blenkernel::rig_enums::{CU_BEZIER, CU_DEFORM_BOUNDS_OFF, CU_NURB_CYCLIC, CU_PATH_RADIUS, CU_TWIST_MINIMUM};
 use blenkernel::vfont::{Font, Metrics, Outline, OutlinePoint, Tag};
-use blenkernel::vfont_curve::{Text, TextShape, text_to_curves};
+use blenkernel::vfont_curve::{Text, TextCurves, TextShape, text_to_curves};
+use common::compare;
 use dna::{BezTriple, CharInfo, TextBox};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -66,6 +71,8 @@ fn curve(case: &Value) -> dna::Curve {
         spacemode: choice("align_x"),
         align_y: choice("align_y"),
         overflow: choice("overflow"),
+        flag: CU_PATH_RADIUS | CU_DEFORM_BOUNDS_OFF,
+        twist_mode: CU_TWIST_MINIMUM,
         ..bytemuck::Zeroable::zeroed()
     }
 }
@@ -78,6 +85,28 @@ fn with_handles_in_line(points: &[BezTriple]) -> Vec<BezTriple> {
     spline.bezt
 }
 
+/// The text with the shape that it has as a mesh.
+fn as_mesh(case: &Value, curve: &dna::Curve, text: &TextCurves) -> MeshData {
+    let [extrude, bevel_radius, offset]: [f32; 3] = serde_json::from_value(case["shape"].clone()).unwrap();
+    let [resolution, resolu, fill, solver, rule]: [i8; 5] = serde_json::from_value(case["counts"].clone()).unwrap();
+    let curve = dna::Curve {
+        extrude,
+        bevel_radius,
+        offset: 1.0 + offset,
+        bevresol: resolution.into(),
+        bevfac2: 1.0,
+        flag: curve.flag | i32::from(fill),
+        fill_solver: solver,
+        fill_rule: rule,
+        ..*curve
+    };
+    let nurbs = text.splines.iter().map(|s| s.to_nurb(resolu as usize)).collect();
+    let curve = Curve { nurbs, ..Curve::settings(&curve) };
+    let lists = curve_displists(&curve, &CurveObjects::default(), false);
+    let geometry = curve_geometry(&curve, &lists, false, is_converted_to_mesh(&curve, false, false));
+    geometry.and_then(CurveGeometry::into_mesh).unwrap_or_default()
+}
+
 #[test]
 fn texts_are_laid_out_like_the_originals() {
     let font = data("test_font.json");
@@ -87,6 +116,7 @@ fn texts_are_laid_out_like_the_originals() {
     };
     let file = data("v503_text.json");
     let (mut total, mut differing, mut wrong_counts) = (0, 0, 0);
+    let mut meshes = [0, 0];
     for (n, case) in file["cases"].as_array().unwrap().iter().enumerate() {
         let curve = curve(case);
         let mut text: Vec<u32> = serde_json::from_value(case["body"].clone()).unwrap();
@@ -106,7 +136,10 @@ fn texts_are_laid_out_like_the_originals() {
             is_edited: false,
             is_mark: &|c| (0x300..0x370).contains(&c),
         };
-        let got: Vec<Value> = text_to_curves(&text)
+        let made = text_to_curves(&text);
+        let counts = compare(&format!("text {n}"), &as_mesh(case, &curve, &made), &case["mesh"]);
+        meshes = [meshes[0] + counts[0], meshes[1] + counts[1]];
+        let got: Vec<Value> = made
             .splines
             .iter()
             .map(|s| {
@@ -143,7 +176,8 @@ fn texts_are_laid_out_like_the_originals() {
             );
         }
     }
-    println!("texts: {differing} of {total} splines differ");
+    println!("texts: {differing} of {total} splines differ, {} of {} parts of their meshes", meshes[1], meshes[0]);
     assert!(total > 5000, "{total}");
-    assert_eq!((wrong_counts, differing), (0, 0));
+    assert!(meshes[0] > 900, "{}", meshes[0]);
+    assert_eq!((wrong_counts, differing, meshes[1]), (0, 0, 0));
 }
