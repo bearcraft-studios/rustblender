@@ -12,6 +12,8 @@ name = "blenlib"
 
 [dependencies]
 rayon.workspace = true
+# Exact geometric predicates (MIT or Apache-2.0); the original has the same ones, Shewchuk's.
+robust = "1"
 
 [dev-dependencies]
 serde_json = "1"

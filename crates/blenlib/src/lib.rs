@@ -15,6 +15,7 @@ pub mod bits;
 pub mod bounds;
 pub mod boxpack_2d;
 pub mod convexhull_2d;
+pub mod delaunay_2d;
 pub mod eigen_inverse;
 pub mod hash;
 pub mod heap;
