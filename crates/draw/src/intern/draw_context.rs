@@ -136,7 +136,8 @@ impl ObjectRef {
             .collect();
         Self {
             object: o.object,
-            data: o.data,
+            // The evaluated mesh, when the depsgraph made one.
+            data: o.mesh_key(),
             id_name: format!("OB{}", o.name),
             library,
             ob_type: o.kind,

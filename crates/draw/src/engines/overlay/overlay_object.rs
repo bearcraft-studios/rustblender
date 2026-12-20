@@ -343,8 +343,10 @@ impl OverlayObject {
         const ARMATURE: i64 = 25;
         const OB_MODE_EDIT: i64 = 1 << 0;
         let armature = data.as_ref().filter(|_| o.kind == ARMATURE);
-        let armature =
-            armature.map(|arm| Box::new(ArmatureData::read(file, &ob, arm, i(&ob, "mode") & OB_MODE_EDIT != 0)));
+        let armature = armature.map(|arm| {
+            let is_edit = i(&ob, "mode") & OB_MODE_EDIT != 0;
+            Box::new(ArmatureData::read(file, &ob, arm, is_edit, o.pose.as_deref()))
+        });
         Self {
             has_edit_cage: has_edit_cage(&ob),
             armature,

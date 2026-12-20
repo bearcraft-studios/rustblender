@@ -23,6 +23,7 @@ use crate::intern::mesh_extractors::extract_mesh_vbo_pos::extract_positions;
 use crate::intern::mesh_extractors::extract_mesh_vbo_weights::{extract_skin_roots, extract_weights};
 use blenkernel::Mesh;
 use blenkernel::mesh_geometry::mesh_geometry;
+use blenkernel::scene::EvaluatedMeshes;
 use blenloader::{BlendFile, StructRef};
 use gpu::batch::VertexBuffer;
 use gpu::mesh_pool::{self, IndexArray, MeshArrays};
@@ -258,6 +259,7 @@ struct MeshLines {
 pub fn add_lines(
     device: &wgpu::Device,
     file: &BlendFile,
+    evaluated: &EvaluatedMeshes,
     caches: &mut [(u32, MeshBatchCache)],
     wanted: &[MeshBatchRequest],
 ) -> Result<CacheStats, String> {
@@ -268,7 +270,7 @@ pub fn add_lines(
         .map(|((b, c), want)| {
             let mut lines = MeshLines::default();
             let has = c.request;
-            let Some(mesh) = file.block(*b).and_then(|b| Mesh::read(b).ok()) else { return lines };
+            let Some(mesh) = read_mesh(file, evaluated, *b) else { return lines };
             let (edges, wires) = (want.edge_detection && !has.edge_detection, want.wires && !has.wires);
             if edges || wires {
                 let mr = MeshRenderData::topology(&mesh, c.layout, edges);
@@ -468,16 +470,51 @@ pub fn read_meshes<'a>(
     file: &'a BlendFile,
     wanted: &[(u32, MeshBatchRequest)],
 ) -> Vec<(u32, MeshBatchRequest, Mesh<'a>)> {
-    wanted
-        .par_iter()
-        .filter_map(|(b, request)| match Mesh::read(file.block(*b)?) {
-            Ok(m) => Some((*b, *request, m)),
-            Err(e) => {
-                log::warn!("{e}");
-                None
-            }
-        })
-        .collect()
+    static NONE: std::sync::LazyLock<EvaluatedMeshes> = std::sync::LazyLock::new(EvaluatedMeshes::default);
+    read_meshes_with(file, &NONE, wanted)
+}
+
+/// The same, where a key of `evaluated` is that mesh in place of a block.
+#[must_use]
+pub fn read_meshes_with<'a>(
+    file: &'a BlendFile,
+    evaluated: &'a EvaluatedMeshes,
+    wanted: &[(u32, MeshBatchRequest)],
+) -> Vec<(u32, MeshBatchRequest, Mesh<'a>)> {
+    wanted.par_iter().filter_map(|(b, request)| Some((*b, *request, read_mesh(file, evaluated, *b)?))).collect()
+}
+
+/// An evaluated mesh, or the block's, borrowed where it can be.
+fn read_mesh<'a>(file: &'a BlendFile, evaluated: &'a EvaluatedMeshes, key: u32) -> Option<Mesh<'a>> {
+    if let Some(m) = evaluated.get(&key) {
+        return Some(borrowed(m));
+    }
+    match Mesh::read(file.block(key)?) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            log::warn!("{e}");
+            None
+        }
+    }
+}
+
+/// A mesh whose arrays are `m`'s.
+fn borrowed<'a>(m: &'a Mesh<'_>) -> Mesh<'a> {
+    Mesh {
+        name: m.name.clone(),
+        block: m.block,
+        positions: Cow::Borrowed(&*m.positions),
+        edges: Cow::Borrowed(&*m.edges),
+        face_offsets: Cow::Borrowed(&*m.face_offsets),
+        corner_verts: Cow::Borrowed(&*m.corner_verts),
+        corner_edges: Cow::Borrowed(&*m.corner_edges),
+        sharp_faces: m.sharp_faces.clone(),
+        material_indices: m.material_indices.as_deref().map(Cow::Borrowed),
+        materials: m.materials.clone(),
+        sharp_edges: m.sharp_edges.clone(),
+        custom_normals: m.custom_normals.as_deref().map(Cow::Borrowed),
+        format: m.format,
+    }
 }
 
 /// The faces `request` leaves out.
@@ -511,10 +548,11 @@ pub fn extract_meshes<'m>(
 pub fn mesh_caches(
     device: &wgpu::Device,
     file: &BlendFile,
+    evaluated: &EvaluatedMeshes,
     wanted: &[(u32, MeshBatchRequest)],
 ) -> Result<(HashMap<u32, MeshBatchCache>, CacheStats), String> {
     let t0 = Instant::now();
-    let read = read_meshes(file, wanted);
+    let read = read_meshes_with(file, evaluated, wanted);
     let t1 = Instant::now();
     let extracted = extract_meshes(file, &read);
     let t2 = Instant::now();

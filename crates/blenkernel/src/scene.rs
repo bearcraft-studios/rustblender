@@ -6,14 +6,18 @@
 //! (collections not excluded or hidden, objects not hidden), with their world matrices,
 //! materials and selection state. Follows the rules of the original's
 //! `BKE_layer_collection_sync` and `BASE_ENABLED_AND_MAYBE_VISIBLE_IN_VIEWPORT`, without the
-//! depsgraph: no modifiers, constraints, drivers or instancing yet.
+//! depsgraph: [`DisplayScene::read`] has no modifiers, constraints, drivers or instancing. The
+//! depsgraph crate makes the same from what it evaluated, with all of those
+//! (`depsgraph::display_scene`): evaluated meshes, poses and world matrices go in the fields below.
 
+use crate::Mesh;
 use crate::material::MaterialDisplay;
 use crate::object::{self, Object, ob_type};
 use crate::view3d;
 use blenlib::Float4x4;
 use blenloader::{BlendFile, BlockRef, StructRef};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 const BASE_SELECTED: i64 = 1 << 0;
 const BASE_HIDDEN: i64 = 1 << 8;
@@ -34,7 +38,35 @@ pub struct DisplayObject {
     pub materials: Vec<MaterialDisplay>,
     pub selected: bool,
     pub active: bool,
+    /// The evaluated mesh to draw, a key of [`DisplayScene::evaluated_meshes`]; `None` draws the
+    /// mesh block `data`.
+    pub mesh: Option<u32>,
+    /// The evaluated pose of an armature, in place of the one saved in the file.
+    pub pose: Option<Arc<[PosedBone]>>,
 }
+
+impl DisplayObject {
+    /// The key of the mesh drawn: an evaluated one, else the data block.
+    #[must_use]
+    pub fn mesh_key(&self) -> Option<u32> {
+        self.mesh.or(self.data)
+    }
+}
+
+/// A bone of an evaluated pose, in the armature object's space.
+#[derive(Debug, Clone)]
+pub struct PosedBone {
+    pub name: String,
+    pub pose_mat: Float4x4,
+    pub head: [f32; 3],
+    pub tail: [f32; 3],
+}
+
+/// Meshes the depsgraph evaluated, by their keys.
+pub type EvaluatedMeshes = FxHashMap<u32, Arc<Mesh<'static>>>;
+
+/// Keys of evaluated meshes start here, above any block index of a file.
+pub const EVALUATED_MESH_KEYS: u32 = 1 << 31;
 
 /// The visible contents of a scene.
 #[derive(Debug, Clone, Default)]
@@ -46,19 +78,24 @@ pub struct DisplayScene {
     /// The world's colour (linear), the render background.
     pub world_color: [f32; 3],
     pub all_objects: FxHashMap<u32, Object>,
+    /// Meshes as modifiers and shape keys left them, by [`DisplayObject::mesh`].
+    pub evaluated_meshes: EvaluatedMeshes,
+    /// World matrices as the depsgraph evaluated them, by object block; they come before the
+    /// file's own in [`Self::object_world`].
+    pub evaluated_worlds: FxHashMap<u32, Float4x4>,
 }
 
 impl DisplayScene {
     /// Mesh objects only.
     pub fn mesh_objects(&self) -> impl Iterator<Item = &DisplayObject> {
-        self.objects.iter().filter(|o| o.kind == ob_type::MESH && o.data.is_some())
+        self.objects.iter().filter(|o| o.kind == ob_type::MESH && o.mesh_key().is_some())
     }
 
-    /// The distinct mesh blocks used by visible objects.
+    /// The distinct meshes (blocks or evaluated ones) used by visible objects.
     #[must_use]
     pub fn meshes(&self) -> Vec<u32> {
         let mut seen = FxHashSet::default();
-        self.mesh_objects().filter_map(|o| o.data).filter(|m| seen.insert(*m)).collect()
+        self.mesh_objects().filter_map(DisplayObject::mesh_key).filter(|m| seen.insert(*m)).collect()
     }
 
     /// World matrix and data of any object (for camera views).
@@ -66,7 +103,8 @@ impl DisplayScene {
     pub fn object_world(&self, ob: Option<u32>) -> Option<(Float4x4, Option<u32>)> {
         let ob = ob?;
         let o = self.all_objects.get(&ob)?;
-        Some((object::world_matrix(&self.all_objects, ob), o.data))
+        let world = self.evaluated_worlds.get(&ob).copied();
+        Some((world.unwrap_or_else(|| object::world_matrix(&self.all_objects, ob)), o.data))
     }
 
     /// Gathers the active scene of `file`.
@@ -109,24 +147,7 @@ impl DisplayScene {
             if hidden_by_collection || ob.hide_viewport || base_flag & BASE_HIDDEN != 0 {
                 continue;
             }
-            let data_materials = ob
-                .data
-                .and_then(|d| file.block(d))
-                .filter(|b| &b.bhead().code == b"ME\0\0")
-                .and_then(|b| {
-                    let me = b.first()?;
-                    let n = me.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-                    Some(crate::mesh::material_slots(file, &me, "mat", n))
-                })
-                .unwrap_or_default();
-            let slots = ob.materials.len().max(data_materials.len()).max(1);
-            let materials = (0..slots)
-                .map(|s| {
-                    object::material_get(ob, &data_materials, s)
-                        .and_then(|m| file.block(m))
-                        .map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read)
-                })
-                .collect();
+            let materials = object_materials(file, ob);
             objects.push(DisplayObject {
                 object: block,
                 name: ob.name.clone(),
@@ -136,6 +157,8 @@ impl DisplayScene {
                 materials,
                 selected: base_flag & BASE_SELECTED != 0,
                 active: active_object == Some(block),
+                mesh: None,
+                pose: None,
             });
         }
 
@@ -143,13 +166,48 @@ impl DisplayScene {
             let o = all_objects.get(&c.index)?;
             Some((object::world_matrix(&all_objects, c.index), o.data))
         });
-        let world_color = scene
-            .deref("world")
-            .and_then(|w| w.first())
-            .and_then(|w| Some([w.float("horr")?, w.float("horg")?, w.float("horb")?]))
-            .unwrap_or([0.05, 0.05, 0.05]);
-        Self { scene: Some(scene_block.index), objects, camera, world_color, all_objects }
+        Self {
+            scene: Some(scene_block.index),
+            objects,
+            camera,
+            world_color: world_color(&scene),
+            all_objects,
+            ..Default::default()
+        }
     }
+}
+
+/// The world's horizon colour of a scene, the background of renders.
+#[must_use]
+pub fn world_color(scene: &StructRef<'_>) -> [f32; 3] {
+    scene
+        .deref("world")
+        .and_then(|w| w.first())
+        .and_then(|w| Some([w.float("horr")?, w.float("horg")?, w.float("horb")?]))
+        .unwrap_or([0.05, 0.05, 0.05])
+}
+
+/// What an object is drawn with in each of its material slots (at least one).
+#[must_use]
+pub fn object_materials(file: &BlendFile, ob: &Object) -> Vec<MaterialDisplay> {
+    let data_materials = ob
+        .data
+        .and_then(|d| file.block(d))
+        .filter(|b| &b.bhead().code == b"ME\0\0")
+        .and_then(|b| {
+            let me = b.first()?;
+            let n = me.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+            Some(crate::mesh::material_slots(file, &me, "mat", n))
+        })
+        .unwrap_or_default();
+    let slots = ob.materials.len().max(data_materials.len()).max(1);
+    (0..slots)
+        .map(|s| {
+            object::material_get(ob, &data_materials, s)
+                .and_then(|m| file.block(m))
+                .map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read)
+        })
+        .collect()
 }
 
 fn push_objects(coll: &StructRef<'_>, hidden: bool, out: &mut Vec<(u32, bool)>, seen: &mut FxHashSet<u32>) {

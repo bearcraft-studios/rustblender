@@ -23,6 +23,7 @@ pub mod builder;
 mod depsgraph;
 pub mod depsgraph_debug;
 mod depsgraph_tag;
+pub mod display;
 pub mod eval;
 mod geometry;
 mod idprop;

@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the graph evaluates, drawn through the scene's camera beside the original's pictures:
+//! meshes through modifiers (one moving with the frame), vertex and collection instances, a rig
+//! posed by an action with an object on a bone, an object moved by keys. The file and pictures
+//! are from `tools/depsgraph_picture_reference.py` (Blender 5.3.1's Workbench engine). Skipped
+//! without a GPU.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use blenkernel::view3d;
+use blenloader::BlendFile;
+use depsgraph::EvalMode;
+use depsgraph::display::EvaluatedScene;
+use draw::engines::workbench::DrawInput;
+use draw::until_imbuf::png_image;
+use draw::{Gpu, GpuScene, Renderer};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn data(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data").join(name)
+}
+
+/// Linear to 8-bit sRGB, as the reference pictures were made.
+fn srgb8(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// Pixels (in thousandths) that may be off by more than 2 of 255 in a channel: edges that run
+/// through a pixel's centre, as in draw's tests of the solid mode.
+const ALLOWED_PER_MILLE: usize = 2;
+
+#[test]
+fn evaluated_scene_looks_like_the_original() {
+    let Ok(gpu) = Gpu::headless() else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    let file = Arc::new(BlendFile::open(data("v503_graph_picture.blend")).unwrap());
+    let mut evaluated = EvaluatedScene::new(&file, EvalMode::Render).unwrap().unwrap();
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut failed = Vec::new();
+    for (frame, at) in [(1, 1.0), (12, 12.0)] {
+        evaluated.frame_set(at);
+        let scene = evaluated.display_scene(&file);
+        let raw = blenkernel::DisplayScene::read(&file);
+        let gpu_scene = GpuScene::build(&gpu, &file, &scene).unwrap();
+        let (world, camera) = scene.camera.unwrap();
+        let view = view3d::camera_view(&file, file.block(scene.scene.unwrap()).unwrap(), world, camera);
+        let theirs =
+            png_image::read(&std::fs::read(data(&format!("v503_graph_picture_{frame:02}.png"))).unwrap()).unwrap();
+        let size = (theirs.width, theirs.height);
+        let input = DrawInput {
+            viewmat: view.viewmat,
+            winmat: view.winmat(size.0, size.1),
+            size,
+            view_shading: None,
+            display: gpu_scene.display.clone(),
+            world_color: Some(scene.world_color),
+            film_transparent: gpu_scene.film_transparent,
+            is_scene_render: true,
+            camera: gpu_scene.camera_dof,
+            clip_planes: Vec::new(),
+            viewport_aa: 0,
+            is_navigating: false,
+            pixelsize: 1.0,
+            scene_update: gpu_scene.update(),
+        };
+        let ours = renderer.render_linear(&gpu_scene, &input).unwrap();
+        let off = ours
+            .iter()
+            .zip(theirs.rgba.as_chunks::<4>().0)
+            .filter(|(a, b)| {
+                let a = [srgb8(a[0]), srgb8(a[1]), srgb8(a[2]), (a[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8];
+                a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 2)
+            })
+            .count();
+        let evaluated_meshes = scene.evaluated_meshes.len();
+        let mut meshes: Vec<_> = scene.evaluated_meshes.values().collect();
+        meshes.sort_by(|a, b| a.name.cmp(&b.name));
+        for m in meshes {
+            let sharp = m.sharp_faces.as_ref().map_or(0, |s| s.iter().filter(|s| **s).count());
+            eprintln!("  {}: {} faces, {sharp} flat", m.name, m.faces_num());
+        }
+        eprintln!(
+            "frame {frame}: {off} of {} pixels off by more than 2; {} objects drawn ({} in the file's view layer), {evaluated_meshes} evaluated meshes, {} posed rigs",
+            ours.len(),
+            scene.objects.len(),
+            raw.objects.len(),
+            scene.objects.iter().filter(|o| o.pose.is_some()).count()
+        );
+        if off * 1000 / ours.len() > ALLOWED_PER_MILLE {
+            failed.push(format!("frame {frame}: {off} of {} pixels", ours.len()));
+        }
+    }
+    assert!(failed.is_empty(), "too far from the original's pictures:\n{}", failed.join("\n"));
+}

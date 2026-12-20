@@ -119,7 +119,7 @@ fn mesh_requests(scene: &DisplayScene, shadings: &[&ViewShading]) -> Vec<(u32, M
     };
     let mut slots: HashMap<u32, usize> = HashMap::new();
     for o in scene.mesh_objects() {
-        if let Some(m) = o.data {
+        if let Some(m) = o.mesh_key() {
             let s = slots.entry(m).or_insert(1);
             *s = (*s).max(o.materials.len());
         }
@@ -269,7 +269,7 @@ impl GpuScene {
             })
             .collect();
         if !missing.is_empty() {
-            let (caches, stats) = mesh_caches(&gpu.device, file, &missing)?;
+            let (caches, stats) = mesh_caches(&gpu.device, file, &scene.evaluated_meshes, &missing)?;
             self.meshes.extend(caches);
             self.stats.read += stats.read;
             self.stats.extract += stats.extract;
@@ -282,7 +282,7 @@ impl GpuScene {
         if !wanted.is_empty() {
             let (mut caches, requests): (Vec<_>, Vec<_>) =
                 wanted.iter().filter_map(|(m, r)| Some((self.meshes.remove_entry(m)?, *r))).unzip();
-            let stats = add_lines(&gpu.device, file, &mut caches, &requests)?;
+            let stats = add_lines(&gpu.device, file, &scene.evaluated_meshes, &mut caches, &requests)?;
             self.meshes.extend(caches);
             self.stats.extract += stats.extract;
             self.stats.upload += stats.upload;
@@ -297,6 +297,20 @@ impl GpuScene {
         self.stats.vertices = self.meshes.values().map(|m| m.vertices).sum();
         self.stats.triangles = self.meshes.values().map(|m| m.triangles).sum();
         Ok(())
+    }
+
+    /// Takes the objects of `scene` in place of those there, as the depsgraph evaluated them for
+    /// another frame: evaluated meshes are extracted again, the file's meshes are kept.
+    pub fn set_objects(&mut self, gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<(), String> {
+        self.objects = scene.objects.par_iter().map(|o| ObjectRef::read(file, scene, o)).collect();
+        self.meshes.retain(|key, _| key & blenkernel::scene::EVALUATED_MESH_KEYS == 0);
+        self.camera = scene.camera.map(|(world, _)| world);
+        self.camera_dof = scene.camera.and_then(|(world, data)| {
+            CameraDof::read(file, data?, &world, &|ob| scene.object_world(Some(ob)).map(|(w, _)| w))
+        });
+        self.update = next_update();
+        let shadings = [self.display.shading.clone(), self.view_shading.clone()];
+        self.ensure(gpu, file, scene, &shadings.each_ref())
     }
 
     /// The size of each object's data.
@@ -367,7 +381,7 @@ impl GpuScene {
 #[must_use]
 pub fn extract_scene(file: &BlendFile, scene: &DisplayScene) -> (Vec<(u32, usize)>, SceneStats) {
     let t0 = std::time::Instant::now();
-    let read = draw_cache_extract::read_meshes(file, &mesh_requests(scene, &[]));
+    let read = draw_cache_extract::read_meshes_with(file, &scene.evaluated_meshes, &mesh_requests(scene, &[]));
     let t1 = std::time::Instant::now();
     let batches = draw_cache_extract::extract_meshes(file, &read);
     let stats = SceneStats {

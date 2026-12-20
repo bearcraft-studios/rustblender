@@ -13,6 +13,7 @@
 
 use super::overlay_object::empty_type;
 use blenkernel::mesh::material_slots;
+use blenkernel::scene::PosedBone;
 use blenlib::{Float3x3, Float4x4};
 use blenloader::{BlendFile, StructRef};
 
@@ -243,9 +244,16 @@ fn bone_collections(file: &BlendFile, arm: &StructRef<'_>) -> (Vec<String>, Vec<
 }
 
 impl ArmatureData {
-    /// Reads the armature `arm` of object `ob`, as it is at rest for the edit mode.
+    /// Reads the armature `arm` of object `ob`, as it is at rest for the edit mode. `posed`, the
+    /// pose the depsgraph evaluated, takes the place of the one saved with the object.
     #[must_use]
-    pub fn read(file: &BlendFile, ob: &StructRef<'_>, arm: &StructRef<'_>, is_edit: bool) -> Self {
+    pub fn read(
+        file: &BlendFile,
+        ob: &StructRef<'_>,
+        arm: &StructRef<'_>,
+        is_edit: bool,
+        posed: Option<&[PosedBone]>,
+    ) -> Self {
         let mut bones: Vec<Bone> = Vec::new();
         let (in_any, in_shown) = bone_collections(file, arm);
         let active = arm.deref("act_bone").and_then(|b| b.first()).map(|b| name(&b));
@@ -283,14 +291,14 @@ impl ArmatureData {
             stack.extend(children.into_iter().rev().map(|c| (c, Some(index))));
         }
         if !is_edit && let Some(pose) = ob.deref("pose").and_then(|p| p.first()) {
-            read_pose(&pose, &mut bones, &rest);
+            read_pose(&pose, &mut bones, &rest, posed);
         }
         Self { flag: i(arm, "flag"), drawtype: i(arm, "drawtype"), axes_position: f(arm, "axes_position"), bones }
     }
 }
 
 /// Moves `bones` to where the pose has them.
-fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3]) {
+fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed: Option<&[PosedBone]>) {
     const POSE_SELECTED: i64 = 1 << 6;
     const DRAW_HIDDEN: i64 = 1 << 1;
     const DRAW_NO_CUSTOM_BONE_SIZE: i64 = 1 << 0;
@@ -298,12 +306,25 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3]) {
     let by_name = |n: &str| channels.iter().find(|c| c.string("name").is_some_and(|c| c == n));
     let found: Vec<Option<&StructRef<'_>>> = bones.iter().map(|b| by_name(&b.name)).collect();
     let selected: Vec<bool> = found.iter().map(|c| c.is_some_and(|c| i(c, "flag") & POSE_SELECTED != 0)).collect();
-    let mats: Vec<Float4x4> = found.iter().map(|c| c.map_or(Float4x4::IDENTITY, |c| mat4(c, "pose_mat"))).collect();
+    let evaluated: Vec<Option<&PosedBone>> =
+        bones.iter().map(|b| posed.and_then(|p| p.iter().find(|e| e.name == b.name))).collect();
+    let mats: Vec<Float4x4> = found
+        .iter()
+        .zip(&evaluated)
+        .map(|(c, e)| match e {
+            Some(e) => e.pose_mat,
+            None => c.map_or(Float4x4::IDENTITY, |c| mat4(c, "pose_mat")),
+        })
+        .collect();
     let ends: Vec<([f32; 3], [f32; 3])> = found
         .iter()
-        .map(|c| {
-            let at = |n: &str| c.and_then(|c| c.floats::<3>(n)).unwrap_or_default();
-            (at("pose_head"), at("pose_tail"))
+        .zip(&evaluated)
+        .map(|(c, e)| match e {
+            Some(e) => (e.head, e.tail),
+            None => {
+                let at = |n: &str| c.and_then(|c| c.floats::<3>(n)).unwrap_or_default();
+                (at("pose_head"), at("pose_tail"))
+            }
         })
         .collect();
     let parents: Vec<Option<usize>> = bones.iter().map(|b| b.parent).collect();
