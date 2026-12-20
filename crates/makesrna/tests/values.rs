@@ -98,13 +98,14 @@ fn values_are_written() {
 /// the menus that hold the render engine of an add-on, the studio lights and the colour spaces
 /// found in the files of the program (7). The older two files also differ in the shader nodes
 /// their upgrade makes (the Principled BSDF's inputs and panel numbers, the sockets that hide
-/// their values, `is_runtime_data` and `is_valid`): that is the loader's, not RNA's.
+/// their values, `is_runtime_data` and `is_valid`, and now the label of the sockets the upgrade
+/// puts in other places: 3 and 1): that is the loader's, not RNA's.
 const KNOWN: &[(&str, usize, usize)] =
-    &[("v503_scene", 83, 4077), ("v503_everything", 275, 33120), ("v500_scene", 119, 4196), ("v405_scene", 114, 4198)];
+    &[("v503_scene", 83, 4077), ("v503_everything", 275, 33120), ("v500_scene", 122, 4196), ("v405_scene", 115, 4198)];
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
-const UI_ANSWERS: usize = 3128;
+const UI_ANSWERS: usize = 3132;
 
 struct Walk<'a> {
     rna: &'a Rna<'a>,

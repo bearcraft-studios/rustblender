@@ -14,7 +14,7 @@ use rna::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Writes that end differently, and writes behind callbacks that aren't ported. They only go down.
-const KNOWN: (usize, usize) = (28, 1118);
+const KNOWN: (usize, usize) = (18, 1108);
 
 /// Where every struct of an ID is, by the paths of the script.
 fn places(rna: &Rna) -> HashMap<String, PointerRna> {
@@ -113,8 +113,15 @@ fn unesc(s: &str) -> String {
     out
 }
 
-/// Writes a value as the script wrote it down.
+/// Writes a value as the script wrote it down, and asks for the update the script's assignment
+/// asks for (an update that isn't ported is left out, which the differences then show).
 fn write(rna: &mut Rna, data: &PointerRna, id: PropId, text: &str) -> Res<()> {
+    write_value(rna, data, id, text)?;
+    let _ = rna.property_update(data, id);
+    Ok(())
+}
+
+fn write_value(rna: &mut Rna, data: &PointerRna, id: PropId, text: &str) -> Res<()> {
     let p = rna.brna.prop(id);
     let parts = || text.split(',').filter(|t| !t.is_empty());
     match p.type_ {
@@ -201,6 +208,9 @@ fn writes_are_the_originals() {
     seams.sort_unstable_by(|a, b| b.cmp(a));
     for (c, n) in seams.iter().take(400) {
         println!("  {c} {n}");
+    }
+    for d in &different {
+        println!("DIFF {d}");
     }
     assert!(
         different.len() <= KNOWN.0 && not_ported <= KNOWN.1,

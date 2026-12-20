@@ -154,12 +154,15 @@ static FUNCS: &[(&str, Func)] = &[
         }),
     ),
     (
-        // `BKE_brush_scale_size`, which divides by the new size and not the old one: the size in
-        // pixels stays, but where there was none before.
+        // `BKE_brush_scale_size`, which divides by the new size and not the old one (so the scale
+        // is 1.0, but NaN for 0, NaN and infinity): written as Blender writes it.
         "rna_Brush_set_unprojected_size",
         Func::FloatSet(|r, p, v| {
             let b: &mut Brush = r.dna_mut(p)?;
-            let scale = if b.unprojected_size == 0.0 { v } else { 1.0 };
+            let mut scale = v;
+            if b.unprojected_size != 0.0 {
+                scale /= v;
+            }
             b.size = (b.size as f32 * scale) as i32;
             b.unprojected_size = v;
             Ok(())

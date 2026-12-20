@@ -20,6 +20,12 @@ fn base_tile<'a>(r: &'a Rna, p: &PointerRna) -> Res<&'a ImageTile> {
     main.dna(main.follow(p.dna()?.offset(offset_of!(Image, tiles)))?.ok_or(RnaError::NoData)?)
 }
 
+/// [`base_tile`], to write.
+fn base_tile_mut<'a>(r: &'a mut Rna, p: &PointerRna) -> Res<&'a mut ImageTile> {
+    let at = r.main()?.follow(p.dna()?.offset(offset_of!(Image, tiles)))?.ok_or(RnaError::NoData)?;
+    r.main_mut()?.dna_mut(at)
+}
+
 fn view_names(r: &Rna, image: DataPtr) -> Res<Vec<Vec<u8>>> {
     let views = links(r, image.offset(offset_of!(Image, views)))?;
     views.into_iter().map(|v| Ok(chars(&r.main()?.dna::<ImageView>(v)?.name))).collect()
@@ -43,6 +49,46 @@ static FUNCS: &[(&str, Func)] = &[
         Func::FloatArrayGet(|r, p, v| {
             for (to, from) in v.iter_mut().zip(base_tile(r, p)?.gen_color) {
                 *to = from;
+            }
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Image_generated_width_set",
+        Func::IntSet(|r, p, v| {
+            base_tile_mut(r, p)?.gen_x = v.clamp(1, 65536);
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Image_generated_height_set",
+        Func::IntSet(|r, p, v| {
+            base_tile_mut(r, p)?.gen_y = v.clamp(1, 65536);
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Image_generated_type_set",
+        Func::EnumSet(|r, p, v| {
+            base_tile_mut(r, p)?.gen_type = v as _;
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Image_generated_float_set",
+        Func::BoolSet(|r, p, v| {
+            let tile = base_tile_mut(r, p)?;
+            let flag = i32::from(tile.gen_flag);
+            tile.gen_flag = (if v { flag | IMA_GEN_FLOAT } else { flag & !IMA_GEN_FLOAT }) as _;
+            Ok(())
+        }),
+    ),
+    (
+        "rna_Image_generated_color_set",
+        Func::FloatArraySet(|r, p, v| {
+            for (to, from) in base_tile_mut(r, p)?.gen_color.iter_mut().zip(v) {
+                // `std::clamp`: not a number stays.
+                *to = from.clamp(0.0, f32::MAX);
             }
             Ok(())
         }),

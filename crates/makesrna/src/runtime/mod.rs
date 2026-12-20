@@ -40,6 +40,7 @@ mod rna_attribute;
 mod rna_brush;
 mod rna_camera;
 mod rna_color;
+mod rna_data_updates;
 mod rna_grease_pencil;
 mod rna_image;
 mod rna_layer;
@@ -80,6 +81,7 @@ pub fn registry() -> Registry {
     rna_color::register(&mut r);
     rna_image::register(&mut r);
     rna_layer::register(&mut r);
+    rna_data_updates::register(&mut r);
     rna_mesh::register(&mut r);
     rna_nodetree::register(&mut r);
     rna_object::register(&mut r);

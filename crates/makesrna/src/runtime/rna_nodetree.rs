@@ -265,6 +265,16 @@ static FUNCS: &[(&str, Func)] = &[
         "rna_NodeSocket_bl_label_get",
         Func::StringGet(|r, p| Ok(socket_type_label(i32::from(r.dna::<bNodeSocket>(p)?.r#type)).into())),
     ),
+    (
+        // `bke::node_socket_label` of a socket without a declaration: its label, or else its name.
+        // A declaration's own label function (`label_fn`) waits for the node declarations.
+        "rna_NodeSocket_label_get",
+        Func::StringGet(|r, p| {
+            let s: &bNodeSocket = r.dna(p)?;
+            let shown = if s.label[0] != 0 { str_of(&s.label) } else { str_of(&s.name) };
+            Ok(shown.as_bytes().to_vec())
+        }),
+    ),
     ("rna_node_type_get", Func::StringGet(node_type)),
     ("rna_Node_color_tag_get", Func::EnumGet(node_color_tag)),
     // A node type's name and description are those of its struct.

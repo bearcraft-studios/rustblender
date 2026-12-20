@@ -34,10 +34,15 @@ fn storage(p: &PointerRna) -> Res<DataPtr> {
     Ok(owner(p)?.offset(offset_of!(Mesh, attribute_storage)))
 }
 
+/// Where the values of one of the attributes of the mesh `id` begin.
+fn first_of(r: &Rna, id: DataPtr, name: &[u8]) -> Res<Option<DataPtr>> {
+    let found = lookup(r, id.offset(offset_of!(Mesh, attribute_storage)), name)?;
+    Ok(found.map(|a| values(r, a)).transpose()?.flatten().map(|v| v.0))
+}
+
 /// Where the values of one of the mesh's attributes begin.
 fn first(r: &Rna, p: &PointerRna, name: &[u8]) -> Res<Option<DataPtr>> {
-    let found = lookup(r, storage(p)?, name)?;
-    Ok(found.map(|a| values(r, a)).transpose()?.flatten().map(|v| v.0))
+    first_of(r, owner(p)?, name)
 }
 
 /// The elements of a mesh: where the first is, the bytes of each and how many.
@@ -127,13 +132,18 @@ fn face_positions(r: &Rna, p: &PointerRna) -> Res<Vec<[f32; 3]>> {
 
 /// `BKE_mesh_texspace_ensure`: the middle and half the size of the mesh, unless they are set.
 fn texture_space(r: &Rna, p: &PointerRna) -> Res<([f32; 3], [f32; 3])> {
-    let m = mesh(r, p)?;
+    texture_space_of(r, owner(p)?)
+}
+
+/// [`texture_space`] of the mesh `id`.
+fn texture_space_of(r: &Rna, id: DataPtr) -> Res<([f32; 3], [f32; 3])> {
+    let m: &Mesh = r.main()?.dna(id)?;
     let auto = m.texspace_flag as i32 & consts::ME_TEXSPACE_FLAG_AUTO != 0;
     if !auto || m.texspace_flag as i32 & consts::ME_TEXSPACE_FLAG_AUTO_EVALUATED != 0 {
         return Ok((m.texspace_location, m.texspace_size));
     }
     let (mut low, mut high) = ([-1.0f32; 3], [1.0f32; 3]);
-    if let (Some(at), true) = (first(r, p, b"position")?, m.verts_num > 0) {
+    if let (Some(at), true) = (first_of(r, id, b"position")?, m.verts_num > 0) {
         (low, high) = ([f32::MAX; 3], [f32::MIN; 3]);
         for co in r.main()?.slice(at, m.verts_num as usize * 12)?.as_chunks::<12>().0 {
             let co: [f32; 3] = bytemuck::pod_read_unaligned(co);
@@ -178,6 +188,146 @@ fn weights(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) -> Re
         return r.iterator_array_begin(iter, first, n, size_of::<dna::MDeformWeight>() as u32, None);
     }
     r.iterator_array_begin(iter, None, 0, 0, None)
+}
+
+/// The first layer of a type in a `CustomData` (`CustomData_get_layer`): where its values begin.
+fn custom_layer(r: &Rna, data: DataPtr, type_: i32) -> Res<Option<DataPtr>> {
+    let main = r.main()?;
+    let n = main.dna::<dna::CustomData>(data)?.totlayer.max(0) as usize;
+    let Some(layers) = main.follow(data.offset(offset_of!(dna::CustomData, layers)))? else { return Ok(None) };
+    for i in 0..n {
+        let at = layers.offset(i * size_of::<dna::CustomDataLayer>());
+        if main.dna::<dna::CustomDataLayer>(at)?.r#type == type_ {
+            return main.follow(at.offset(offset_of!(dna::CustomDataLayer, data)));
+        }
+    }
+    Ok(None)
+}
+
+/// `n` values of an attribute of the mesh `id` by name; one kept for all is repeated.
+fn attribute_vec<T: bytemuck::Pod>(r: &Rna, id: DataPtr, name: &[u8], n: usize) -> Res<Option<Vec<T>>> {
+    let Some(a) = lookup(r, id.offset(offset_of!(Mesh, attribute_storage)), name)? else { return Ok(None) };
+    let Some((at, size, single)) = values(r, a)? else { return Ok(None) };
+    if single {
+        return Ok(Some(vec![r.main()?.read::<T>(at)?; n]));
+    }
+    if size < n {
+        return Ok(None);
+    }
+    Ok(Some(bytemuck::pod_collect_to_vec(r.main()?.slice(at, n * size_of::<T>())?)))
+}
+
+/// The mesh `id` as the kernel's functions take it: the topology and what the normals depend on.
+fn kernel_mesh(r: &Rna, id: DataPtr) -> Res<blenkernel::mesh::Mesh<'static>> {
+    let main = r.main()?;
+    let m: &Mesh = main.dna(id)?;
+    let (verts, edges, faces, corners) = (
+        m.verts_num.max(0) as usize,
+        m.edges_num.max(0) as usize,
+        m.faces_num.max(0) as usize,
+        m.corners_num.max(0) as usize,
+    );
+    let face_offsets = match main.follow(id.offset(offset_of!(Mesh, face_offset_indices)))? {
+        Some(at) => bytemuck::pod_collect_to_vec(main.slice(at, (faces + 1) * 4)?),
+        None => vec![0; faces + 1],
+    };
+    let mut mesh = blenkernel::mesh::Mesh {
+        name: String::new(),
+        block: 0,
+        positions: attribute_vec(r, id, b"position", verts)?.unwrap_or_else(|| vec![[0.0; 3]; verts]).into(),
+        edges: attribute_vec(r, id, b".edge_verts", edges)?.unwrap_or_else(|| vec![[0; 2]; edges]).into(),
+        face_offsets: face_offsets.into(),
+        corner_verts: attribute_vec(r, id, b".corner_vert", corners)?.unwrap_or_else(|| vec![0; corners]).into(),
+        corner_edges: attribute_vec(r, id, b".corner_edge", corners)?.unwrap_or_else(|| vec![0; corners]).into(),
+        sharp_faces: None,
+        material_indices: None,
+        materials: Vec::new(),
+        sharp_edges: None,
+        custom_normals: None,
+        format: blenkernel::mesh::MeshFormat::Attributes,
+    };
+    let flags = |name: &[u8], n| -> Res<Option<Vec<bool>>> {
+        Ok(attribute_vec::<u8>(r, id, name, n)?.map(|v| v.into_iter().map(|b| b != 0).collect()))
+    };
+    mesh.sharp_faces = flags(b"sharp_face", faces)?;
+    mesh.sharp_edges = flags(b"sharp_edge", edges)?;
+    mesh.custom_normals = attribute_vec(r, id, b"custom_normal", corners)?.map(Into::into);
+    Ok(mesh)
+}
+
+/// The normals of a mesh, made when first asked for.
+struct Cached {
+    key: u64,
+    vert: Option<Vec<[f32; 3]>>,
+    corner: Option<Vec<[f32; 3]>>,
+}
+
+thread_local! {
+    /// The normals of the mesh last asked, with what they were made from: a property read per
+    /// element would make them again for each (`Mesh::vert_normals` keeps them in a cache).
+    static NORMALS: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A normal of the mesh at `p`: of a vertex, or of a corner.
+fn normal_at(r: &Rna, p: &PointerRna, element: Element) -> Res<[f32; 3]> {
+    use std::hash::{Hash, Hasher};
+    let mesh = kernel_mesh(r, owner(p)?)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    owner(p)?.addr.0.hash(&mut hasher);
+    bytemuck::cast_slice::<_, u8>(&mesh.positions).hash(&mut hasher);
+    bytemuck::cast_slice::<_, u8>(&mesh.corner_verts).hash(&mut hasher);
+    bytemuck::cast_slice::<_, u8>(&mesh.face_offsets).hash(&mut hasher);
+    (&mesh.sharp_faces, &mesh.sharp_edges).hash(&mut hasher);
+    mesh.custom_normals.as_deref().map(bytemuck::cast_slice::<_, u8>).hash(&mut hasher);
+    let key = hasher.finish();
+    let index = element.index(r, p)?;
+    NORMALS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.as_ref().is_none_or(|c| c.key != key) {
+            *cache = Some(Cached { key, vert: None, corner: None });
+        }
+        let Some(cached) = cache.as_mut() else { return Err(RnaError::NoData) };
+        let list = match element {
+            Element::Vertex => cached.vert.get_or_insert_with(|| mesh.vert_normals()),
+            _ => cached.corner.get_or_insert_with(|| mesh.corner_normals()),
+        };
+        list.get(index).copied().ok_or(RnaError::NoData)
+    })
+}
+
+/// The tangent layer of the corner at `p`: four numbers, if the mesh has one.
+fn corner_tangent(r: &Rna, p: &PointerRna) -> Res<Option<[f32; 4]>> {
+    let id = owner(p)?;
+    let Some(at) = custom_layer(r, id.offset(offset_of!(Mesh, corner_data)), consts::CD_MLOOPTANGENT)? else {
+        return Ok(None);
+    };
+    r.main()?.read(at.offset(Element::Corner.index(r, p)? * 16)).map(Some)
+}
+
+/// `BKE_mesh_texspace_get`: of the mesh that gives the texture space (`texcomesh`) if there is one.
+fn texture_space_source(r: &Rna, p: &PointerRna) -> Res<([f32; 3], [f32; 3])> {
+    let id = owner(p)?;
+    let from = r.main()?.follow(id.offset(offset_of!(Mesh, texcomesh)))?;
+    texture_space_of(r, from.unwrap_or(id))
+}
+
+/// `rna_Mesh_update_draw`: nothing for a mesh no one uses.
+fn update_draw(r: &mut Rna, p: &PointerRna) -> Res<()> {
+    if mesh(r, p)?.id.us > 0 {
+        r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id);
+    }
+    Ok(())
+}
+
+/// The three updates of the selection modes of painting: which flags are cleared.
+fn clear_edit_flags(r: &mut Rna, p: &PointerRna, clear: i32, only_if_both: bool) -> Res<()> {
+    let m: &mut Mesh = r.id_mut(p)?;
+    let flag = i32::from(m.editflag);
+    let both = consts::ME_EDIT_PAINT_VERT_SEL | consts::ME_EDIT_PAINT_FACE_SEL;
+    if !only_if_both || flag & both == both {
+        m.editflag = (flag & !clear) as _;
+    }
+    update_draw(r, p)
 }
 
 static ELEMENTS: &[(&str, Func)] = &[
@@ -271,6 +421,68 @@ static ELEMENTS: &[(&str, Func)] = &[
         }),
     ),
     (
+        "rna_MeshVertex_normal_get",
+        Func::FloatArrayGet(|r, p, v| {
+            give(v, normal_at(r, p, Element::Vertex)?);
+            Ok(())
+        }),
+    ),
+    (
+        "rna_MeshVertex_undeformed_co_get",
+        Func::FloatArrayGet(|r, p, v| {
+            let id = owner(p)?;
+            let index = Element::Vertex.index(r, p)?;
+            let orco = custom_layer(r, id.offset(offset_of!(Mesh, vert_data)), consts::CD_ORCO)?;
+            let out = match orco {
+                // Normalised to 0..1 in the layer: back to where the vertex is.
+                Some(at) => {
+                    let orco: [f32; 3] = r.main()?.read(at.offset(index * 12))?;
+                    let (location, size) = texture_space_source(r, p)?;
+                    {
+                        let mut out = location;
+                        for ((o, c), s) in out.iter_mut().zip(orco).zip(size) {
+                            *o += c * s;
+                        }
+                        out
+                    }
+                }
+                None => r.main()?.read(p.dna()?)?,
+            };
+            give(v, out);
+            Ok(())
+        }),
+    ),
+    (
+        "rna_MeshLoop_normal_get",
+        Func::FloatArrayGet(|r, p, v| {
+            give(v, normal_at(r, p, Element::Corner)?);
+            Ok(())
+        }),
+    ),
+    (
+        "rna_MeshLoop_tangent_get",
+        Func::FloatArrayGet(|r, p, v| {
+            let t = corner_tangent(r, p)?.unwrap_or([0.0; 4]);
+            give(v, [t[0], t[1], t[2]]);
+            Ok(())
+        }),
+    ),
+    ("rna_MeshLoop_bitangent_sign_get", Func::FloatGet(|r, p| Ok(corner_tangent(r, p)?.map_or(0.0, |t| t[3])))),
+    (
+        "rna_MeshLoop_bitangent_get",
+        Func::FloatArrayGet(|r, p, v| {
+            let Some(t) = corner_tangent(r, p)? else {
+                give(v, [0.0; 3]);
+                return Ok(());
+            };
+            let n = normal_at(r, p, Element::Corner)?;
+            // `cross_v3_v3v3` of the normal and the tangent, scaled by the sign.
+            let c = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+            give(v, [c[0] * t[3], c[1] * t[3], c[2] * t[3]]);
+            Ok(())
+        }),
+    ),
+    (
         "rna_Mesh_texspace_editable",
         Func::Editable(|r, p| {
             let auto = mesh(r, p)?.texspace_flag as i32 & consts::ME_TEXSPACE_FLAG_AUTO != 0;
@@ -294,6 +506,15 @@ static ELEMENTS: &[(&str, Func)] = &[
 ];
 
 static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_Mesh_update_bone_selection_mode",
+        Func::Update(|r, p, _| {
+            clear_edit_flags(r, p, consts::ME_EDIT_PAINT_VERT_SEL | consts::ME_EDIT_PAINT_FACE_SEL, false)
+        }),
+    ),
+    ("rna_Mesh_update_vertmask", Func::Update(|r, p, _| clear_edit_flags(r, p, consts::ME_EDIT_PAINT_FACE_SEL, true))),
+    ("rna_Mesh_update_facemask", Func::Update(|r, p, _| clear_edit_flags(r, p, consts::ME_EDIT_PAINT_VERT_SEL, true))),
+    ("rna_Mesh_update_draw", Func::Update(|r, p, _| update_draw(r, p))),
     ("rna_Mesh_vertices_length", Func::CollectionLength(|r, p| Ok(mesh(r, p)?.verts_num))),
     ("rna_Mesh_vertex_normals_length", Func::CollectionLength(|r, p| Ok(mesh(r, p)?.verts_num))),
     ("rna_Mesh_edges_length", Func::CollectionLength(|r, p| Ok(mesh(r, p)?.edges_num))),

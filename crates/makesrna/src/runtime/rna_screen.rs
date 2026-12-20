@@ -223,6 +223,21 @@ static FUNCS: &[(&str, Func)] = &[
     // (`ARegion::runtime`, `SpaceProperties::runtime`): data alone has none.
     ("rna_Region_search_filter_get", Func::StringGet(|_, _| Ok(Vec::new()))),
     ("rna_SpaceProperties_search_filter_get", Func::StringGet(|_, _| Ok(Vec::new()))),
+    // The panel categories of a region are made when it draws (`ARegion::runtime->panels_category`):
+    // without a window there are none, as in Blender run without a window.
+    (
+        "rna_Region_active_panel_category_editable_get",
+        Func::Editable(|_, _| Ok((0, Some("This region does not support panel categories")))),
+    ),
+    ("rna_Region_active_panel_category_get", Func::EnumGet(|_, _| Ok(-1))),
+    (
+        "rna_Region_active_panel_category_itemf",
+        Func::EnumItems(|_, _, _| {
+            const NONE: &[rna::EnumPropertyItem] =
+                &[rna::item(-1, "UNSUPPORTED", 0, "Not Supported", "This region does not support panel categories")];
+            Ok(std::borrow::Cow::Borrowed(NONE))
+        }),
+    ),
     // So are the tools (`bToolRef::runtime`).
     ("rna_WorkSpaceTool_use_brushes_get", Func::BoolGet(|_, _| Ok(false))),
     ("rna_WorkSpaceTool_has_datablock_get", Func::BoolGet(|_, _| Ok(false))),
