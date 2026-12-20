@@ -26,13 +26,11 @@ use crate::armature::{
     Bone, PoseChannel, bbone_clamp_segment_index, bbone_deform_segment_index, inverted, normalized_ex,
 };
 use crate::armature_deform::distfactor_to_bone;
-use crate::attribute_math::{Kind, Matrix, Quaternion};
 use crate::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute, AttributeStorage};
 use crate::fcurve::{calculate_fcurve, fcurve_is_empty};
 use crate::fcurve_driver::{DriverContext, target_matrix_to_rot_channels};
 use crate::id_read::IdReader;
-use crate::mesh::Mesh;
-use crate::mesh_attributes::{adapt_domain, domain_size, for_each_pair};
+use crate::mesh_attributes::{adapt_domain, domain_size};
 use crate::nla::is_eqf;
 use crate::object::Object;
 use crate::object_eval::{EvalMesh, EvalObject, EvalObjects, defvert_find};
@@ -1731,50 +1729,6 @@ fn geometry_attribute(d: &GeometryAttribute, t: &EvalObject<'_>, m: &Float4x4) -
     if a.apply_target_transform != 0 { t.object_to_world.mul(&result) } else { result }
 }
 
-/// Values of a type whose mean isn't the mean of its numbers, in another domain of a mesh
-/// (`adapt_mesh_attribute_domain`). Corners have the value of their vertex or face, edges are between
-/// their two vertices, and all others have the mean of what is on them.
-fn mixed<K: Kind>(mesh: &Mesh<'_>, src: &[K::Value], from: AttrDomain, to: AttrDomain) -> Option<Vec<K::Value>> {
-    use AttrDomain::{Corner, Edge, Face, Point};
-    let at = |i: i32| src.get(usize::try_from(i).ok()?).copied();
-    if (from, to) == (Point, Edge) {
-        return mesh.edges.iter().map(|&[a, b]| Some(K::mix2(0.5, at(a)?, at(b)?))).collect();
-    }
-    let mut sums = vec![(K::ZERO, 0.0f32); domain_size(mesh, to)];
-    let mut copies = vec![K::DEFAULT; if to == Corner { sums.len() } else { 0 }];
-    for_each_pair(mesh, from, to, &mut |to, from| {
-        let (Ok(to), Some(v)) = (usize::try_from(to), at(from)) else { return };
-        if let Some(copy) = copies.get_mut(to) {
-            *copy = v;
-        }
-        if let Some((sum, total)) = sums.get_mut(to) {
-            (*sum, *total) = (K::add(*sum, v, 1.0), *total + 1.0);
-        }
-    })?;
-    if to == Corner && matches!(from, Point | Face) {
-        return Some(copies);
-    }
-    let mean = |(sum, total): (K::Sum, f32)| if total > 0.0 { K::finish(sum, 1.0 / total) } else { K::DEFAULT };
-    Some(sums.into_iter().map(mean).collect())
-}
-
-/// The values of an attribute in a domain.
-fn values_on(mesh: &Mesh<'_>, a: &Attribute<'_>, to: AttrDomain) -> Option<AttrValues<'static>> {
-    let values = a.data.values();
-    if a.domain != to && values.len() == domain_size(mesh, a.domain) {
-        match values {
-            AttrValues::Float4x4(v) => {
-                return Some(AttrValues::Float4x4(mixed::<Matrix>(mesh, v, a.domain, to)?.into()));
-            }
-            AttrValues::Quaternion(v) => {
-                return Some(AttrValues::Quaternion(mixed::<Quaternion>(mesh, v, a.domain, to)?.into()));
-            }
-            _ => {}
-        }
-    }
-    adapt_domain(mesh, values, a.domain, to)
-}
-
 /// The matrix that an attribute of a mesh gives for one element, read as the type the constraint
 /// wants (`value_attribute_to_matrix`). **Not yet:** colours in bytes.
 fn sample_attribute(m: &EvalMesh<'_>, d: &dna::bGeometryAttributeConstraint, name: &str) -> Option<Float4x4> {
@@ -1790,7 +1744,7 @@ fn sample_attribute(m: &EvalMesh<'_>, d: &dna::bGeometryAttributeConstraint, nam
             i = 0;
             v.clone().into_owned()
         }
-        Some(a) => values_on(mesh, a, to)?,
+        Some(a) => adapt_domain(mesh, a.data.values(), a.domain, to)?,
         None => {
             let group = m.vertex_group(name)?;
             let weight = |i| defvert_find(m.deform_verts.vert(i), group).unwrap_or(0.0);

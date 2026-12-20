@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Normals and triangles of every test mesh, bit for bit what Blender 5.3.1 computes
-//! (`tests/data/v503_*_bits.json`, made by `tools/blenlib_reference.py ... mesh`).
+//! (`tests/data/v503_*_bits.json`, made by `tools/blenlib_reference.py ... mesh`), and attributes of every type
+//! moved between a mesh's parts (`v503_domains.json`).
 
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
@@ -20,6 +21,7 @@ use blenlib::polyfill::{polyfill_2d, project_to_plane};
 use blenlib::polyfill_beautify::polyfill_beautify;
 use blenloader::BlendFile;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 fn data(name: &str) -> String {
@@ -168,12 +170,91 @@ fn normals_and_triangles_have_the_originals_bits() {
     assert_eq!(p.differing, 0);
 }
 
-/// The original stores folders in every file it saves; this one was saved from a neutral one.
+/// The original stores folders in every file it saves; these were saved from a neutral one.
 #[test]
-fn the_polygon_file_carries_no_user_path() {
-    let file = BlendFile::open(data("v503_ngons.blend")).unwrap();
-    let needle = b"\\Users\\";
-    for (i, _) in file.bytes().windows(needle.len()).enumerate().filter(|(_, w)| w == needle) {
-        assert!(file.bytes()[i + needle.len()..].starts_with(b"Public"), "a user folder at byte {i}");
+fn the_files_carry_no_user_path() {
+    for name in ["v503_ngons.blend", "v503_legacy.blend"] {
+        let file = BlendFile::open(data(name)).unwrap();
+        let needle = b"\\Users\\";
+        for (i, _) in file.bytes().windows(needle.len()).enumerate().filter(|(_, w)| w == needle) {
+            assert!(file.bytes()[i + needle.len()..].starts_with(b"Public"), "{name}: a user folder at byte {i}");
+        }
     }
+}
+
+/// What `every_type_checks` of `tools/blenlib_reference.py` stores on element `i`.
+fn every_type(kind: &str, size: usize) -> AttrValues<'static> {
+    fn row<T: Clone, const N: usize>(size: usize, f: impl Fn(i64, i64) -> T) -> Cow<'static, [[T; N]]> {
+        (0..size as i64).map(|i| std::array::from_fn(|k| f(i, k as i64))).collect::<Vec<_>>().into()
+    }
+    fn one<T: Clone>(size: usize, f: impl Fn(i64) -> T) -> Cow<'static, [T]> {
+        (0..size as i64).map(f).collect::<Vec<_>>().into()
+    }
+    let wide = |i: i64, k: i64| ((i * 7 + k * k * 5 + k * i * 3) % 23) as f64 / 3.0 - 3.5;
+    let single = |i: i64, k: i64| wide(i, k) as f32;
+    match kind {
+        "BOOLEAN" => AttrValues::Bool(one(size, |i| u8::from(i * 5 % 7 < 4))),
+        "INT8" => AttrValues::Int8(one(size, |i| (i * i * 3 % 251 - 125) as i8)),
+        "INT16_2D" => AttrValues::Int16_2D(row(size, |i, k| ((i * 7919 + k * 3331) % 60001 - 30000) as i16)),
+        "INT" => AttrValues::Int32(one(size, |i| (i * 104_729 % 1_999_993 - 999_999) as i32)),
+        "INT32_2D" => {
+            let v = |i, k| (i * 1_500_450_271 + k * 32_452_843) % 2_000_000_011 - 1_000_000_005;
+            AttrValues::Int32_2D(row(size, |i, k| v(i, k) as i32))
+        }
+        "FLOAT" => AttrValues::Float(one(size, |i| single(i, 0))),
+        "FLOAT2" => AttrValues::Float2(row(size, single)),
+        "FLOAT_VECTOR" => AttrValues::Float3(row(size, single)),
+        "FLOAT4X4" => {
+            let v = |i, k| if k % 4 < 3 { single(i, k) } else { f32::from(u8::from(k == 15)) };
+            AttrValues::Float4x4(one(size, |i| [0, 4, 8, 12].map(|c| [0, 1, 2, 3].map(|r| v(i, c + r)))))
+        }
+        "BYTE_COLOR" => AttrValues::ColorByte(row(size, |i, k| ((i * 37 + k * 11) % 256) as u8)),
+        "FLOAT_COLOR" => AttrValues::ColorFloat(row(size, single)),
+        _ => AttrValues::Quaternion(one(size, |i| {
+            let q = [0, 1, 2, 3].map(|k| wide(i, k));
+            let length = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+            q.map(|x| (x / length) as f32)
+        })),
+    }
+}
+
+/// The values one after another, floats as their bits.
+fn numbers(values: &AttrValues<'_>) -> Vec<u32> {
+    let floats = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect();
+    match values {
+        AttrValues::Bool(v) => v.iter().map(|&x| u32::from(x)).collect(),
+        AttrValues::Int8(v) => v.iter().map(|&x| i32::from(x).cast_unsigned()).collect(),
+        AttrValues::Int16_2D(v) => v.iter().flatten().map(|&x| i32::from(x).cast_unsigned()).collect(),
+        AttrValues::Int32(v) => v.iter().map(|x| x.cast_unsigned()).collect(),
+        AttrValues::Int32_2D(v) => v.iter().flatten().map(|x| x.cast_unsigned()).collect(),
+        AttrValues::ColorByte(v) => v.iter().flatten().map(|&x| u32::from(x)).collect(),
+        AttrValues::Float(v) => floats(v),
+        AttrValues::Float2(v) => floats(v.as_flattened()),
+        AttrValues::Float3(v) => floats(v.as_flattened()),
+        AttrValues::Float4x4(v) => floats(v.as_flattened().as_flattened()),
+        AttrValues::ColorFloat(v) | AttrValues::Quaternion(v) | AttrValues::Float4(v) => floats(v.as_flattened()),
+    }
+}
+
+/// All types an attribute can have, moved between all parts of two meshes by "Convert Attribute".
+#[test]
+fn attributes_of_every_type_move_like_the_originals() {
+    let file = BlendFile::open(data("v503_ngons.blend")).unwrap();
+    let meshes: Vec<Mesh<'_>> = file.ids(*b"ME").map(|b| Mesh::read(b).unwrap()).collect();
+    let expect: Value = serde_json::from_str(&std::fs::read_to_string(data("v503_domains.json")).unwrap()).unwrap();
+    let moved = expect["moved"].as_object().unwrap();
+    let mut off = Vec::new();
+    for (what, want) in moved {
+        let [name, kind, from, to] = what.split(' ').collect::<Vec<_>>().try_into().unwrap();
+        let mesh = meshes.iter().find(|m| m.name == name).unwrap();
+        let (from, to) = (domain(from), domain(to));
+        let got = numbers(&adapt_domain(mesh, &every_type(kind, domain_size(mesh, from)), from, to).unwrap());
+        let mix = |h: u64, n: &u32| (h ^ u64::from(*n)).wrapping_mul(0x100_0000_01b3);
+        let hash = format!("{:016x}", got.iter().fold(0xcbf2_9ce4_8422_2325, mix));
+        if (got.len() as u64, hash.as_str()) != (want[0].as_u64().unwrap(), want[1].as_str().unwrap()) {
+            off.push(what);
+        }
+    }
+    println!("attributes moved: {} of {} arrays differ {off:?}", off.len(), moved.len());
+    assert_eq!((moved.len(), off.len()), (288, 0));
 }

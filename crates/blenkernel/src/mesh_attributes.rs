@@ -5,23 +5,18 @@
 //
 // After source/blender/blenkernel/intern/mesh_attributes.cc and the mixers of
 // BKE_attribute_math.hh (v5.3.1): the same values added in the same order. The original has a function
-// for each pair of domains; here each pair is a list of who gives to whom. Not ported yet: matrices
-// and rotations, whose mean is taken of their parts.
+// for each pair of domains; here each pair is a list of who gives to whom.
 
 //! Attribute values of one part of a mesh seen from another: a vertex gets the mean of its corners, a
 //! face of its vertices, and so on.
 
 use crate::Mesh;
+use crate::attribute_math::{Kind, map_attr_values};
 use crate::attribute_storage::{AttrDomain, AttrValues};
 
 /// Calls `give(to, from)` for every element of `to` and everything of `from` it takes part in, in the
 /// original's order; `None` for domains a mesh doesn't have.
-pub(crate) fn for_each_pair(
-    mesh: &Mesh<'_>,
-    from: AttrDomain,
-    to: AttrDomain,
-    mut give: impl FnMut(i32, i32),
-) -> Option<()> {
+fn for_each_pair(mesh: &Mesh<'_>, from: AttrDomain, to: AttrDomain, mut give: impl FnMut(i32, i32)) -> Option<()> {
     use AttrDomain::{Corner, Edge, Face, Point};
     let corners = |mut f: Box<dyn FnMut(i32, i32, i32, i32) + '_>| {
         // Face, corner, the one after it and the one before it.
@@ -82,34 +77,64 @@ pub fn domain_size(mesh: &Mesh<'_>, domain: AttrDomain) -> usize {
     }
 }
 
-/// The mean of what each element gets (`SimpleMixer`, `SimpleMixerWithAccumulationType`): `N` numbers
-/// of type `A` are added up, then scaled. An element that gets nothing has the value of zeros.
-macro_rules! mean {
-    ($src:expr, $size:expr, $pairs:expr, $acc:ty, $n:literal, $wide:expr, $narrow:expr) => {{
-        let (wide, narrow) = ($wide, $narrow);
-        let mut sums = vec![([0.0 as $acc; $n], 0.0f32); $size];
-        $pairs(&mut |to: i32, from: i32| {
-            let (Ok(to), Ok(from)) = (usize::try_from(to), usize::try_from(from)) else { return };
-            if let (Some((sum, weight)), Some(&v)) = (sums.get_mut(to), $src.get(from)) {
-                let v: [$acc; $n] = wide(v);
-                for (s, x) in sum.iter_mut().zip(v) {
-                    *s += x;
+/// Values of `from` for every element of `to`: corners take those of their vertex or face, edges are between their
+/// two vertices, and all others get the mean of what is on them, or the type's default if that is nothing.
+fn mixed<K: Kind>(mesh: &Mesh<'_>, src: &[K::Value], from: AttrDomain, to: AttrDomain) -> Option<Vec<K::Value>> {
+    use AttrDomain::{Corner, Edge, Face, Point};
+    let at = |i: i32| src.get(usize::try_from(i).ok()?).copied();
+    let size = domain_size(mesh, to);
+    match (from, to) {
+        (Point, Edge) => mesh.edges.iter().map(|&[a, b]| Some(K::mix2(0.5, at(a)?, at(b)?))).collect(),
+        (Point | Face, Corner) => {
+            let mut copies = vec![K::DEFAULT; size];
+            for_each_pair(mesh, from, to, |to, from| {
+                if let (Some(copy), Some(v)) = (usize::try_from(to).ok().and_then(|to| copies.get_mut(to)), at(from)) {
+                    *copy = v;
                 }
-                *weight += 1.0;
+            })?;
+            Some(copies)
+        }
+        _ => {
+            let mut sums = vec![(K::ZERO, 0.0_f32); size];
+            for_each_pair(mesh, from, to, |to, from| {
+                let sum = usize::try_from(to).ok().and_then(|to| sums.get_mut(to));
+                if let (Some((sum, total)), Some(v)) = (sum, at(from)) {
+                    (*sum, *total) = (K::add(*sum, v, 1.0), *total + 1.0);
+                }
+            })?;
+            let mean = |(sum, total)| if total > 0.0 { K::finish(sum, 1.0 / total) } else { K::DEFAULT };
+            Some(sums.into_iter().map(mean).collect())
+        }
+    }
+}
+
+/// The same of a selection: one of faces reaches everything on them, one of edges both their ends; the other ways
+/// around, all parts must be selected.
+fn selected(mesh: &Mesh<'_>, src: &[u8], from: AttrDomain, to: AttrDomain) -> Option<Vec<u8>> {
+    use AttrDomain::{Corner, Edge, Face, Point};
+    let any = matches!((from, to), (Edge, Point) | (Face, _));
+    let mut counts = vec![[0_u32; 2]; domain_size(mesh, to)];
+    for_each_pair(mesh, from, to, |to, from| {
+        let (Ok(to), Ok(from)) = (usize::try_from(to), usize::try_from(from)) else { return };
+        if let (Some([set, all]), Some(&v)) = (counts.get_mut(to), src.get(from)) {
+            *set += u32::from(v != 0);
+            *all += 1;
+        }
+    })?;
+    if (from, to) == (Corner, Point) {
+        // The original starts with every vertex selected and only clears those of unselected corners and those
+        // without edges: one on an edge but in no face stays selected.
+        for v in mesh.edges.iter().flatten().filter_map(|&v| usize::try_from(v).ok()) {
+            if let Some(c @ [0, 0]) = counts.get_mut(v) {
+                *c = [1, 1];
             }
-        })?;
-        sums.into_iter()
-            .map(|(sum, weight)| {
-                let scale = <$acc>::from(1.0 / weight);
-                narrow(if weight > 0.0 { sum.map(|s| s * scale) } else { [0.0; $n] }, weight > 0.0)
-            })
-            .collect::<Vec<_>>()
-            .into()
-    }};
+        }
+    }
+    Some(counts.into_iter().map(|[set, all]| u8::from(set > 0 && (any || set == all))).collect())
 }
 
 /// `adapt_mesh_attribute_domain`: `values` of the domain `from` for every element of the domain `to`.
-/// `None` for domains a mesh doesn't have, the wrong number of values, and types not ported yet.
+/// `None` for domains a mesh doesn't have and the wrong number of values.
 #[must_use]
 pub fn adapt_domain(
     mesh: &Mesh<'_>,
@@ -117,85 +142,16 @@ pub fn adapt_domain(
     from: AttrDomain,
     to: AttrDomain,
 ) -> Option<AttrValues<'static>> {
-    use AttrDomain::{Corner, Edge, Face, Point};
     if values.len() != domain_size(mesh, from) {
         return None;
     }
     if from == to {
         return Some(values.clone().into_owned());
     }
-    let size = domain_size(mesh, to);
-    let pairs = |give: &mut dyn FnMut(i32, i32)| for_each_pair(mesh, from, to, give);
-    Some(match values {
-        AttrValues::Bool(src) => {
-            // A selection of faces reaches everything on them, of edges both their ends; the other ways
-            // around, all parts must be selected.
-            let any = matches!((from, to), (Edge, Point) | (Face, _));
-            let mut counts = vec![[0u32; 2]; size];
-            pairs(&mut |to, from| {
-                let (Ok(to), Ok(from)) = (usize::try_from(to), usize::try_from(from)) else { return };
-                if let (Some([set, all]), Some(&v)) = (counts.get_mut(to), src.get(from)) {
-                    *set += u32::from(v != 0);
-                    *all += 1;
-                }
-            })?;
-            if (from, to) == (Corner, Point) {
-                // The original starts with every vertex selected and only clears those of unselected
-                // corners and those without edges: one on an edge but in no face stays selected.
-                for v in mesh.edges.iter().flatten().filter_map(|&v| usize::try_from(v).ok()) {
-                    if let Some(c @ [0, 0]) = counts.get_mut(v) {
-                        *c = [1, 1];
-                    }
-                }
-            }
-            let of = |[set, all]: [u32; 2]| u8::from(set > 0 && (any || set == all));
-            AttrValues::Bool(counts.into_iter().map(of).collect::<Vec<_>>().into())
-        }
-        AttrValues::Int8(src) => {
-            AttrValues::Int8(mean!(src, size, pairs, f32, 1, |v: i8| [f32::from(v)], |v: [f32; 1], _| {
-                v[0].round() as i8
-            }))
-        }
-        AttrValues::Int32(src) => {
-            AttrValues::Int32(mean!(src, size, pairs, f64, 1, |v: i32| [f64::from(v)], |v: [f64; 1], _| {
-                v[0].round() as i32
-            }))
-        }
-        AttrValues::Int32_2D(src) => {
-            AttrValues::Int32_2D(mean!(src, size, pairs, f64, 2, |v: [i32; 2]| v.map(f64::from), |v: [f64; 2], _| {
-                v.map(|x| x.round() as i32)
-            }))
-        }
-        AttrValues::Int16_2D(src) => {
-            AttrValues::Int16_2D(mean!(src, size, pairs, f32, 2, |v: [i16; 2]| v.map(f32::from), |v: [f32; 2], _| {
-                v.map(|x| x.round() as i16)
-            }))
-        }
-        AttrValues::Float(src) => {
-            AttrValues::Float(mean!(src, size, pairs, f32, 1, |v: f32| [v], |v: [f32; 1], _| v[0]))
-        }
-        AttrValues::Float2(src) => {
-            AttrValues::Float2(mean!(src, size, pairs, f32, 2, |v: [f32; 2]| v, |v: [f32; 2], _| v))
-        }
-        AttrValues::Float3(src) => {
-            AttrValues::Float3(mean!(src, size, pairs, f32, 3, |v: [f32; 3]| v, |v: [f32; 3], _| v))
-        }
-        AttrValues::Float4(src) => {
-            AttrValues::Float4(mean!(src, size, pairs, f32, 4, |v: [f32; 4]| v, |v: [f32; 4], _| v))
-        }
-        // Colours that get nothing are black, not clear.
-        AttrValues::ColorFloat(src) => {
-            AttrValues::ColorFloat(mean!(src, size, pairs, f32, 4, |v: [f32; 4]| v, |v: [f32; 4], any| {
-                if any { v } else { [0.0, 0.0, 0.0, 1.0] }
-            }))
-        }
-        AttrValues::ColorByte(src) => {
-            AttrValues::ColorByte(mean!(src, size, pairs, f32, 4, |v: [u8; 4]| v.map(f32::from), |v: [f32; 4], any| {
-                if any { v.map(|x| x as u8) } else { [0, 0, 0, 255] }
-            }))
-        }
-        AttrValues::Float4x4(_) | AttrValues::Quaternion(_) => return None,
-    })
+    if let AttrValues::Bool(src) = values {
+        return Some(AttrValues::Bool(selected(mesh, src, from, to)?.into()));
+    }
+    Some(map_attr_values!(values, K, src => mixed::<K>(mesh, src, from, to)?))
 }
 
 #[cfg(test)]

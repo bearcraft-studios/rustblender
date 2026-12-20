@@ -9,7 +9,8 @@
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use blenkernel::curve::nurb_handle_calc_ex;
+use blenkernel::curve_bevlist::Nurb;
+use blenkernel::rig_enums::{CU_BEZIER, CU_NURB_CYCLIC};
 use blenkernel::vfont::{Font, Metrics, Outline, OutlinePoint, Tag};
 use blenkernel::vfont_curve::{Text, TextShape, text_to_curves};
 use dna::{BezTriple, CharInfo, TextBox};
@@ -72,15 +73,9 @@ fn curve(case: &Value) -> dna::Curve {
 /// What `Object.to_curve` does to a text's splines before Python sees them (`BKE_curve_dimension_update`): aligned
 /// handles are put in line once more, which moves some by the last bit.
 fn with_handles_in_line(points: &[BezTriple]) -> Vec<BezTriple> {
-    let mut out = points.to_vec();
-    let n = points.len();
-    if n > 1 {
-        for (i, p) in out.iter_mut().enumerate() {
-            let (prev, next) = (points[(i + n - 1) % n].vec[1], points[(i + 1) % n].vec[1]);
-            nurb_handle_calc_ex(p, Some(prev), Some(next), 1, false, false, 0);
-        }
-    }
-    out
+    let mut spline = Nurb { kind: CU_BEZIER, flagu: CU_NURB_CYCLIC, bezt: points.to_vec(), ..Default::default() };
+    spline.handles_calc(1, false);
+    spline.bezt
 }
 
 #[test]

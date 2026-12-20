@@ -193,7 +193,8 @@ impl Kind for Quaternion {
     type Value = [f32; 4];
     type Sum = [f32; 3];
     const ZERO: Self::Sum = [0.0; 3];
-    const DEFAULT: Self::Value = [1.0, 0.0, 0.0, 0.0];
+    /// (Not a rotation, but what the original's mixer leaves where there is nothing to mix.)
+    const DEFAULT: Self::Value = [0.0; 4];
 
     fn add(sum: Self::Sum, value: Self::Value, weight: f32) -> Self::Sum {
         Float3::add(sum, quaternion::to_expmap(value), weight)
@@ -311,6 +312,6 @@ mod tests {
         assert_eq!(mix::<ColorFloat>([]), [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(mix::<Float3>([([1.0; 3], 0.0)]), [0.0; 3]);
         assert_eq!(mix::<Float3>([([1.0, 2.0, 3.0], 1.0), ([3.0, 2.0, 1.0], 3.0)]), [2.5, 2.0, 1.5]);
-        assert_eq!(mix::<Quaternion>([]), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(mix::<Quaternion>([]), [0.0; 4]);
     }
 }
