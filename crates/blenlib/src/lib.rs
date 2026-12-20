@@ -19,6 +19,7 @@ pub mod delaunay_2d;
 pub mod easing;
 pub mod eigen_inverse;
 pub mod expr_pylike_eval;
+pub mod fraction;
 pub mod hash;
 pub mod heap;
 pub mod heap_simple;

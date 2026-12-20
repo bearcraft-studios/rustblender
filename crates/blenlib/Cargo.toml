@@ -11,6 +11,8 @@ license.workspace = true
 name = "blenlib"
 
 [dependencies]
+# Whole numbers of any size for exact fractions (MIT or Apache-2.0), in the place of the original's GMP.
+num-bigint = "0.4"
 rayon.workspace = true
 # Exact geometric predicates (MIT or Apache-2.0); the original has the same ones, Shewchuk's.
 robust = "1"

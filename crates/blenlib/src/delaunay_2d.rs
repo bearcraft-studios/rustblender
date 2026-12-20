@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenlib/intern/delaunay_2d.cc and BLI_delaunay_2d.hh (v5.3.1), with
-// `isect_seg_seg` of math_vec.cc. Waiting for exact fractions (the original's `mpq_class`), which
-// the exact booleans need: their side of `Number`.
+// `isect_seg_seg` of math_vec.cc. The side of exact fractions is in fraction.rs.
 
 //! Constrained Delaunay triangulation in the plane: cuts points, edges and faces that may cross
 //! and overlap into triangles, or into the pieces their crossings make.
