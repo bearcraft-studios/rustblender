@@ -51,6 +51,8 @@ pub struct Main<'a> {
     /// Steps (or parts of them) this file has data for that are not ported: said to the user
     /// after an upgrade, each once.
     pub missed: BTreeSet<String>,
+    /// Those of `missed` without which the original can crash on the upgraded file.
+    pub dangerous: BTreeSet<String>,
     /// The SDNA the file was written with, for steps that ask what it had.
     sdna: Option<&'a makesdna::Sdna>,
 }
@@ -71,6 +73,7 @@ impl<'a> Main<'a> {
             removed: FxHashSet::default(),
             next_address: (top | 0xF) + 1,
             missed: BTreeSet::new(),
+            dangerous: BTreeSet::new(),
             sdna: None,
         };
         let mut owner = 0;
@@ -218,6 +221,12 @@ impl<'a> Main<'a> {
         if !self.missed.contains(what) {
             self.missed.insert(what.to_owned());
         }
+    }
+
+    /// [`Main::miss`] for a step without which the original can crash on the upgraded file.
+    pub fn miss_dangerous(&mut self, what: &str) {
+        self.miss(what);
+        self.dangerous.insert(what.to_owned());
     }
 
     /// The `n`-th struct in block `i`, as `T` (a copy), when the block holds `T`s.

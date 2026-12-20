@@ -234,7 +234,7 @@ def main():
     jobs = []
     ours_failed = {}
     kept = {}
-    flags = {"asis": [], "plain": ["--plain"], "upgrade": ["--upgrade"],
+    flags = {"asis": [], "plain": ["--plain"], "upgrade": ["--upgrade", "--force"],
              "upgrade-raw": ["--upgrade", "--no-versioning"]}
     for i, path in enumerate(files):
         key = "%05d_%s" % (i, os.path.splitext(os.path.basename(path))[0])

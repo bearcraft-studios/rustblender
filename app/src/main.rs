@@ -13,7 +13,7 @@
 //!              [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]
 //! blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]
 //!                                        time start-up, opening and saving against the original
-//! blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]
+//! blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]
 //!                                        write an opened file again (--upgrade: in the current DNA)
 //! blendercraft check-files DIR|LIST [--out TSV]
 //!                                        read, type, write again and read back every file
@@ -55,7 +55,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
+        "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
         env!("CARGO_PKG_VERSION")
     );
     ExitCode::from(2)

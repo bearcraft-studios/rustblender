@@ -8,6 +8,8 @@
 //!   the file was (`--compress` / `--plain` choose).
 //! - `--upgrade`: every struct in the current DNA layout, the ported versioning steps applied, and
 //!   the current SDNA and version numbers (`--no-versioning`: without the steps, to measure them).
+//!   A file with data that Blender could crash on, as its step is not ported yet, is refused unless
+//!   `--force` is given.
 
 use crate::Args;
 use blenloader::bmain::Main;
@@ -27,28 +29,42 @@ pub struct Saved {
     pub note: String,
 }
 
+/// How a file is written again.
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    /// Compressed or not; as the file was when not set.
+    pub compress: Option<bool>,
+    pub upgrade: bool,
+    pub no_versioning: bool,
+    /// Write an upgraded file that Blender could crash on too.
+    pub force: bool,
+}
+
 /// Opens `input` and writes `output`.
-pub fn save_file(
-    input: &Path,
-    output: &Path,
-    compress: Option<bool>,
-    do_upgrade: bool,
-    do_versioning: bool,
-) -> Result<Saved, String> {
+pub fn save_file(input: &Path, output: &Path, how: Options) -> Result<Saved, String> {
     let t0 = Instant::now();
     let file = BlendFile::open(input).map_err(|e| e.to_string())?;
     let open_ms = t0.elapsed().as_secs_f64() * 1e3;
-    let compress = compress.unwrap_or(file.compression != Compression::None);
+    let compress = how.compress.unwrap_or(file.compression != Compression::None);
     let t1 = Instant::now();
     let mut missed = Vec::new();
-    let (header, blocks, note) = if do_upgrade {
+    let (header, blocks, note) = if how.upgrade {
         let (blocks, s) = upgrade::upgraded_blocks(&file).map_err(|e| e.to_string())?;
         // The ported versioning steps, then written as a current file.
         let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
         // What reading an old file does before versioning, so the file reads as a current one.
         versioning::read_legacy_data(&mut main);
-        if do_versioning {
+        if !how.no_versioning {
             versioning::do_versions(&mut main);
+            if !how.force && !main.dangerous.is_empty() {
+                let steps: Vec<&str> = main.dangerous.iter().map(String::as_str).collect();
+                return Err(format!(
+                    "nothing written: {} needs steps that are not ported yet ({}), and Blender can crash on the \
+                     upgraded file without them. Save it without --upgrade, or add --force to write it all the same",
+                    input.display(),
+                    steps.join("; ")
+                ));
+            }
             missed.extend(main.missed.iter().cloned());
         }
         let note = format!(
@@ -59,7 +75,7 @@ pub fn save_file(
             s.rebuilt,
             s.removed,
             s.raw,
-            if do_versioning { "versioned" } else { "not versioned" }
+            if how.no_versioning { "not versioned" } else { "versioned" }
         );
         (upgrade::current_header(), main.into_blocks(), note)
     } else {
@@ -81,7 +97,13 @@ pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
     } else {
         None
     };
-    let s = save_file(input, output, compress, args.flag("upgrade"), !args.flag("no-versioning"))?;
+    let how = Options {
+        compress,
+        upgrade: args.flag("upgrade"),
+        no_versioning: args.flag("no-versioning"),
+        force: args.flag("force"),
+    };
+    let s = save_file(input, output, how)?;
     if !s.missed.is_empty() {
         println!("Steps for older files that this one needed and that are not ported yet:");
         for m in &s.missed {
@@ -102,4 +124,25 @@ pub fn run(input: &Path, output: &Path, args: &Args) -> Result<(), String> {
         s.write_ms
     );
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// Old grease pencil is not converted yet, and Blender can crash on an upgraded file with it.
+    #[test]
+    fn a_dangerous_upgrade_is_refused() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data/versions");
+        let out = std::env::temp_dir().join(format!("blendercraft-save-{}.blend", std::process::id()));
+        let upgrade = Options { upgrade: true, ..Options::default() };
+        let file = data.join("v293_gpencil.blend");
+        assert!(save_file(&file, &out, upgrade).err().unwrap().contains("nothing written"));
+        assert!(!out.exists());
+        assert!(save_file(&file, &out, Options::default()).unwrap().missed.is_empty());
+        assert!(!save_file(&file, &out, Options { force: true, ..upgrade }).unwrap().missed.is_empty());
+        assert!(save_file(&data.join("v293_rig.blend"), &out, upgrade).is_ok());
+        std::fs::remove_file(&out).unwrap();
+    }
 }
