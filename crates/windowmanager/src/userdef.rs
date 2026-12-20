@@ -9,7 +9,7 @@
 //! The preferences (`U`) as the interface reads them: its scale and the settings that change the
 //! layout. They are the DNA struct itself, so a file's preferences can be used as they are.
 
-use bytemuck::Zeroable;
+use dna::DnaDefault;
 pub use dna::UserDef;
 
 /// `eUserpref_UI_Flag`: the flags the interface's layout reads.
@@ -42,15 +42,10 @@ pub mod app_flag {
     pub const LOCK_EDGE_RESIZE: u8 = 1 << 2;
 }
 
-/// The factory preferences, as far as the interface's layout reads them (the values Blender
-/// 5.3.1 reports with `--factory-startup`), at scale 1 on a 96 DPI screen.
+/// The factory preferences (`U_default`), at scale 1 on a 96 DPI screen.
 #[must_use]
 pub fn factory() -> UserDef {
-    let mut u = UserDef::zeroed();
-    u.uiflag = 1_093_024_888;
-    u.uiflag2 = uiflag2::REGION_OVERLAP;
-    u.border_width = 2;
-    u.ui_scale = 1.0;
+    let mut u = UserDef::dna_default();
     set_dpi(&mut u, 96.0, 1.0);
     u
 }
