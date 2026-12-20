@@ -19,6 +19,7 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- topology OUT.json FILE.blend...
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curvefile OUT.blend
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- curves FILE.blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- text FONT.ttf OUT.json
 
 `math`: {"checks": {function: [[inputs...], [outputs...], ...]}}, every number one Blender's own
 float, written with nine digits (enough to get the same float back). An empty output is "no answer".
@@ -38,6 +39,7 @@ bytes and once in floats, as the hexadecimal bytes of the pixels.
 `curvefile`: a file of curves of every type and setting, for `curves`; save it like `ngons`.
 `curves`: their evaluated points with every attribute, directions, lengths and even places along them,
 what their handles become when they follow from the points, and the curves turned around.
+`text`: text objects with the font of `make_test_font.py` and settings of all kinds, as splines.
 `topology`: what uses what in the meshes of files, from the topology nodes of geometry nodes, and what
 hiding in the paint modes passes on.
 """
@@ -1422,6 +1424,82 @@ def topology_checks(paths):
     return out
 
 
+def text_checks(font_path):
+    r = random.Random(541)
+    font = bpy.data.fonts.load(font_path)
+    words = ["Text", "a-b", "Wide", "e\u0301te\u0301", "\u00e9", "x", "lines", "of", "many", "different", "lengths", "go", "here-and-there",
+             "q\u0316", "0123", "\u00df\u03b1"]
+    cases = []
+    for case in range(120):
+        cu = bpy.data.curves.new("t", "FONT")
+        cu.font = font
+        cu.font_bold, cu.font_italic, cu.font_bold_italic = [font if r.random() < 0.8 else cu.font] * 3
+        body = ""
+        for _ in range(r.randint(0, 14)):
+            body += r.choice(words) + r.choice([" ", " ", " ", "\n", "  ", "\t", "-"])
+        cu.body = body
+        pick = lambda usual, low, high: usual if r.random() < 0.4 else single(r.uniform(low, high))
+        cu.size = pick(1.0, 0.3, 3)
+        cu.shear = pick(0.0, -1, 1)
+        cu.offset_x, cu.offset_y = pick(0.0, -2, 2), pick(0.0, -2, 2)
+        cu.space_character, cu.space_word, cu.space_line = pick(1.0, 0.3, 2.5), pick(1.0, 0.3, 2.5), pick(1.0, 0.5, 2)
+        cu.small_caps_scale = pick(0.75, 0.3, 1)
+        cu.underline_position, cu.underline_height = pick(0.0, -0.2, 0.8), pick(0.05, 0.01, 0.4)
+        cu.align_x = r.choice(["LEFT", "CENTER", "RIGHT", "JUSTIFY", "FLUSH"])
+        cu.align_y = r.choice(["TOP_BASELINE", "TOP", "CENTER", "BOTTOM", "BOTTOM_BASELINE"])
+        cu.overflow = r.choice(["NONE", "SCALE", "TRUNCATE"])
+        for i in range(r.choice([1, 1, 1, 2, 3])):
+            if i:
+                bpy.context.scene.collection.objects.link(ob := bpy.data.objects.new("adds a box", cu))
+                with bpy.context.temp_override(object=ob, active_object=ob):
+                    bpy.context.view_layer.objects.active = ob
+                    bpy.ops.font.textbox_add()
+                bpy.data.objects.remove(ob)
+        for box in cu.text_boxes:
+            kind = r.random()
+            box.x, box.y = pick(0.0, -1, 1), pick(0.0, -1, 1)
+            box.width = 0.0 if kind < 0.25 else single(r.uniform(0.3, 9))
+            box.height = 0.0 if kind > 0.75 or kind < 0.1 else single(r.uniform(0.5, 9))
+        if len(cu.materials) == 0:
+            for _ in range(3):
+                cu.materials.append(None)
+        for f in cu.body_format:
+            f.use_bold, f.use_italic = r.random() < 0.1, r.random() < 0.1
+            f.use_underline, f.use_small_caps = r.random() < 0.3, r.random() < 0.2
+            f.kerning, f.material_index = (single(r.uniform(-10, 10)) if r.random() < 0.2 else 0.0), r.randrange(3)
+        ob = bpy.data.objects.new("text", cu)
+        bpy.context.scene.collection.objects.link(ob)
+        bpy.context.view_layer.update()
+        made = ob.to_curve(bpy.context.evaluated_depsgraph_get())
+        splines = []
+        for s in made.splines:
+            points = s.bezier_points if s.type == "BEZIER" else s.points
+            kinds = {"FREE": 0, "AUTO": 1, "VECTOR": 2, "ALIGNED": 3}
+            is_letter = s.type == "BEZIER"
+            parts = [("handle_left", 3), ("co", 3), ("handle_right", 3)] if is_letter else [("co", 4)]
+            places = bytes.fromhex("".join(hexed(points, name, width) for name, width in parts))
+            places = [int.from_bytes(places[i:i + 4], "little") for i in range(0, len(places), 4)]
+            types = [kinds[k] for p in points for k in (p.handle_left_type, p.handle_right_type)] if is_letter else []
+            splines.append([s.type, s.character_index, s.material_index, int(s.use_cyclic_u), int(s.use_smooth), len(points),
+                            fnv(places), fnv(types)])
+        ob.to_curve_clear()
+        cases.append({
+            "body": [ord(c) for c in cu.body],
+            "format": [[f.use_bold | f.use_italic << 1 | f.use_underline << 2 | f.use_small_caps << 4, num(f.kerning), f.material_index]
+                       for f in cu.body_format],
+            "boxes": [[num(b.x), num(b.y), num(b.width), num(b.height)] for b in cu.text_boxes],
+            "settings": {k: num(getattr(cu, k)) for k in ("size", "shear", "offset_x", "offset_y", "space_character", "space_word",
+                                                           "space_line", "small_caps_scale", "underline_position", "underline_height")},
+            "align_x": ["LEFT", "CENTER", "RIGHT", "JUSTIFY", "FLUSH"].index(cu.align_x),
+            "align_y": ["TOP_BASELINE", "TOP", "CENTER", "BOTTOM_BASELINE", "BOTTOM"].index(cu.align_y),
+            "overflow": ["NONE", "SCALE", "TRUNCATE"].index(cu.overflow),
+            "splines": splines,
+        })
+        bpy.data.objects.remove(ob)
+        bpy.data.curves.remove(cu)
+    return {"cases": cases}
+
+
 argv = sys.argv[sys.argv.index("--") + 1:]
 if argv[0] in ("ngons", "curvefile"):
     (ngon_file if argv[0] == "ngons" else curve_file)(argv[1])
@@ -1429,7 +1507,7 @@ else:
     result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
               "measures": lambda: measure_checks(argv[1]), "validate": validate_checks,
               "blend": blend_checks, "timecodes": timecode_checks, "curves": lambda: curve_checks(argv[1]),
-              "topology": lambda: topology_checks(argv[2:]),
+              "text": lambda: text_checks(argv[1]), "topology": lambda: topology_checks(argv[2:]),
               "booleans": boolean_checks, "delaunay": delaunay_checks,
               "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)

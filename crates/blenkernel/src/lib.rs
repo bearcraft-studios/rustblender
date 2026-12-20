@@ -58,6 +58,8 @@ pub mod scene;
 pub mod shrinkwrap;
 pub mod threading;
 mod until_blenlib;
+pub mod vfont;
+pub mod vfont_curve;
 pub mod view3d;
 
 pub use mesh::Mesh;
