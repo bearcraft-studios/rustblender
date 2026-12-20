@@ -5,13 +5,17 @@
 
 Run inside Blender, in the background:
 
-    blender -b --factory-startup --python-exit-code 1 --python blend_digest.py -- OUT_DIR LIST.txt
+    blender -b --factory-startup --python-exit-code 1 --python blend_digest.py -- OUT_DIR LIST.txt [eval]
 
 LIST.txt holds lines `KEY<TAB>PATH`. For each, Blender opens PATH and the script writes
 OUT_DIR/KEY.json: {"path.to.property": value, ...} over every data-block of every bpy.data
-collection, walked through RNA (nested structs to a fixed depth, ID pointers by name, long
-collections by length and a hash of their values, mesh attributes by a hash of their arrays).
+collection, walked through RNA (nested structs to a fixed depth, ID pointers by name, the node
+trees and collections embedded in an ID as part of it, custom properties with their interface
+data, long collections by length and their first items, geometry attributes by a hash of their
+arrays). "structs" names the RNA type behind each path, to count differences by struct.
 Each file is written as soon as it is done, so a crash on one file leaves the others' results.
+After that the objects are evaluated and their final meshes' counts and sums go to
+OUT_DIR/KEY.eval.json (a file whose evaluation crashes Blender still has its data compared).
 """
 
 import hashlib
@@ -23,8 +27,13 @@ import sys
 
 import bpy
 
-MAX_DEPTH = 5
-MAX_ITEMS = 32
+MAX_DEPTH = 6
+MAX_ITEMS = 2000
+# Long lists of the same small thing: the first few show a wrong conversion.
+FEW_ITEMS = {"particles": 8, "hair_keys": 8, "points": 64, "bezier_points": 64, "data": 64, "keyframe_points": 64}
+# Types whose embedded node tree or collection is walked as part of them.
+EMBEDDING = {"Scene", "Material", "World", "Light", "PointLight", "SunLight", "SpotLight", "AreaLight", "Texture",
+             "FreestyleLineStyle"}
 
 # Properties that differ between two loads of the same data, or that load or compute more than
 # what the file holds.
@@ -47,6 +56,12 @@ TYPE_SKIP = {
     "MovieClip": {"size", "frame_duration", "fps", "frame_start", "frame_offset"},
     "Volume": {"grids"},
     "Sound": {"samplerate", "channels"},
+    # The open trees can be ones that are gone, and reading them crashes.
+    "SpaceNodeEditor": {"path", "node_tree", "edit_tree"},
+    # Random numbers drawn while opening: the ids of nodes inside groups (and so the order of the
+    # bakes named by them), and the cache folder of fluids.
+    "NodesModifierBake": {"bake_id", "node"},
+    "FluidDomainSettings": {"cache_directory"},
 }
 
 
@@ -98,6 +113,51 @@ def hash_floats(values):
     return h.hexdigest()[:16]
 
 
+def custom_value(v):
+    """A custom property's value as JSON."""
+    if isinstance(v, (bool, int, float, str)) or v is None:
+        return number(v)
+    if is_id(v):
+        return id_ref(v)
+    if isinstance(v, bytes):
+        return v.hex()
+    if hasattr(v, "to_dict"):
+        return {str(k): custom_value(x) for k, x in v.to_dict().items()}
+    if isinstance(v, dict):
+        return {str(k): custom_value(x) for k, x in v.items()}
+    try:
+        return [custom_value(x) for x in v]
+    except TypeError:
+        return str(type(v).__name__)
+
+
+def flat(out, path, v):
+    """Nested custom properties as one check per value."""
+    if isinstance(v, dict):
+        out[path + ".len"] = len(v)
+        for k, x in v.items():
+            flat(out, '%s["%s"]' % (path, k), x)
+    else:
+        out[path] = v
+
+
+def custom_digest(out, path, obj):
+    """Custom properties (`obj["name"]`) and their interface data, where the type has them."""
+    try:
+        keys = list(obj.keys())
+    except (TypeError, AttributeError):
+        return
+    for k in keys:
+        try:
+            flat(out, '%s["%s"]' % (path, k), custom_value(obj[k]))
+        except Exception:  # noqa: BLE001
+            out['%s["%s"]' % (path, k)] = "<unreadable>"
+        try:
+            flat(out, '%s["%s"].ui' % (path, k), custom_value(obj.id_properties_ui(k).as_dict()))
+        except Exception:  # noqa: BLE001 - not every kind has interface data
+            pass
+
+
 def attribute_digest(out, path, attrs):
     for a in attrs:
         p = '%s["%s"]' % (path, a.name)
@@ -122,14 +182,19 @@ def attribute_digest(out, path, attrs):
             break
 
 
-def walk(out, path, obj, depth, seen):
+def walk(out, path, obj, depth, seen, structs):
     try:
-        ptr = obj.as_pointer()
+        ptr = (obj.as_pointer(), obj.bl_rna.identifier)
     except (AttributeError, ReferenceError):
         return
     if ptr in seen:
         return
     seen.add(ptr)
+    structs[path] = obj.bl_rna.identifier
+    custom_digest(out, path, obj)
+    attributes = getattr(obj, "attributes", None)
+    if type(attributes).__name__.startswith("AttributeGroup") and not isinstance(obj, bpy.types.Mesh):
+        attribute_digest(out, path + ".attributes", attributes)
     if isinstance(obj, bpy.types.Mesh):
         for key in ("vertices", "edges", "polygons", "loops"):
             out[path + "." + key + ".len"] = len(getattr(obj, key))
@@ -146,7 +211,7 @@ def walk(out, path, obj, depth, seen):
     skip = TYPE_SKIP.get(type(obj).__name__, ())
     for prop in obj.bl_rna.properties:
         name = prop.identifier
-        if name in SKIP or name in skip:
+        if name in SKIP or name in skip or (name == "attributes" and attributes is not None):
             continue
         p = path + "." + name
         try:
@@ -159,8 +224,10 @@ def walk(out, path, obj, depth, seen):
                 out[p] = None
             elif is_id(v):
                 out[p] = id_ref(v)
+                if getattr(v, "is_embedded_data", False) and type(obj).__name__ in EMBEDDING:
+                    walk(out, p, v, 1, seen, structs)
             elif depth < MAX_DEPTH:
-                walk(out, p, v, depth + 1, seen)
+                walk(out, p, v, depth + 1, seen, structs)
         elif prop.type == "COLLECTION":
             try:
                 items = list(v)
@@ -171,13 +238,13 @@ def walk(out, path, obj, depth, seen):
             if items and all(is_id(x) for x in items):
                 out[p] = [id_ref(x) for x in items]
             elif depth < MAX_DEPTH:
-                for i, x in enumerate(items[:MAX_ITEMS]):
+                for i, x in enumerate(items[:FEW_ITEMS.get(name, MAX_ITEMS)]):
                     if x is None:
                         continue
                     if is_id(x):
                         out["%s[%d]" % (p, i)] = id_ref(x)
                     else:
-                        walk(out, "%s[%d]" % (p, i), x, depth + 1, seen)
+                        walk(out, "%s[%d]" % (p, i), x, depth + 1, seen, structs)
         else:
             pv = plain(v)
             if pv is not None or v is None:
@@ -185,7 +252,7 @@ def walk(out, path, obj, depth, seen):
 
 
 def digest_file():
-    out = {}
+    out, structs = {}, {}
     for coll_name in sorted(dir(bpy.data)):
         # `all_ids` repeats every other collection.
         if coll_name.startswith("_") or coll_name == "all_ids":
@@ -204,15 +271,67 @@ def digest_file():
         for idb in ids:
             path = 'data.%s["%s"]' % (coll_name, idb.name_full)
             try:
-                walk(out, path, idb, 0, set())
+                walk(out, path, idb, 0, set(), structs)
             except Exception as e:  # noqa: BLE001 - a data-block that fails to read is a result
                 out[path + ".<error>"] = type(e).__name__
+    return out, structs
+
+
+def digest_evaluated():
+    """The objects of each scene's view layers as evaluated: counts and sums of the final meshes."""
+    out = {}
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for ob in bpy.context.view_layer.objects:
+        path = 'data.objects["%s"].<evaluated>' % ob.name_full
+        out[path + ".matrix_world"] = [number(x) for row in ob.evaluated_get(depsgraph).matrix_world for x in row]
+        if ob.type not in {"MESH", "CURVE", "SURFACE", "FONT", "META"}:
+            continue
+        try:
+            ev = ob.evaluated_get(depsgraph)
+            me = ev.to_mesh()
+        except RuntimeError as e:
+            out[path] = type(e).__name__
+            continue
+        if me is None:
+            out[path] = None
+            continue
+        out[path + ".counts"] = [len(me.vertices), len(me.edges), len(me.polygons), len(me.loops)]
+        total = [0.0] * 6
+        for v in me.vertices:
+            for i in range(3):
+                total[i] += v.co[i]
+                total[3 + i] += abs(v.co[i])
+        out[path + ".position_sums"] = [number(round(x, 4)) for x in total]
+        normals = [0.0] * 6
+        for c in me.corner_normals:
+            for i in range(3):
+                normals[i] += c.vector[i]
+                normals[3 + i] += abs(c.vector[i])
+        out[path + ".normal_sums"] = [number(round(x, 3)) for x in normals]
+        out[path + ".smooth_faces"] = sum(1 for p in me.polygons if p.use_smooth)
+        ev.to_mesh_clear()
     return out
+
+
+def open_file(path):
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=True)
+    except RuntimeError:
+        # Errors reported while reading; the file can be open all the same.
+        if os.path.normcase(bpy.data.filepath) != os.path.normcase(path):
+            raise
+
+
+def write(target, result):
+    with open(target + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(result, f, sort_keys=True, default=str)
+    os.replace(target + ".tmp", target)
 
 
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:]
     out_dir, listing = argv[0], argv[1]
+    evaluate = "eval" in argv[2:]
     os.makedirs(out_dir, exist_ok=True)
     with open(listing, encoding="utf-8") as f:
         jobs = [line.rstrip("\n").split("\t", 1) for line in f if "\t" in line]
@@ -221,13 +340,23 @@ def main():
         if os.path.exists(target):
             continue
         try:
-            bpy.ops.wm.open_mainfile(filepath=path, load_ui=True)
-            result = {"ok": True, "checks": digest_file()}
+            open_file(path)
+            if key.endswith(".resaved"):
+                # What a file that this Blender saved itself reads as (PATH is a copy).
+                bpy.context.preferences.filepaths.save_version = 0
+                bpy.ops.wm.save_mainfile()
+                open_file(path)
+            checks, structs = digest_file()
+            result = {"ok": True, "checks": checks, "structs": structs}
         except Exception as e:  # noqa: BLE001 - a file Blender refuses is a result too
             result = {"ok": False, "error": str(e), "checks": {}}
-        with open(target + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(result, f, sort_keys=True, default=str)
-        os.replace(target + ".tmp", target)
+        write(target, result)
+        if result["ok"] and evaluate:
+            try:
+                checks = digest_evaluated()
+            except Exception as e:  # noqa: BLE001
+                checks = {"<evaluated>": type(e).__name__}
+            write(os.path.join(out_dir, key + ".eval.json"), {"checks": checks})
 
 
 main()
