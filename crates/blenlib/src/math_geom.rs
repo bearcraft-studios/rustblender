@@ -359,6 +359,12 @@ pub fn closest_to_line_segment_v2(p: Float2, l1: Float2, l2: Float2) -> (Float2,
     }
 }
 
+/// `dist_squared_to_line_v2`.
+#[must_use]
+pub fn dist_squared_to_line_v2(p: Float2, l1: Float2, l2: Float2) -> f32 {
+    len_squared_v2v2(closest_to_line_v2(p, l1, l2).0, p)
+}
+
 /// `dist_squared_to_line_v3`.
 #[must_use]
 pub fn dist_squared_to_line_v3(p: Float3, l1: Float3, l2: Float3) -> f32 {

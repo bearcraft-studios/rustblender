@@ -10,6 +10,7 @@
 // `clippy.toml` lets tests unwrap and index; these are their helpers.
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
+use blenlib::boxpack_2d::{BoxPack, box_pack_2d};
 use blenlib::kdopbvh::{BVHTree, BVHTreeNearest, BVHTreeRayHit};
 use blenlib::kdtree::KDTree;
 use blenlib::math_base::ulp_diff_ff;
@@ -17,7 +18,9 @@ use blenlib::math_geom as geom;
 use blenlib::math_matrix::determinant_m3;
 use blenlib::math_rotation as rot;
 use blenlib::math_vector as vec;
-use blenlib::{Float3, Float3x3, Float4x4, hash, math_color, noise, rand};
+use blenlib::offset_indices::OffsetIndices;
+use blenlib::scanfill::{SCANFILL_CALC_HOLES, SCANFILL_CALC_POLYS, SCANFILL_CALC_REMOVE_DOUBLES, ScanFillContext};
+use blenlib::{Float3, Float3x3, Float4x4, convexhull_2d, hash, math_color, noise, rand};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -44,6 +47,9 @@ impl In<'_> {
     }
     fn n<const N: usize>(&mut self) -> [f32; N] {
         std::array::from_fn(|_| self.f())
+    }
+    fn rest(&mut self) -> Vec<[f32; 2]> {
+        std::mem::take(&mut self.0).as_chunks().0.to_vec()
     }
     fn v(&mut self) -> Float3 {
         self.n()
@@ -75,6 +81,79 @@ fn answer(name: &str, i: &mut In<'_>) -> Option<Vec<f32>> {
         }
         "dot_vn_vn" => vec![vec::dot_vn_vn(&i.v(), &i.v()) as f32],
         "cross_v3_v3v3" => vec::cross_v3(i.v(), i.v()).to_vec(),
+        "convexhull_2d" => convexhull_2d::convexhull_2d(&i.rest()).iter().map(|&i| i as f32).collect(),
+        "convexhull_aabb_fit_points_2d" => vec![convexhull_2d::convexhull_aabb_fit_points_2d(&i.rest())],
+        "scanfill" => {
+            let (tilted, outlines) = (i.f() != 0.0, i.i());
+            let sizes: Vec<i32> = (0..outlines).map(|_| i.i()).collect();
+            let mut c = ScanFillContext::new();
+            for size in sizes {
+                c.poly_nr = c.poly_nr.wrapping_add(1);
+                let verts: Vec<usize> = (0..size)
+                    .map(|_| {
+                        let [x, y] = i.n();
+                        c.vert_add([x, y, if tilted { i.f() } else { 0.0 }])
+                    })
+                    .collect();
+                for (k, &v) in verts.iter().enumerate() {
+                    c.edge_add(v, verts[(k + 1) % verts.len()]);
+                }
+            }
+            let flag = SCANFILL_CALC_REMOVE_DOUBLES | SCANFILL_CALC_POLYS | SCANFILL_CALC_HOLES;
+            c.calc_ex(flag, (!tilted).then_some([0.0, 0.0, -1.0]));
+            // The caller numbers the vertices in the order they have after the filling.
+            let number = |v: usize| c.vert_order().iter().position(|&o| o == v).unwrap() as f32;
+            c.faces.iter().flatten().map(|&v| number(v)).collect()
+        }
+        "box_pack_2d" => {
+            let size = |(index, [w, h]): (usize, [f32; 2])| BoxPack { w, h, index, ..Default::default() };
+            let mut boxes: Vec<BoxPack> = i.rest().into_iter().enumerate().map(size).collect();
+            let total = box_pack_2d(&mut boxes, true);
+            boxes.sort_by_key(|b| b.index);
+            total.into_iter().chain(boxes.iter().flat_map(|b| [b.x, b.y])).collect()
+        }
+        "noise_texture" => {
+            let kinds = [
+                noise::PerlinType::Multifractal,
+                noise::PerlinType::Fbm,
+                noise::PerlinType::HybridMultifractal,
+                noise::PerlinType::RidgedMultifractal,
+                noise::PerlinType::HeteroTerrain,
+            ];
+            let (dimensions, kind, normalize) = (i.i(), kinds[i.i() as usize], i.f() != 0.0);
+            let [scale, detail, roughness, lacunarity, offset, gain, distortion] = i.n();
+            let p = noise::PerlinParams { detail, roughness, lacunarity, offset, gain, distortion, kind, normalize };
+            let color = match dimensions {
+                1 => noise::perlin_float3_fractal_distorted(i.n::<1>().map(|x| x * scale), &p),
+                2 => noise::perlin_float3_fractal_distorted(i.n::<2>().map(|x| x * scale), &p),
+                3 => noise::perlin_float3_fractal_distorted(i.n::<3>().map(|x| x * scale), &p),
+                _ => noise::perlin_float3_fractal_distorted(i.n::<4>().map(|x| x * scale), &p),
+            };
+            color.to_vec()
+        }
+        "white_noise" => match i.i() {
+            1 => noise::hash_float_to_float3(i.n::<1>()).to_vec(),
+            2 => noise::hash_float_to_float3(i.n::<2>()).to_vec(),
+            3 => noise::hash_float_to_float3(i.n::<3>()).to_vec(),
+            _ => noise::hash_float_to_float3(i.n::<4>()).to_vec(),
+        },
+        name if name.starts_with("voronoi_") => match i.i() {
+            1 => voronoi::<1>(i),
+            2 => voronoi::<2>(i),
+            3 => voronoi::<3>(i),
+            _ => voronoi::<4>(i),
+        },
+        "gabor_2d" => {
+            let [scale, frequency, anisotropy, orientation] = i.n();
+            let g = noise::gabor_2d(i.n(), scale, frequency, anisotropy, orientation);
+            vec![g.value, g.phase, g.intensity]
+        }
+        "gabor_3d" => {
+            let [scale, frequency, anisotropy] = i.n();
+            let orientation = i.n();
+            let g = noise::gabor_3d(i.n(), scale, frequency, anisotropy, orientation);
+            vec![g.value, g.phase, g.intensity]
+        }
         // `Vector.lerp` goes from the other end.
         "interp_vn" => {
             let (a, b, t) = (i.v(), i.v(), i.f());
@@ -233,6 +312,45 @@ fn answer(name: &str, i: &mut In<'_>) -> Option<Vec<f32>> {
     })
 }
 
+/// What the Voronoi texture node does with its settings (`node_shader_tex_voronoi.cc`).
+fn voronoi<const N: usize>(i: &mut In<'_>) -> Vec<f32> {
+    use noise::{VoronoiFeature as Feature, VoronoiMetric as Metric};
+    let features = [Feature::F1, Feature::F2, Feature::SmoothF1, Feature::DistanceToEdge, Feature::NSphereRadius];
+    let metrics = [Metric::Euclidean, Metric::Manhattan, Metric::Chebychev, Metric::Minkowski];
+    let (feature, metric, normalize) = (features[i.i() as usize], metrics[i.i() as usize], i.f() != 0.0);
+    let [scale, detail, roughness, lacunarity, smoothness, exponent, randomness] = i.n();
+    let smoothness = (smoothness / 2.0).clamp(0.0, 0.5);
+    let mut p = noise::VoronoiParams {
+        scale,
+        detail,
+        roughness,
+        lacunarity,
+        smoothness: if feature == Feature::SmoothF1 { smoothness } else { 0.0 },
+        exponent,
+        randomness,
+        max_distance: 0.0,
+        normalize,
+        feature,
+        metric,
+    };
+    let half = 0.5 + 0.5 * randomness;
+    let place = i.n::<N>().map(|x| x * scale);
+    match feature {
+        Feature::DistanceToEdge => {
+            p.max_distance = half;
+            vec![noise::fractal_voronoi_distance_to_edge(&p, place)]
+        }
+        Feature::NSphereRadius => vec![noise::voronoi_n_sphere_radius(&p, place)],
+        _ => {
+            p.max_distance =
+                noise::voronoi_distance([0.0; N], [half; N], &p) * if feature == Feature::F2 { 2.0 } else { 1.0 };
+            let o = noise::fractal_voronoi_x_fx(&p, place, true);
+            let position = if N == 1 { &o.position[3..] } else { &o.position[..N.max(3)] };
+            [&[o.distance], &o.color[..], position].concat()
+        }
+    }
+}
+
 /// How many answers of a function may have other bits than the original's, and by how much any number
 /// may be off, relative to the biggest number of the answer. Functions not listed: none.
 fn allowance(name: &str) -> (usize, f32) {
@@ -245,7 +363,16 @@ fn allowance(name: &str) -> (usize, f32) {
 
 #[test]
 fn math_gives_the_originals_numbers() {
-    let file = data("v503_math.json");
+    numbers_are_the_originals("v503_math.json");
+}
+
+#[test]
+fn noise_textures_give_the_originals_numbers() {
+    numbers_are_the_originals("v503_textures.json");
+}
+
+fn numbers_are_the_originals(name: &str) {
+    let file = data(name);
     let (mut total, mut differing) = (0, 0);
     let mut failures = Vec::new();
     for (name, list) in file["checks"].as_object().unwrap() {
@@ -283,7 +410,7 @@ fn math_gives_the_originals_numbers() {
             ));
         }
     }
-    println!("math: {differing} of {total} answers differ from the original's bits");
+    println!("{name}: {differing} of {total} answers differ from the original's bits");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -459,4 +586,151 @@ fn the_file_covers_the_library() {
         file["checks"].as_object().unwrap().iter().map(|(k, v)| (k, v.as_array().unwrap().len() / 2)).collect();
     assert!(counts.len() >= 55 && counts.values().all(|&n| n >= 3), "{counts:?}");
     assert_eq!(file["blender_version"], serde_json::json!([5, 3, 1]));
+}
+
+/// The bytes a string of hexadecimal digits stands for.
+fn unhex(v: &Value) -> Vec<u8> {
+    let digits = v.as_str().unwrap().as_bytes();
+    digits.as_chunks::<2>().0.iter().map(|d| u8::from_str_radix(std::str::from_utf8(d).unwrap(), 16).unwrap()).collect()
+}
+
+/// Every blend mode the video sequencer has, pixel by pixel.
+#[test]
+fn blend_modes_give_the_originals_pixels() {
+    use blenlib::math_color_blend::*;
+    type Mode<T> = (&'static str, fn([T; 4], [T; 4]) -> [T; 4]);
+    macro_rules! modes {
+        ($($name:literal $byte:ident $float:ident;)*) => {
+            (vec![$(($name, $byte as fn([u8; 4], [u8; 4]) -> [u8; 4])),*],
+             vec![$(($name, $float as fn([f32; 4], [f32; 4]) -> [f32; 4])),*])
+        };
+    }
+    let (bytes, floats): (Vec<Mode<u8>>, Vec<Mode<f32>>) = modes! {
+        "add" blend_color_add_byte blend_color_add_float;
+        "sub" blend_color_sub_byte blend_color_sub_float;
+        "mul" blend_color_mul_byte blend_color_mul_float;
+        "darken" blend_color_darken_byte blend_color_darken_float;
+        "lighten" blend_color_lighten_byte blend_color_lighten_float;
+        "burn" blend_color_burn_byte blend_color_burn_float;
+        "linearburn" blend_color_linearburn_byte blend_color_linearburn_float;
+        "screen" blend_color_screen_byte blend_color_screen_float;
+        "dodge" blend_color_dodge_byte blend_color_dodge_float;
+        "overlay" blend_color_overlay_byte blend_color_overlay_float;
+        "softlight" blend_color_softlight_byte blend_color_softlight_float;
+        "hardlight" blend_color_hardlight_byte blend_color_hardlight_float;
+        "pinlight" blend_color_pinlight_byte blend_color_pinlight_float;
+        "linearlight" blend_color_linearlight_byte blend_color_linearlight_float;
+        "vividlight" blend_color_vividlight_byte blend_color_vividlight_float;
+        "color" blend_color_color_byte blend_color_color_float;
+        "hue" blend_color_hue_byte blend_color_hue_float;
+        "saturation" blend_color_saturation_byte blend_color_saturation_float;
+        "luminosity" blend_color_luminosity_byte blend_color_luminosity_float;
+        "difference" blend_color_difference_byte blend_color_difference_float;
+        "exclusion" blend_color_exclusion_byte blend_color_exclusion_float;
+    };
+    let file = data("v503_blend_modes.json");
+    let (byte, float) = (&file["pictures"]["byte"], &file["pictures"]["float"]);
+    let bytes_of = |v: &Value| -> Vec<[u8; 4]> { unhex(v).as_chunks::<4>().0.to_vec() };
+    let floats_of = |v: &Value| -> Vec<[f32; 4]> {
+        unhex(v)
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p.as_chunks().0[i])))
+            .collect()
+    };
+    let (mut differing, mut total) = (0, 0);
+    let mut count = |mode: &str, kind: &str, off: usize, of: usize, first: String| {
+        assert!(of >= 128, "{mode}: {of} pixels");
+        (differing, total) = (differing + off, total + of);
+        if off > 0 {
+            println!("{mode} in {kind}: {off} of {of} pixels differ, first {first}");
+        }
+    };
+    let (under, over) = (bytes_of(&byte["under"]), bytes_of(&byte["over"]));
+    for (name, f) in bytes {
+        let want = bytes_of(&byte["modes"][name]);
+        let off: Vec<_> = under.iter().zip(&over).zip(&want).filter(|((a, b), w)| f(**a, **b) != **w).collect();
+        count(
+            name,
+            "bytes",
+            off.len(),
+            want.len(),
+            format!("{:?} {:?}", off.first(), off.first().map(|((a, b), _)| f(**a, **b))),
+        );
+    }
+    let (under, over) = (floats_of(&float["under"]), floats_of(&float["over"]));
+    for (name, f) in floats {
+        let want = floats_of(&float["modes"][name]);
+        let same = |a: [f32; 4], b: [f32; 4]| a.map(f32::to_bits) == b.map(f32::to_bits);
+        let off: Vec<_> = under.iter().zip(&over).zip(&want).filter(|((a, b), w)| !same(f(**a, **b), **w)).collect();
+        count(
+            name,
+            "floats",
+            off.len(),
+            want.len(),
+            format!("{:?} {:?}", off.first(), off.first().map(|((a, b), _)| f(**a, **b))),
+        );
+    }
+    println!("blend modes: {differing} of {total} pixels differ from the original's bits");
+    assert_eq!(differing, 0);
+}
+
+/// Every case's every kind of output: the same vertices, edges and faces, in the same order, with the
+/// same ways back to the input.
+#[test]
+fn delaunay_gives_the_originals_triangles() {
+    use blenlib::delaunay_2d::{CDT_ORIG_EDGES, CDT_ORIG_FACES, CDT_ORIG_VERTS, CdtInput, CdtOutput, delaunay_2d_calc};
+    let outputs = [
+        CdtOutput::Full,
+        CdtOutput::Inside,
+        CdtOutput::InsideWithHoles,
+        CdtOutput::InsideWithHolesNonzero,
+        CdtOutput::Constraints,
+        CdtOutput::ConstraintsValidBmesh,
+        CdtOutput::ConstraintsValidBmeshWithHoles,
+        CdtOutput::ConstraintsValidBmeshWithHolesNonzero,
+    ];
+    let file = data("v503_delaunay.json");
+    let (mut differing, mut total) = (0, 0);
+    for case in file["cases"].as_array().unwrap() {
+        let verts: Vec<[f64; 2]> =
+            case["verts"].as_array().unwrap().iter().map(|v| [floats(v)[0].into(), floats(v)[1].into()]).collect();
+        let edges: Vec<[i32; 2]> = serde_json::from_value(case["edges"].clone()).unwrap();
+        let faces: Vec<Vec<i32>> = serde_json::from_value(case["faces"].clone()).unwrap();
+        let mut offsets = vec![0];
+        faces.iter().for_each(|f| offsets.push(offsets[offsets.len() - 1] + f.len() as i32));
+        let input = CdtInput {
+            verts: &verts,
+            edges: &edges,
+            faces: OffsetIndices::new(&offsets),
+            face_verts: &faces.concat(),
+            epsilon: (case["epsilon"].as_f64().unwrap() as f32).into(),
+            needed_ids: CDT_ORIG_VERTS | CDT_ORIG_EDGES | CDT_ORIG_FACES,
+        };
+        for (output, want) in outputs.into_iter().zip(case["answers"].as_array().unwrap()) {
+            let r = delaunay_2d_calc(&input, output);
+            let co: Vec<f32> = r.verts.iter().flatten().map(|&x| x as f32).collect();
+            let got = serde_json::json!([r.edges, r.faces, r.vert_orig, r.edge_orig, r.face_orig]);
+            let mut off = Vec::new();
+            if co != floats(&want[0]) {
+                off.push("vertices");
+            }
+            for (i, what) in
+                ["edges", "faces", "vertices' points", "edges' edges", "faces' faces"].into_iter().enumerate()
+            {
+                if got[i] != want[i + 1] {
+                    off.push(what);
+                }
+            }
+            total += 6;
+            differing += off.len();
+            if !off.is_empty() {
+                println!("{} {output:?}: other {}", case["name"], off.join(", "));
+            }
+        }
+    }
+    println!("Delaunay: {differing} of {total} answers differ");
+    assert!(total >= 1000);
+    assert_eq!(differing, 0);
 }

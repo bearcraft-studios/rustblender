@@ -38,6 +38,7 @@ pub mod path_utils;
 pub mod polyfill;
 pub mod polyfill_beautify;
 pub mod rand;
+pub mod scanfill;
 pub mod sort;
 pub mod stack;
 pub mod string_utils;

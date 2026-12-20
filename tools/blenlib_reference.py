@@ -9,6 +9,10 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- trees OUT.json
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- ngons OUT.blend
     blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- mesh FILE.blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- measures FILE.blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- blend OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- delaunay OUT.json
+    blender -b --factory-startup --python-exit-code 1 --python blenlib_reference.py -- textures OUT.json
 
 `math`: {"checks": {function: [[inputs...], [outputs...], ...]}}, every number one Blender's own
 float, written with nine digits (enough to get the same float back). An empty output is "no answer".
@@ -17,12 +21,19 @@ The functions are named after the C functions mathutils calls.
 `ngons`: a file of meshes with awkward polygons, for `mesh`. Save it from a neutral folder, as the
 docstring of make_test_blends.py says: Blender writes folder names into its files.
 `mesh`: the normals and triangles of every mesh of a file, as the hexadecimal bytes of the arrays.
+`measures`: areas, centres and smooth groups of the same meshes, and their faces turned around.
+`blend`: one picture laid over another in the video sequencer with each of its blend modes, once in
+bytes and once in floats, as the hexadecimal bytes of the pixels.
+`textures`: the noise, Voronoi, Gabor and white noise textures of node trees, as `math`.
+`delaunay`: what mathutils' triangulation makes of points, edges and faces, for each kind of output.
 """
 
 import json
 import math
 import random
+import shutil
 import sys
+import tempfile
 
 import bmesh
 import bpy
@@ -220,6 +231,7 @@ def math_checks():
                         m = axis_conversion(fa, ua, fb, ub)
                         c.add("mat3_from_axis_conversion", [AXES.index(x) for x in (fa, ua, fb, ub)], m)
     function_nodes(c)
+    planar_checks(c)
     names = {}
     for name in ["Bone.L", "Bone.R.001", "l_arm", "R-leg", "ArmLeft", "LEFTarm", "legright.004", "Bone", "L", "x.l.12",
                  "left", "leftover", "upright", "Rightmost", "a.Left.b", "eyeLid.R", "BONE_RIGHT", "Left Right"]:
@@ -356,6 +368,107 @@ def function_nodes(c):
         grid.update_tag()
         ev = og.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
         c.add("rng_srandom", list(name.encode()), [v.groups[0].weight for v in ev.vertices][:32])
+
+
+def hexed(items, name, width, kind="f"):
+    import array as arrays
+    a = arrays.array(kind, [0]) * (len(items) * width)
+    items.foreach_get(name, a)
+    return a.tobytes().hex()
+
+
+def measure_checks(path):
+    bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    out = {}
+    for me in list(bpy.data.meshes):
+        me = me.copy()
+        name = me.name.rsplit(".", 1)[0]
+        groups = [me.calc_smooth_groups(),
+                  me.calc_smooth_groups(use_bitflags=True),
+                  me.calc_smooth_groups(use_bitflags=True, use_boundary_vertices_for_bitflags=True)]
+        got = {
+            "area": hexed(me.polygons, "area", 1),
+            "center": hexed(me.polygons, "center", 3),
+            "smooth_groups": [[list(g), n] for g, n in groups],
+            "centers": {},
+        }
+        # Where the object goes when its origin moves to a centre.
+        for what, settings in {"median": ("ORIGIN_GEOMETRY", "MEDIAN"), "surface": ("ORIGIN_CENTER_OF_MASS", "MEDIAN"),
+                               "volume": ("ORIGIN_CENTER_OF_VOLUME", "MEDIAN")}.items():
+            copy = me.copy()
+            ob = bpy.data.objects.new("measured", copy)
+            bpy.context.scene.collection.objects.link(ob)
+            with bpy.context.temp_override(selected_editable_objects=[ob], selected_objects=[ob], object=ob, active_object=ob):
+                bpy.ops.object.origin_set(type=settings[0], center=settings[1])
+            got["centers"][what] = flat(ob.location)
+            bpy.data.objects.remove(ob)
+            bpy.data.meshes.remove(copy)
+        corner = me.attributes.new("number", "INT", "CORNER")
+        corner.data.foreach_set("value", range(len(me.loops)))
+        me.flip_normals()
+        got["flipped"] = [hexed(me.loops, "vertex_index", 1, "i"), hexed(me.loops, "edge_index", 1, "i"),
+                          hexed(me.attributes["number"].data, "value", 1, "i")]
+        out[name] = got
+    return {"meshes": out}
+
+
+def planar_checks(c):
+    """Convex hulls and packed boxes."""
+    r = random.Random(532)
+    for count in [1, 2, 3, 4, 5, 8, 13, 20, 31, 60, 250]:
+        for spread in ("even", "round", "grid", "line"):
+            if spread == "even":
+                points = [(r.uniform(-1, 1), r.uniform(-1, 1)) for _ in range(count)]
+            elif spread == "round":
+                turns = sorted(r.uniform(0, 2 * math.pi) for _ in range(count))
+                points = [(math.cos(a) * 2 + 1, math.sin(a)) for a in turns]
+            elif spread == "grid":
+                # Many at the same height, some twice (where the order of those is known).
+                points = [(r.randint(-3, 3) / 2, r.randint(-3, 3) / 2) for _ in range(count)]
+                points = points if count <= 32 else sorted(set(points))
+            else:
+                points = [(x, x * 0.3 + 1) for x in (r.uniform(-1, 1) for _ in range(count))]
+            points = [Vector(p) for p in points]
+            c.add("convexhull_2d", points, geometry.convex_hull_2d(points))
+            c.add("convexhull_aabb_fit_points_2d", points, geometry.box_fit_2d(points))
+    for count in [1, 2, 3, 5, 9, 20, 50, 130]:
+        for kind in range(3):
+            sizes = [(single(r.uniform(0.1, 1)), single(r.uniform(0.1, 1))) for _ in range(count)]
+            if kind == 1:
+                # Heights that meet, and no two boxes with the same area.
+                sizes = [(0.1 + i / 64, r.choice([0.25, 0.5])) for i in range(count)]
+                sizes = [(w, h) for i, (w, h) in enumerate(sizes) if w * h not in [a * b for a, b in sizes[:i]]]
+            elif kind == 2:
+                sizes = [(w, w * r.uniform(0.02, 0.2)) for w, _ in sizes]
+            sizes = [(single(w), single(h)) for w, h in sizes]
+            boxes = [[0.0, 0.0, w, h] for w, h in sizes]
+            total = geometry.box_pack_2d(boxes)
+            c.add("box_pack_2d", sizes, [total, [b[:2] for b in boxes]])
+
+    def blob(count, x, y, size, rough):
+        turns = [2 * math.pi * (i + r.uniform(-0.3, 0.3)) / count for i in range(count)]
+        sizes = [size * (1 - rough * r.random()) for _ in turns]
+        return [(x + s * math.cos(a), y + s * math.sin(a)) for a, s in zip(turns, sizes)]
+
+    def fill(outlines, tilt=None):
+        outlines = [[tilt @ Vector((*p, 0)) if tilt else Vector(p) for p in o] for o in outlines]
+        triangles = geometry.tessellate_polygon(outlines)
+        c.add("scanfill", [tilt is not None, len(outlines), [len(o) for o in outlines], outlines], [list(t) for t in triangles])
+
+    for count in (3, 4, 5, 9, 30, 150):
+        for rough in (0.0, 0.5, 0.95):
+            fill([blob(count, 0, 0, 1, rough)])
+            fill([blob(count, 0, 0, 1, rough)], Euler((r.uniform(-3, 3), r.uniform(-3, 3), 1)).to_matrix())
+            # With holes, and beside another one.
+            fill([blob(count, 0, 0, 2, rough * 0.4), blob(5, 0.4, 0.1, 0.3, 0.4), blob(8, -0.5, 0, 0.3, 0.1),
+                  blob(6, 5, 1, 1, 0.5), blob(3, 5, 1, 0.2, 0)])
+    # Crossing themselves and each other.
+    for count in (4, 6, 12, 40):
+        fill([[(r.uniform(-1, 1), r.uniform(-1, 1)) for _ in range(count)]])
+        fill([blob(count, 0, 0, 1, 0.3), blob(count, 0.5, 0.2, 1, 0.3)])
+    # Many points at the same height.
+    fill([[(x, (x % 2) * 0.5) for x in range(9)] + [(8, 2), (4, 1.5), (0, 2)]])
+    fill([[(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (2, 1), (1, 1), (0, 1)]])
 
 
 def tree_checks():
@@ -564,11 +677,269 @@ def mesh_checks(path):
     return {"meshes": out}
 
 
+def blend_checks():
+    """Pictures of 16 by 8 pixels; the mode is named as the function of `math_color_blend_inline.cc`."""
+    import array as arrays
+
+    names = {
+        "ADD": "add", "SUBTRACT": "sub", "MULTIPLY": "mul", "DARKEN": "darken", "LIGHTEN": "lighten",
+        "BURN": "burn", "LINEAR_BURN": "linearburn", "SCREEN": "screen", "DODGE": "dodge",
+        "OVERLAY": "overlay", "SOFT_LIGHT": "softlight", "HARD_LIGHT": "hardlight", "PIN_LIGHT": "pinlight",
+        "LINEAR_LIGHT": "linearlight", "VIVID_LIGHT": "vividlight", "COLOR": "color", "HUE": "hue",
+        "SATURATION": "saturation", "VALUE": "luminosity", "DIFFERENCE": "difference", "EXCLUSION": "exclusion",
+    }
+    w, h = 16, 8
+    r = random.Random(531)
+    scene = bpy.context.scene
+    render, view = scene.render, scene.view_settings
+    render.resolution_x, render.resolution_y, render.resolution_percentage = w, h, 100
+    render.dither_intensity = 0.0
+    render.film_transparent = True
+    view.view_transform, view.look = "Standard", "None"
+    folder = tempfile.mkdtemp(prefix="blendercraft-blend-")
+    out = {}
+
+    def numbers(kind, alpha):
+        if kind == "byte":
+            edges = [0, 1, 64, 127, 128, 129, 254, 255]
+            c = [r.choice(edges) if r.random() < 0.4 else r.randrange(256) for _ in range(4)]
+            c[3] = c[3] if alpha else 255
+            return [x / 255.0 for x in c]
+        edges = [0.0, 0.25, 0.5, 1.0, 1.0, 2.0]
+        c = [r.choice(edges) if r.random() < 0.3 else r.uniform(0.0, 1.5) for _ in range(4)]
+        c[3] = min(c[3], 1.0) if alpha else 1.0
+        return c
+
+    for kind in ("byte", "float"):
+        is_float = kind == "float"
+        scene.sequencer_colorspace_settings.name = "Linear Rec.709" if is_float else "sRGB"
+        settings = render.image_settings
+        settings.file_format = "OPEN_EXR" if is_float else "PNG"
+        settings.color_mode, settings.color_depth = "RGBA", "32" if is_float else "8"
+        ext = "exr" if is_float else "png"
+
+        def picture(name, alpha):
+            image = bpy.data.images.new(name, w, h, alpha=True, float_buffer=is_float)
+            if is_float:
+                image.alpha_mode = "PREMUL"
+            image.pixels.foreach_set(arrays.array("f", [x for _ in range(w * h) for x in numbers(kind, alpha)]))
+            path = f"{folder}/{name}.{ext}"
+            image.filepath_raw, image.file_format = path, "OPEN_EXR" if is_float else "PNG"
+            image.save()
+            return path
+
+        def pixels(path):
+            image = bpy.data.images.load(path, check_existing=False)
+            got = arrays.array("f", [0.0]) * (w * h * 4)
+            image.pixels.foreach_get(got)
+            bpy.data.images.remove(image)
+            if is_float:
+                return got.tobytes()
+            return bytes(round(x * 255.0) for x in got)
+
+        under, over = picture(f"{kind}_under", False), picture(f"{kind}_over", True)
+        strips = scene.sequence_editor_create().strips
+        while strips:
+            strips.remove(strips[0])
+        below = strips.new_image("below", under, 1, scene.frame_current)
+        above = strips.new_image("above", over, 2, scene.frame_current)
+
+        def rendered(name):
+            render.filepath = f"{folder}/{kind}_{name}.{ext}"
+            bpy.ops.render.render(write_still=True)
+            return pixels(render.filepath)
+
+        # The way through the sequencer and the files keeps every picture.
+        above.mute = True
+        assert rendered("alone") == pixels(under), "the way through the sequencer changes pixels"
+        above.mute = False
+        # Strips laid over others add, subtract and multiply in ways of their own; colour mix doesn't.
+        mix = strips.new_effect("mix", "COLORMIX", 3, scene.frame_current, input1=below, input2=above)
+        out[kind] = {"under": pixels(under).hex(), "over": pixels(over).hex(), "modes": {}}
+        for mode, function in names.items():
+            mix.blend_effect = mode
+            out[kind]["modes"][function] = rendered(mode).hex()
+    shutil.rmtree(folder)
+    return {"size": [w, h], "pictures": out}
+
+
+def delaunay_checks():
+    r = random.Random(533)
+    cases = []
+
+    def spot():
+        return (single(r.uniform(-1, 1)), single(r.uniform(-1, 1)))
+
+    def ring(count, x, y, size, turn=1):
+        a = [2 * math.pi * turn * i / count for i in range(count)]
+        return [(single(x + size * math.cos(t)), single(y + size * math.sin(t))) for t in a]
+
+    def case(name, verts, edges, faces, epsilon=1e-5):
+        verts = [[num(single(x)) for x in v] for v in verts]
+        answers = []
+        for output in range(8):
+            co, edge, face, vert_orig, edge_orig, face_orig = geometry.delaunay_2d_cdt(
+                [Vector(v) for v in verts], edges, faces, output, epsilon, True)
+            answers.append([flat(co), [list(e) for e in edge], face, vert_orig, edge_orig, face_orig])
+        cases.append({"name": name, "verts": verts, "edges": edges, "faces": faces, "epsilon": num(single(epsilon)),
+                      "answers": answers})
+
+    case("one point", [(0.5, 0.25)], [], [])
+    case("a line", [(i / 4, i / 2) for i in range(5)], [[0, 4], [3, 1]], [])
+    case("a square twice", ring(4, 0, 0, 1) * 2, [], [[0, 1, 2, 3], [4, 5, 6, 7]])
+    case("clockwise", ring(5, 0, 0, 1), [], [[4, 3, 2, 1, 0]])
+    case("a star over itself", ring(5, 0, 0, 1, 2), [], [[0, 1, 2, 3, 4]])
+    case("rings", ring(9, 0, 0, 1) + ring(7, 0.1, 0, 0.6) + ring(5, 0, 0.1, 0.2), [],
+         [list(range(9)), list(range(9, 16)), list(range(16, 21))])
+    case("rings the other way", ring(9, 0, 0, 1) + ring(7, 0.1, 0, 0.6) + ring(5, 0, 0.1, 0.2), [],
+         [list(range(9)), list(range(15, 8, -1)), list(range(16, 21))])
+    case("overlapping", ring(6, 0, 0, 1) + ring(8, 1, 0.2, 0.9) + ring(3, 0.5, -0.5, 1), [[0, 10]],
+         [list(range(6)), list(range(6, 14)), [14, 15, 16]])
+    case("side by side", [(x, y) for y in range(4) for x in range(4)], [],
+         [[y * 4 + x, y * 4 + x + 1, y * 4 + x + 5, y * 4 + x + 4] for y in range(3) for x in range(3)])
+    case("a figure of eight", [(0, 0), (2, 2), (2, 0), (0, 2)], [], [[0, 1, 2, 3]])
+    case("nearly on an edge", [(0, 0), (2, 0), (1, 1e-6), (1, 2), (1, -1)], [[0, 1], [3, 4]], [], 1e-4)
+    case("wrong numbers", ring(4, 0, 0, 1), [[0, 9], [-1, 2]], [[0, 1, 2, 7], [0, 1]])
+    for count in (3, 8, 30, 100):
+        case(f"{count} points", [spot() for _ in range(count)], [], [])
+        grid = [(r.randint(0, 6), r.randint(0, 6)) for _ in range(count)]
+        pairs = [[r.randrange(count), r.randrange(count)] for _ in range(count // 3)]
+        case(f"{count} on a grid, with edges", grid, pairs, [])
+        case(f"{count} with edges", [spot() for _ in range(count)], pairs, [])
+    for count in (4, 12):
+        polygons = [ring(r.randint(3, 8), *spot(), r.uniform(0.1, 1)) for _ in range(count)]
+        faces, at = [], 0
+        for p in polygons:
+            faces.append(list(range(at, at + len(p))) if r.random() < 0.7 else list(range(at + len(p) - 1, at - 1, -1)))
+            at += len(p)
+        case(f"{count} polygons", [v for p in polygons for v in p], [], faces)
+    return {"cases": cases}
+
+
+def texture_checks():
+    c = Checks()
+    r = c.rng
+    n = 10
+    me = bpy.data.meshes.new("points")
+    me.from_pydata([(0, 0, 0)] * n, [], [])
+    ob = bpy.data.objects.new("points", me)
+    bpy.context.scene.collection.objects.link(ob)
+    places = [tuple(single(r.uniform(-3, 3)) for _ in range(4)) for _ in range(n - 3)]
+    # On the corner of a cell, far away, and so far that the noise repeats.
+    places += [(1.0, -2.0, 0.0, 3.0), (1234.5, -777.25, 99.0, -4321.0), (2.5e6, -1.5e6, 3.0e6, 1.0e6)]
+    me.attributes.new("v", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", [x for p in places for x in p[:3]])
+    me.attributes.new("w", "FLOAT", "POINT").data.foreach_set("value", [p[3] for p in places])
+
+    def run(node_type, settings, inputs, outputs):
+        """The outputs (name, width) of a texture node at every place."""
+        tree = bpy.data.node_groups.new("t", "GeometryNodeTree")
+        tree.interface.new_socket("G", in_out="INPUT", socket_type="NodeSocketGeometry")
+        tree.interface.new_socket("G", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        nodes, links = tree.nodes, tree.links
+        texture = nodes.new(node_type)
+        for name, value in settings.items():
+            setattr(texture, name, value)
+
+        def named(name, kind):
+            node = nodes.new("GeometryNodeInputNamedAttribute")
+            node.data_type = kind
+            node.inputs["Name"].default_value = name
+            return next(s for s in node.outputs if s.enabled and s.name == "Attribute")
+
+        for s in texture.inputs:
+            if s.enabled and s.name == "Vector":
+                links.new(named("v", "FLOAT_VECTOR"), s)
+            elif s.enabled and s.name == "W":
+                links.new(named("w", "FLOAT"), s)
+            elif s.enabled and s.name in inputs:
+                s.default_value = inputs[s.name]
+        last = nodes.new("NodeGroupInput").outputs[0]
+        for i, (name, width) in enumerate(outputs):
+            store = nodes.new("GeometryNodeStoreNamedAttribute")
+            store.data_type, store.domain = "FLOAT" if width == 1 else "FLOAT_VECTOR", "POINT"
+            store.inputs["Name"].default_value = f"out{i}"
+            links.new(last, store.inputs["Geometry"])
+            links.new(next(s for s in texture.outputs if s.enabled and s.name == name),
+                      next(s for s in store.inputs if s.enabled and s.name == "Value"))
+            last = store.outputs[0]
+        links.new(last, nodes.new("NodeGroupOutput").inputs[0])
+        mod = ob.modifiers.new("n", "NODES")
+        mod.node_group = tree
+        attributes = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.attributes
+        rows = [[] for _ in range(n)]
+        for i, (name, width) in enumerate(outputs):
+            values = [0.0] * (n * width)
+            attributes[f"out{i}"].data.foreach_get("value" if width == 1 else "vector", values)
+            for k, row in enumerate(rows):
+                row.extend(values[k * width:(k + 1) * width])
+        ob.modifiers.remove(mod)
+        bpy.data.node_groups.remove(tree)
+        return rows
+
+    def coordinates(place, dimensions):
+        return [place[3]] if dimensions == 1 else place[:dimensions]
+
+    def pick(names):
+        return {name: single(r.choice(values) if isinstance(values, list) else r.uniform(*values))
+                for name, values in names.items()}
+
+    kinds = ["MULTIFRACTAL", "FBM", "HYBRID_MULTIFRACTAL", "RIDGED_MULTIFRACTAL", "HETERO_TERRAIN"]
+    for dimensions in range(1, 5):
+        for kind in range(5):
+            for normalize in ((True, False) if kinds[kind] == "FBM" else (False,)):
+                inputs = pick({"Scale": (0.5, 6), "Detail": [0.0, 2.0, 3.6, 5.25], "Roughness": (0.2, 0.9),
+                               "Lacunarity": (1.5, 3), "Offset": (0, 1), "Gain": (0.5, 3), "Distortion": [0.0, 0.7, 2.5]})
+                got = run("ShaderNodeTexNoise",
+                          {"noise_dimensions": f"{dimensions}D", "noise_type": kinds[kind], "normalize": normalize},
+                          inputs, [("Color", 3)])
+                for place, answer in zip(places, got):
+                    values = [inputs[k] for k in ("Scale", "Detail", "Roughness", "Lacunarity", "Offset", "Gain", "Distortion")]
+                    c.add("noise_texture", [dimensions, kind, normalize, values, coordinates(place, dimensions)], answer)
+        got = run("ShaderNodeTexWhiteNoise", {"noise_dimensions": f"{dimensions}D"}, {}, [("Color", 3)])
+        for place, answer in zip(places, got):
+            c.add("white_noise", [dimensions, coordinates(place, dimensions)], answer)
+
+    features = ["F1", "F2", "SMOOTH_F1", "DISTANCE_TO_EDGE", "N_SPHERE_RADIUS"]
+    metrics = ["EUCLIDEAN", "MANHATTAN", "CHEBYCHEV", "MINKOWSKI"]
+    for dimensions in range(1, 5):
+        for feature in range(5):
+            for metric in range(4 if feature < 3 and dimensions > 1 else 1):
+                normalize = bool(r.randrange(2)) and feature != 4
+                inputs = pick({"Scale": (0.5, 6), "Detail": [0.0, 0.0, 1.0, 2.4], "Roughness": (0.2, 0.9),
+                               "Lacunarity": (1.5, 3), "Smoothness": (0.1, 1), "Exponent": [0.5, 1.5, 4.0],
+                               "Randomness": [0.0, 0.4, 1.0, 1.0]})
+                outputs = [("Distance", 1), ("Color", 3)]
+                outputs += ([("Position", 3)] if dimensions > 1 else []) + ([("W", 1)] if dimensions in (1, 4) else [])
+                outputs = {3: [("Distance", 1)], 4: [("Radius", 1)]}.get(feature, outputs)
+                settings = {"voronoi_dimensions": f"{dimensions}D", "feature": features[feature], "normalize": normalize}
+                if feature < 3 and dimensions > 1:
+                    settings["distance"] = metrics[metric]
+                got = run("ShaderNodeTexVoronoi", settings, inputs, outputs)
+                for place, answer in zip(places, got):
+                    values = [inputs[k] for k in ("Scale", "Detail", "Roughness", "Lacunarity", "Smoothness", "Exponent", "Randomness")]
+                    c.add("voronoi_" + features[feature].lower(),
+                          [dimensions, feature, metric, normalize, values, coordinates(place, dimensions)], answer)
+
+    for kind in ("2D", "3D"):
+        for _ in range(3):
+            inputs = pick({"Scale": (0.5, 4), "Frequency": (0.5, 5), "Anisotropy": [0.0, 0.6, 1.0]})
+            turn = [single(r.uniform(-3, 3)) for _ in range(1 if kind == "2D" else 3)]
+            inputs["Orientation"] = turn[0] if kind == "2D" else turn
+            got = run("ShaderNodeTexGabor", {"gabor_type": kind}, inputs, [("Value", 1), ("Phase", 1), ("Intensity", 1)])
+            for place, answer in zip(places, got):
+                values = [inputs[k] for k in ("Scale", "Frequency", "Anisotropy")]
+                c.add("gabor_" + kind.lower(), [values, turn, place[:len(turn) + (kind == "2D")]], answer)
+    return {"checks": c.checks}
+
+
 argv = sys.argv[sys.argv.index("--") + 1:]
 if argv[0] == "ngons":
     ngon_file(argv[1])
 else:
-    result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1])}[argv[0]]()
+    result = {"math": math_checks, "trees": tree_checks, "mesh": lambda: mesh_checks(argv[1]),
+              "measures": lambda: measure_checks(argv[1]),
+              "blend": blend_checks, "delaunay": delaunay_checks,
+              "textures": texture_checks}[argv[0]]()
     result["blender_version"] = list(bpy.app.version)
     with open(argv[-1], "w", encoding="utf-8", newline="\n") as f:
         json.dump(result, f, separators=(",", ":"), sort_keys=True)
