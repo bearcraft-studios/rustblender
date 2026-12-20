@@ -53,6 +53,28 @@ pub fn cache_dir() -> Option<PathBuf> {
     Some(base?.join(APP_NAME).join("cache"))
 }
 
+/// Where NVIDIA's driver keeps its shader cache.
+const DRIVER_CACHE: &str = "__GL_SHADER_DISK_CACHE_PATH";
+
+/// Gives NVIDIA's driver a shader cache of our own, unless the user has set one.
+///
+/// When a program makes its first Vulkan instance, the driver opens every file of its cache, twice.
+/// The usual one is shared by all programs: with the 3,834 files it had on a PC much used for
+/// development that took 0.6 to 0.8 s of each start. Other drivers do not know the variable.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn use_own_driver_cache() {
+    if std::env::var_os(DRIVER_CACHE).is_some() {
+        return;
+    }
+    let Some(dir) = cache_dir().map(|d| d.join("driver")) else { return };
+    if std::fs::create_dir_all(&dir).is_ok() {
+        // SAFETY: changing the environment is always safe on Windows, whose own functions keep
+        // threads from reading it half changed (`std::env::set_var`); there are none yet, besides.
+        unsafe { std::env::set_var(DRIVER_CACHE, dir) };
+    }
+}
+
 fn usage() -> ExitCode {
     eprintln!(
         "{APP_NAME} {}\n\nusage:\n  blendercraft info FILE\n  blendercraft render FILE --out PNG [--size WxH] [--camera]\n  blendercraft view FILE\n  blendercraft ui [FILE] --out PNG [--size WxH] [--scale S] [--workspace NAME] [--no-load-ui] [--runs N]\n  blendercraft bench FILE [--blender EXE] [--runs N] [--gpu] [--save]\n  blendercraft save IN OUT [--compress | --plain] [--upgrade [--no-versioning] [--force]]\n  blendercraft check-files DIR|LIST [--out TSV]\n  blendercraft compare A.png B.png",
@@ -96,6 +118,8 @@ impl Args {
 
 fn main() -> ExitCode {
     let started = std::time::Instant::now();
+    #[cfg(windows)]
+    use_own_driver_cache();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let mut raw = std::env::args().skip(1);
     let Some(cmd) = raw.next() else { return usage() };

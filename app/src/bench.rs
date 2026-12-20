@@ -124,6 +124,7 @@ fn time_process(cmd: &mut Command) -> Result<(f64, Option<u64>, String), String>
 /// Keeps the original's user configuration out of the user's profile while it is timed.
 fn original_command(exe: &Path, threads: Option<u32>) -> Command {
     let mut c = Command::new(exe);
+    c.env_remove(crate::DRIVER_CACHE);
     let user = std::env::temp_dir().join("blendercraft-bench-user");
     for (var, sub) in [
         ("BLENDER_USER_RESOURCES", ""),
@@ -317,7 +318,10 @@ fn temp_dir(name: &str) -> Result<PathBuf, String> {
 }
 
 fn probe(exe: &Path, args: &[&str], cache: &Path) -> Result<(f64, Option<u64>, String), String> {
-    time_process(Command::new(exe).args(args).env("BLENDERCRAFT_CACHE_DIR", cache))
+    let mut probe = Command::new(exe);
+    // This process has set the driver's cache folder; the one measured sets its own.
+    probe.args(args).env("BLENDERCRAFT_CACHE_DIR", cache).env_remove(crate::DRIVER_CACHE);
+    time_process(&mut probe)
 }
 
 pub fn run(path: &Path, args: &Args) -> Result<(), String> {
