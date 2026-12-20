@@ -40,6 +40,7 @@ pub mod mod_wave;
 pub mod mod_weld;
 pub mod mod_wireframe;
 pub mod modifier;
+pub mod runs;
 pub mod subdiv;
 
 pub use modifier::{Modifier, ModifierEvalContext, Object, mesh_calc_modifiers};

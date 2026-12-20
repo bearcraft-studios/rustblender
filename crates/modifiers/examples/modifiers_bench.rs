@@ -29,7 +29,9 @@ fn sheet(n: usize) -> MeshData {
     let mut mesh = MeshData::default();
     for y in 0..w {
         for x in 0..w {
-            mesh.positions.push([x as f32 + jitter(1.0), y as f32 + jitter(1.0), jitter(2.0)]);
+            let co = [x as f32 + jitter(1.0), y as f32 + jitter(1.0), jitter(2.0)];
+            // The first column is exactly where a mirror merges it.
+            mesh.positions.push(if x == 0 { [0.0, co[1], co[2]] } else { co });
         }
     }
     let id = |x: usize, y: usize| (y * w + x) as i32;
@@ -45,11 +47,26 @@ fn sheet(n: usize) -> MeshData {
     mesh
 }
 
+/// The same with vertices of their own for each face, as many files have it.
+fn split_sheet(n: usize) -> MeshData {
+    let whole = sheet(n);
+    let mut mesh = MeshData {
+        positions: whole.corner_verts.iter().map(|&v| whole.positions[v as usize]).collect(),
+        corner_verts: (0..whole.corner_verts.len() as i32).collect(),
+        face_offsets: whole.face_offsets,
+        ..MeshData::default()
+    };
+    let edges = calc_edges(OffsetIndices::new(&mesh.face_offsets), &mesh.corner_verts, &[], false);
+    mesh.edges = edges.edges;
+    mesh.corner_edges = edges.corner_edges;
+    mesh
+}
+
 /// A modifier by its name, its type and what is set.
 type Case = (&'static str, i32, fn(&mut Modifier));
 
 fn main() {
-    let stack: [Case; 15] = [
+    let stack: [Case; 16] = [
         ("MIRROR", eModifierType_Mirror, |_| {}),
         ("ARRAY", eModifierType_Array, |_| {}),
         ("ARRAY use_merge_vertices=True", eModifierType_Array, |m| {
@@ -63,6 +80,7 @@ fn main() {
                 m.merge_dist = 0.5;
             }
         }),
+        ("WELD of split faces", eModifierType_Weld, |_| {}),
         ("TRIANGULATE", eModifierType_Triangulate, |_| {}),
         ("SMOOTH iterations=5", eModifierType_Smooth, |m| {
             if let Modifier::Smooth(m) = m {
@@ -110,6 +128,8 @@ fn main() {
             }
             let mut md = Modifier::new(*kind).unwrap();
             set(&mut md);
+            let split = name.ends_with("split faces").then(|| split_sheet((verts as f64 / 4.0).sqrt() as usize - 1));
+            let mesh = split.as_ref().unwrap_or(&mesh);
             let mut best = f64::MAX;
             for _ in 0..3 {
                 let input = mesh.clone();

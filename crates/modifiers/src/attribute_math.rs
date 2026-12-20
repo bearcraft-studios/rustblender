@@ -7,6 +7,7 @@
 
 //! Copying and averaging the values of attributes of any type.
 
+use crate::runs::Runs;
 use crate::subdiv::mesh::Place;
 use blenkernel::attribute_storage::AttrValues;
 use blenlib::math_matrix::Float4x4;
@@ -106,28 +107,59 @@ macro_rules! with_mixing {
     }};
 }
 
+/// Runs `$values(source, default)` for the type of some values, with what new elements of it get.
+macro_rules! with_default {
+    ($src:expr, $values:ident) => {{
+        use AttrValues as V;
+        match $src {
+            V::Bool(v) => V::Bool($values!(v, 0)),
+            V::Int8(v) => V::Int8($values!(v, 0)),
+            V::Int16_2D(v) => V::Int16_2D($values!(v, [0; 2])),
+            V::Int32(v) => V::Int32($values!(v, 0)),
+            V::Int32_2D(v) => V::Int32_2D($values!(v, [0; 2])),
+            V::Float(v) => V::Float($values!(v, 0.0)),
+            V::Float2(v) => V::Float2($values!(v, [0.0; 2])),
+            V::Float3(v) => V::Float3($values!(v, [0.0; 3])),
+            V::Float4x4(v) => V::Float4x4($values!(v, Float4x4::from_scale([1.0; 3]).0)),
+            V::ColorByte(v) => V::ColorByte($values!(v, [255; 4])),
+            V::ColorFloat(v) => V::ColorFloat($values!(v, [1.0; 4])),
+            V::Quaternion(v) => V::Quaternion($values!(v, [1.0, 0.0, 0.0, 0.0])),
+            V::Float4(v) => V::Float4($values!(v, [0.0; 4])),
+        }
+    }};
+}
+
 /// New values, each from the place `from` gives for it (`gather`); the type's default where there is none.
 #[must_use]
 pub fn gather(src: &AttrValues<'_>, from: &[usize]) -> AttrValues<'static> {
-    fn values<T: Copy + Send + Sync>(src: &[T], from: &[usize], default: T) -> Cow<'static, [T]> {
-        Cow::Owned(from.par_iter().with_min_len(4096).map(|&i| src.get(i).copied().unwrap_or(default)).collect())
+    macro_rules! values {
+        ($v:expr, $default:expr) => {
+            Cow::Owned(from.par_iter().with_min_len(4096).map(|&i| $v.get(i).copied().unwrap_or($default)).collect())
+        };
     }
-    use AttrValues as V;
-    match src {
-        V::Bool(v) => V::Bool(values(v, from, 0)),
-        V::Int8(v) => V::Int8(values(v, from, 0)),
-        V::Int16_2D(v) => V::Int16_2D(values(v, from, [0; 2])),
-        V::Int32(v) => V::Int32(values(v, from, 0)),
-        V::Int32_2D(v) => V::Int32_2D(values(v, from, [0; 2])),
-        V::Float(v) => V::Float(values(v, from, 0.0)),
-        V::Float2(v) => V::Float2(values(v, from, [0.0; 2])),
-        V::Float3(v) => V::Float3(values(v, from, [0.0; 3])),
-        V::Float4x4(v) => V::Float4x4(values(v, from, Float4x4::from_scale([1.0; 3]).0)),
-        V::ColorByte(v) => V::ColorByte(values(v, from, [255; 4])),
-        V::ColorFloat(v) => V::ColorFloat(values(v, from, [1.0; 4])),
-        V::Quaternion(v) => V::Quaternion(values(v, from, [1.0, 0.0, 0.0, 0.0])),
-        V::Float4(v) => V::Float4(values(v, from, [0.0; 4])),
+    with_default!(src, values)
+}
+
+/// The same for elements most of which stay next to each other.
+#[must_use]
+pub fn gather_runs(src: &AttrValues<'_>, from: &Runs) -> AttrValues<'static> {
+    macro_rules! values {
+        ($v:expr, $default:expr) => {
+            Cow::Owned(from.collect($v, $default, |x| x))
+        };
     }
+    with_default!(src, values)
+}
+
+/// One value for elements that come from old ones, the type's default for the others.
+#[must_use]
+pub fn gather_single(src: &AttrValues<'_>, from: &Runs, old_num: usize) -> AttrValues<'static> {
+    macro_rules! values {
+        ($v:expr, $default:expr) => {
+            Cow::Owned(from.collect(&vec![$v.first().copied().unwrap_or($default); old_num], $default, |x| x))
+        };
+    }
+    with_default!(src, values)
 }
 
 /// Elements and their weights; without, all have the same.
@@ -169,12 +201,17 @@ impl Groups {
         self.dst.is_empty()
     }
 
+    /// The sources of the `n`-th element.
+    fn sources(&self, n: usize) -> Sources<'_> {
+        match self.offsets.get(n..) {
+            Some(&[a, b, ..]) => (self.indices.get(a..b).unwrap_or(&[]), self.weights.get(a..b)),
+            _ => (&[][..], None),
+        }
+    }
+
     /// Each element with its sources and their weights, if they have any.
     pub fn iter(&self) -> impl Iterator<Item = (usize, Sources<'_>)> {
-        self.dst.iter().zip(self.offsets.windows(2)).map(|(&dst, w)| match w {
-            &[a, b] => (dst, (self.indices.get(a..b).unwrap_or(&[]), self.weights.get(a..b))),
-            _ => (dst, (&[][..], None)),
-        })
+        self.dst.iter().enumerate().map(|(n, &dst)| (dst, self.sources(n)))
     }
 }
 
@@ -221,8 +258,20 @@ fn average_int<T: Copy + Default, const N: usize>(
 
 /// `mix_groups`: sets the elements of `groups` in `dst` to the averages of their sources in `src`.
 pub fn mix_groups(src: &AttrValues<'_>, groups: &Groups, dst: &mut AttrValues<'static>) {
-    fn set<T: Copy>(dst: &mut Cow<'static, [T]>, groups: &Groups, mix: impl Fn(Sources<'_>) -> T) {
+    /// So many groups are worth the threads.
+    const MANY: usize = 4096;
+    fn set<T: Copy + Send>(dst: &mut Cow<'static, [T]>, groups: &Groups, mix: impl Fn(Sources<'_>) -> T + Sync) {
         let dst = dst.to_mut();
+        if groups.dst.len() >= MANY && rayon::current_num_threads() > 1 {
+            let values = (0..groups.dst.len()).into_par_iter().with_min_len(1024).map(|n| mix(groups.sources(n)));
+            let values: Vec<T> = values.collect();
+            for (&i, x) in groups.dst.iter().zip(values) {
+                if let Some(d) = dst.get_mut(i) {
+                    *d = x;
+                }
+            }
+            return;
+        }
         for (i, from) in groups.iter() {
             if let Some(d) = dst.get_mut(i) {
                 *d = mix(from);

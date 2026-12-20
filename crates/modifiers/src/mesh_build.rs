@@ -7,7 +7,8 @@
 
 //! Making meshes out of the elements of others.
 
-use crate::attribute_math::{Groups, gather, mix_groups};
+use crate::attribute_math::{Groups, gather, gather_runs, gather_single, mix_groups};
+use crate::runs::Runs;
 use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute};
 use bmesh::array::Array;
 use bmesh::bmesh_class::BMesh;
@@ -76,6 +77,26 @@ pub fn gather_domain(src: &MeshData, dst: &mut MeshData, domain: AttrDomain, fro
         dst.attributes.add(Attribute { name: attr.name.clone(), domain, data });
     }
     gather_layers(src, dst, domain, from);
+}
+
+/// The same for elements most of which stay next to each other.
+pub fn gather_domain_runs(src: &MeshData, dst: &mut MeshData, domain: AttrDomain, from: &Runs) {
+    let size = domain_size(src, domain);
+    for attr in src.attributes.iter().filter(|a| a.domain == domain) {
+        let data = AttrData::Array(match &attr.data {
+            AttrData::Single(v) => gather_single(v, from, size),
+            AttrData::Array(v) => gather_runs(v, from),
+        });
+        dst.attributes.add(Attribute { name: attr.name.clone(), domain, data });
+    }
+    gather_layers_runs(src, dst, domain, from);
+}
+
+/// The layers alone.
+pub fn gather_layers_runs(src: &MeshData, dst: &mut MeshData, domain: AttrDomain, from: &Runs) {
+    if !layers(src, domain).layers.is_empty() {
+        gather_layers(src, dst, domain, &from.to_indices());
+    }
 }
 
 /// The attributes alone, but for some. A single value for all elements stays one, for new ones too.

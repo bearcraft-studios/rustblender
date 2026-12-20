@@ -10,11 +10,12 @@
 use crate::deform::{defgroup_index_map, defgroup_index_map_apply, deform_verts_mut};
 use crate::dna_modifier_types::*;
 use crate::mesh_build::{
-    DOMAINS, domain_size, gather_domain, has_data, layers, layers_mut, new_for_eval, set_attribute, uv_map_mut,
+    DOMAINS, domain_size, gather_domain_runs, has_data, layers, layers_mut, new_for_eval, set_attribute, uv_map_mut,
     uv_map_names,
 };
 use crate::mesh_merge_verts::mesh_merge_verts;
 use crate::modifier::ModifierEvalContext;
+use crate::runs::{GRAIN, Runs};
 use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues};
 use blenlib::math_matrix::Float4x4;
 use blenlib::math_vector::{compare_len_v3v3, len_squared_v3v3, len_v3};
@@ -84,15 +85,19 @@ fn sizes(mesh: &MeshData) -> Starts {
     DOMAINS.map(|d| domain_size(mesh, d))
 }
 
-/// Adds the shape of a mesh, moved by `mat`.
-fn append_shape(result: &mut MeshData, mesh: &MeshData, mat: &Float4x4) {
+/// Adds the shape of a mesh, moved by `mat` if there is one.
+fn append_shape(result: &mut MeshData, mesh: &MeshData, mat: Option<&Float4x4>) {
     let shift = |n: usize| i32::try_from(n).unwrap_or(0);
     let (verts, edges) = (shift(result.positions.len()), shift(result.edges.len()));
     let corners = shift(result.corner_verts.len());
-    result.positions.par_extend(mesh.positions.par_iter().map(|&co| mat.transform_point(co)));
-    result.edges.par_extend(mesh.edges.par_iter().map(|e| e.map(|v| v + verts)));
-    result.corner_verts.par_extend(mesh.corner_verts.par_iter().map(|v| v + verts));
-    result.corner_edges.par_extend(mesh.corner_edges.par_iter().map(|e| e + edges));
+    let positions = mesh.positions.par_iter().with_min_len(GRAIN);
+    match mat {
+        Some(mat) => result.positions.par_extend(positions.map(|&co| mat.transform_point(co))),
+        None => result.positions.par_extend(positions.copied()),
+    }
+    result.edges.par_extend(mesh.edges.par_iter().with_min_len(GRAIN).map(|e| e.map(|v| v + verts)));
+    result.corner_verts.par_extend(mesh.corner_verts.par_iter().with_min_len(GRAIN).map(|v| v + verts));
+    result.corner_edges.par_extend(mesh.corner_edges.par_iter().with_min_len(GRAIN).map(|e| e + edges));
     if result.face_offsets.is_empty() {
         result.face_offsets.push(0);
     }
@@ -218,18 +223,27 @@ pub fn modify_mesh(amd: &ArrayModifierData, ctx: &ModifierEvalContext<'_>, mesh:
             continue;
         }
         let caps: usize = [start_cap, end_cap].into_iter().flatten().map(|m| domain_size(m, domain)).sum();
-        let from: Vec<usize> = (0..count).flat_map(|_| 0..n).chain(std::iter::repeat_n(NONE, caps)).collect();
-        gather_domain(&mesh, &mut result, domain, &from);
+        let mut from = Runs::repeated(n, count);
+        from.push_new(caps);
+        gather_domain_runs(&mesh, &mut result, domain, &from);
     }
     let mut map: Array<usize> = Array::default();
     if use_merge {
         map = Array::filled(chunk_verts * count + caps_verts, NONE);
     }
     let mut current = Float4x4::from_scale([1.0; 3]);
-    append_shape(&mut result, &mesh, &current);
+    let room = |of: fn(&MeshData) -> usize| {
+        of(&mesh) * count + [start_cap, end_cap].into_iter().flatten().map(of).sum::<usize>()
+    };
+    result.positions.reserve_exact(room(|m| m.positions.len()));
+    result.edges.reserve_exact(room(|m| m.edges.len()));
+    result.corner_verts.reserve_exact(room(|m| m.corner_verts.len()));
+    result.corner_edges.reserve_exact(room(|m| m.corner_edges.len()));
+    result.face_offsets.reserve_exact(room(MeshData::faces_num) + 1);
+    append_shape(&mut result, &mesh, None);
     for c in 1..count {
         current = current.mul(&offset);
-        append_shape(&mut result, &mesh, &current);
+        append_shape(&mut result, &mesh, Some(&current));
         if !use_merge {
             continue;
         }
@@ -278,7 +292,7 @@ pub fn modify_mesh(amd: &ArrayModifierData, ctx: &ModifierEvalContext<'_>, mesh:
         let Some(cap) = cap else { continue };
         let starts = sizes(&result);
         let [verts, ..] = starts;
-        append_shape(&mut result, cap, &mat);
+        append_shape(&mut result, cap, Some(&mat));
         let groups = defgroup_index_map(&cap.vertex_group_names, &mesh.vertex_group_names);
         copy_cap_data(&mut result, cap, starts, &groups);
         if use_merge {
@@ -301,6 +315,7 @@ pub fn modify_mesh(amd: &ArrayModifierData, ctx: &ModifierEvalContext<'_>, mesh:
             doubles += usize::from(new != i);
         }
         if doubles > 0 {
+            let map: Vec<i32> = map.iter().map(|&i| i32::try_from(i).unwrap_or(-1)).collect();
             return mesh_merge_verts(&result, &map, false);
         }
     }

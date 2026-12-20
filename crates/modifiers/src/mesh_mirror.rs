@@ -10,15 +10,15 @@
 use crate::deform::{defgroup_flip_map, deform_verts_mut, defvert_flip, defvert_flip_merged};
 use crate::dna_modifier_types::*;
 use crate::mesh_build::{
-    DOMAINS, domain_size, gather_domain, has_data, mesh_from_bmesh_for_eval, mesh_to_bmesh, new_for_eval, uv_map_mut,
-    uv_map_names,
+    DOMAINS, at, domain_size, gather_domain_runs, has_data, mesh_from_bmesh_for_eval, mesh_to_bmesh, new_for_eval,
+    uv_map_mut, uv_map_names,
 };
 use crate::modifier::ModifierEvalContext;
+use crate::runs::{GRAIN, Runs};
 use blenkernel::attribute_storage::AttrDomain;
 use blenlib::math_geom::{plane_from_point_normal_v3, plane_point_side_v3};
 use blenlib::math_matrix::Float4x4;
 use blenlib::math_vector::{len_squared_v3, len_squared_v3v3, mid, negate_v3};
-use bmesh::array::Array;
 use bmesh::bmesh_mesh_convert::MeshData;
 use dna::MirrorModifierData;
 use rayon::prelude::*;
@@ -85,6 +85,36 @@ fn mirror_transform(
     (mtx, back.location(), plane_no)
 }
 
+/// `mesh_flip_faces`: the values of the corners the other way round, with `by` added.
+fn turn_faces(offsets: &[i32], from: &[i32], to: &mut [i32], by: i32, first_stays: bool) {
+    let corners = to.len();
+    let mut rest = to;
+    let mut parts = Vec::with_capacity(corners / GRAIN + 1);
+    // Each thread gets whole faces.
+    while !rest.is_empty() {
+        let start = corners - rest.len();
+        let next = offsets.partition_point(|&o| at(o) < start + GRAIN);
+        let end = offsets.get(next).map_or(corners, |&o| at(o));
+        let Some((part, after)) = std::mem::take(&mut rest).split_at_mut_checked(end - start) else { return };
+        parts.push((start, part));
+        rest = after;
+    }
+    parts.into_par_iter().for_each(|(start, part)| {
+        let first = offsets.partition_point(|&o| at(o) <= start).saturating_sub(1);
+        let mut rest = part;
+        for face in offsets.get(first..).unwrap_or(&[]).windows(2) {
+            let &[start, end] = face else { continue };
+            let old = from.get(at(start)..at(end)).unwrap_or(&[]);
+            let Some((new, after)) = std::mem::take(&mut rest).split_at_mut_checked(old.len()) else { return };
+            rest = after;
+            new.iter_mut().zip(old.iter().rev()).for_each(|(n, &x)| *n = x + by);
+            if first_stays && !new.is_empty() {
+                new.rotate_right(1);
+            }
+        }
+    });
+}
+
 /// `BKE_mesh_mirror_apply_mirror_on_axis_for_modifier`: a mesh and its mirror image. For each vertex the
 /// one it is to be merged into, if any are.
 #[must_use]
@@ -93,7 +123,7 @@ pub fn mirror_on_axis(
     ctx: &ModifierEvalContext<'_>,
     mesh: &MeshData,
     axis: usize,
-) -> (MeshData, Option<Array<usize>>) {
+) -> (MeshData, Option<Vec<i32>>) {
     let use_correct_order = mmd.use_correct_order_on_merge != 0;
     let do_merge = mmd.flag & MOD_MIR_NO_MERGE == 0;
     let (mtx, plane_co, plane_no) = mirror_transform(mmd, ctx, axis);
@@ -107,63 +137,69 @@ pub fn mirror_on_axis(
     let (verts, edges) = (mesh.positions.len(), mesh.edges.len());
     let (corners, faces) = (mesh.corner_verts.len(), mesh.faces_num());
 
-    // Faces are turned round, their first vertex staying the first (`mesh_flip_faces`).
-    let turned = |f: usize| {
-        let face = mesh.face(f);
-        std::iter::once(face.start).chain((face.start + 1..face.end).rev())
-    };
-    let turned: Vec<usize> = (0..faces).into_par_iter().with_min_len(1024).flat_map_iter(turned).collect();
-
+    let shift = |n: usize| i32::try_from(n).unwrap_or(0);
     let mut result = new_for_eval(mesh);
-    for domain in DOMAINS {
-        if has_data(mesh, domain) {
-            let n = domain_size(mesh, domain);
-            let mut twice: Vec<usize> = (0..n).collect();
-            if domain == AttrDomain::Corner {
-                twice.extend(&turned);
-            } else {
-                twice.extend(0..n);
-            }
-            gather_domain(mesh, &mut result, domain, &twice);
+    for domain in DOMAINS.into_iter().filter(|&d| has_data(mesh, d)) {
+        let n = domain_size(mesh, domain);
+        let mut twice = Runs::repeated(n, if domain == AttrDomain::Corner { 1 } else { 2 });
+        if domain == AttrDomain::Corner {
+            let old: Vec<i32> = (0..shift(corners)).into_par_iter().with_min_len(GRAIN).collect();
+            twice.list = vec![0; corners];
+            turn_faces(&mesh.face_offsets, &old, &mut twice.list, 0, true);
+            twice.push_listed(0..corners);
         }
+        gather_domain_runs(mesh, &mut result, domain, &twice);
     }
-    result.positions = Vec::with_capacity(verts * 2);
-    result.positions.extend_from_slice(&mesh.positions);
-    result.positions.par_extend(mesh.positions.par_iter().map(|&co| mtx.transform_point(co)));
-    let mut merge_map = None;
-    if do_merge {
-        let tolerance_sq = mmd.tolerance * mmd.tolerance;
-        let mut map: Array<usize> = (0..verts * 2).collect();
-        let mut merged = 0;
-        let (first, second) = result.positions.split_at_mut(verts);
-        for (i, (a, b)) in first.iter_mut().zip(second).enumerate() {
-            if len_squared_v3v3(*a, *b) < tolerance_sq {
-                merged += 1;
+    result.positions = vec![[0.0; 3]; verts * 2];
+    let (first, second) = result.positions.split_at_mut_checked(verts).unwrap_or_default();
+    let tolerance_sq = mmd.tolerance * mmd.tolerance;
+    // Both halves at once, with what is to be merged.
+    let halves = first.par_chunks_mut(GRAIN).zip(second.par_chunks_mut(GRAIN)).zip(mesh.positions.par_chunks(GRAIN));
+    let merged = halves.enumerate().map(|(chunk, ((first, second), old))| {
+        let mut merged = Vec::new();
+        for (i, ((a, b), &co)) in first.iter_mut().zip(second).zip(old).enumerate() {
+            (*a, *b) = (co, mtx.transform_point(co));
+            if do_merge && len_squared_v3v3(*a, *b) < tolerance_sq {
                 *b = mid(*a, *b);
                 *a = *b;
-                let target = if use_correct_order { i } else { verts + i };
-                map[i] = target;
-                map[verts + i] = target;
+                merged.push(shift(chunk * GRAIN + i));
             }
         }
-        merge_map = Some((map, merged));
+        merged
+    });
+    let merged: Vec<i32> = merged.collect::<Vec<_>>().concat();
+    let mut merge_map = None;
+    if !merged.is_empty() {
+        let mut map: Vec<i32> = (0..shift(verts * 2)).into_par_iter().with_min_len(GRAIN).collect();
+        for &i in &merged {
+            let target = if use_correct_order { i } else { shift(verts) + i };
+            for v in [i, shift(verts) + i] {
+                if let Some(m) = map.get_mut(at(v)) {
+                    *m = target;
+                }
+            }
+        }
+        merge_map = Some(map);
     }
-    let shift = |n: usize| i32::try_from(n).unwrap_or(0);
-    let old = |values: &[i32], i: usize| values.get(i).copied().unwrap_or(0);
     result.edges = Vec::with_capacity(edges * 2);
-    result.edges.extend_from_slice(&mesh.edges);
-    result.edges.par_extend(mesh.edges.par_iter().map(|e| e.map(|v| v + shift(verts))));
-    result.corner_verts = Vec::with_capacity(corners * 2);
-    result.corner_verts.extend_from_slice(&mesh.corner_verts);
-    result.corner_verts.par_extend(turned.par_iter().map(|&c| old(&mesh.corner_verts, c) + shift(verts)));
+    result.edges.par_extend(mesh.edges.par_iter().with_min_len(GRAIN).copied());
+    result.edges.par_extend(mesh.edges.par_iter().with_min_len(GRAIN).map(|e| e.map(|v| v + shift(verts))));
     // An edge is that of its corner and the next, so these are one further round.
-    result.corner_edges = Vec::with_capacity(corners * 2);
-    result.corner_edges.extend_from_slice(&mesh.corner_edges);
-    for f in 0..faces {
-        result.corner_edges.extend(mesh.face(f).rev().map(|c| old(&mesh.corner_edges, c) + shift(edges)));
+    for (to, from, by, first_stays) in [
+        (&mut result.corner_verts, &mesh.corner_verts, shift(verts), true),
+        (&mut result.corner_edges, &mesh.corner_edges, shift(edges), false),
+    ] {
+        *to = vec![0; corners * 2];
+        let Some((first, second)) = to.split_at_mut_checked(corners) else { continue };
+        first.par_chunks_mut(GRAIN).zip(from.par_chunks(GRAIN)).for_each(|(to, from)| {
+            to.iter_mut().zip(from).for_each(|(to, &from)| *to = from);
+        });
+        turn_faces(&mesh.face_offsets, from, second, by, first_stays);
     }
-    result.face_offsets = mesh.face_offsets.clone();
-    result.face_offsets.extend(mesh.face_offsets.iter().skip(1).map(|o| o + shift(corners)));
+    result.face_offsets = Vec::with_capacity(faces * 2 + 1);
+    result.face_offsets.extend_from_slice(&mesh.face_offsets);
+    let ends = mesh.face_offsets.par_iter().with_min_len(GRAIN).skip(1);
+    result.face_offsets.par_extend(ends.map(|o| o + shift(corners)));
 
     let (mirror_u, mirror_v) = (mmd.flag & MOD_MIR_MIRROR_U != 0, mmd.flag & MOD_MIR_MIRROR_V != 0);
     if mirror_u || mirror_v || mmd.uv_offset_copy != [0.0; 2] {
@@ -188,7 +224,7 @@ pub fn mirror_on_axis(
         let flip_map = defgroup_flip_map(&mesh.vertex_group_names);
         if let Some(dverts) = deform_verts_mut(&mut result) {
             for i in 0..verts {
-                let is_merged = merge_map.as_ref().is_some_and(|(map, _)| map[i] == map[verts + i]);
+                let is_merged = merge_map.as_ref().is_some_and(|map| map.get(i) == map.get(verts + i));
                 let at = if is_merged && use_correct_order { i } else { verts + i };
                 let Some(dvert) = dverts.get_mut(at) else { continue };
                 if is_merged {
@@ -199,5 +235,5 @@ pub fn mirror_on_axis(
             }
         }
     }
-    (result, merge_map.filter(|m| m.1 > 0).map(|m| m.0))
+    (result, merge_map)
 }

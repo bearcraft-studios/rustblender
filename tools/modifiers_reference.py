@@ -356,7 +356,10 @@ def reference_times(path, sizes):
     out = {}
     for verts in sizes:
         n = int(math.sqrt(verts)) - 1
-        me = ref.make("big", ref.grid(n, n, 0.1, 1))
+        cos, _, faces = ref.grid(n, n, 0.1, 1)
+        # The first column is exactly where a mirror merges it.
+        cos = [(0.0, *co[1:]) if i % (n + 1) == 0 else co for i, co in enumerate(cos)]
+        me = ref.make("big", (cos, [], faces))
         ob = bpy.data.objects.new("Big", me)
         bpy.context.scene.collection.objects.link(ob)
         row = {}
@@ -401,6 +404,25 @@ def reference_times(path, sizes):
             if kind == "SUBSURF":
                 # Later ones find the tables of the first, as long as only the places change.
                 row[name + " (first)"] = first
+        if not ONLY or "WELD" in ONLY:
+            # Vertices of their own for each face, as many files have it.
+            n = int(math.sqrt(verts / 4)) - 1
+            cos, _, faces = ref.grid(n, n, 0.1, 1)
+            split = bpy.data.meshes.new("split")
+            split.from_pydata([cos[v] for f in faces for v in f], [], [range(i, i + 4) for i in range(0, len(faces) * 4, 4)])
+            ob.modifiers.clear()
+            ob.data = split
+            ob.modifiers.new("WELD", "WELD")
+            best = 1e9
+            for _ in range(3):
+                ob.update_tag()
+                split.update_tag()
+                bpy.context.view_layer.update()
+                evaluated = ob.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                best = min(best, evaluated.modifiers[0].execution_time)
+            row["WELD of split faces"] = best
+            ob.data = me
+            bpy.data.meshes.remove(split)
         out[str(len(me.vertices))] = row
         print(verts, row)
         bpy.data.objects.remove(ob)
