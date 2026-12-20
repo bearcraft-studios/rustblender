@@ -378,6 +378,16 @@ static FUNCS: &[(&str, Func)] = &[
             Ok(())
         }),
     ),
+    (
+        "rna_Object_rotation_axis_angle_set",
+        // As in the original, the rotation mode is taken to be axis and angle.
+        Func::FloatArraySet(|r, p, v| {
+            let &[angle, x, y, z] = v.first_chunk::<4>().ok_or(RnaError::NoData)?;
+            let to: &mut Object = r.dna_mut(p)?;
+            (to.rotAngle, to.rotAxis) = (angle, [x, y, z]);
+            Ok(())
+        }),
+    ),
     ("rna_Object_material_slots_length", Func::CollectionLength(|r, p| Ok(r.id::<Object>(p)?.totcol))),
     ("rna_Object_material_slots_begin", Func::CollectionBegin(material_slots_begin)),
     ("rna_Object_material_slots_next", Func::CollectionNext(super::items_next)),

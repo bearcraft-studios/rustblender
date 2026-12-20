@@ -294,6 +294,27 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Object_scale_editable", lock!(Object, OB_LOCK_SCALEX, OB_LOCK_SCALEY, OB_LOCK_SCALEZ)),
     ("rna_PoseChannel_proxy_editable", Func::Editable(|_, _| Ok(editable(true)))),
     (
+        "rna_PoseChannel_rotation_axis_angle_get",
+        Func::FloatArrayGet(|r, p, v| {
+            let c: &bPoseChannel = r.dna(p)?;
+            let [x, y, z] = c.rotAxis;
+            for (v, from) in v.iter_mut().zip([c.rotAngle, x, y, z]) {
+                *v = from;
+            }
+            Ok(())
+        }),
+    ),
+    (
+        "rna_PoseChannel_rotation_axis_angle_set",
+        // As in the original, the rotation mode is taken to be axis and angle.
+        Func::FloatArraySet(|r, p, v| {
+            let &[angle, x, y, z] = v.first_chunk::<4>().ok_or(RnaError::NoData)?;
+            let to: &mut bPoseChannel = r.dna_mut(p)?;
+            (to.rotAngle, to.rotAxis) = (angle, [x, y, z]);
+            Ok(())
+        }),
+    ),
+    (
         "rna_PoseChannel_has_ik_get",
         Func::BoolGet(|r, p| {
             let pose = r.main()?.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, pose)))?;
