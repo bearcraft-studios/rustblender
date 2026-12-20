@@ -1,0 +1,850 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/makesrna/intern/rna_object_force.cc (v5.3.1): the definitions, converted by
+// crates/makesrna/tools/convert.py (change it or tools/by_hand, not this file).
+
+#[allow(clippy::wildcard_imports)]
+use super::prelude::*;
+
+pub(crate) static effector_shape_items: &[EnumPropertyItem] = &[
+    item(PFIELD_SHAPE_POINT, "POINT", 0, "Point", "Field originates from the object center"),
+    item(PFIELD_SHAPE_LINE, "LINE", 0, "Line", "Field originates from the local Z axis of the object"),
+    item(PFIELD_SHAPE_PLANE, "PLANE", 0, "Plane", "Field originates from the local XY plane of the object"),
+    item(PFIELD_SHAPE_SURFACE, "SURFACE", 0, "Surface", "Field originates from the surface of the object"),
+    item(PFIELD_SHAPE_POINTS, "POINTS", 0, "Every Point", "Field originates from all of the vertices of the object"),
+];
+
+fn rna_def_pointcache_common(brna: &mut BlenderRna, srna: StructId) {
+    let mut prop: PropId;
+    brna.def_struct_path_func(srna, Some("rna_PointCache_path"));
+    brna.define_lib_overridable(true);
+    prop = brna.def_property(srna, "frame_start", PROP_INT, PROP_TIME);
+    brna.def_property_int_sdna(prop, None, Some("startframe"));
+    brna.def_property_range(prop, -1048574.0, MAXFRAME as f64);
+    brna.def_property_ui_range(prop, 0.0, MAXFRAME as f64, 1.0, 1);
+    brna.def_property_ui_text(prop, "Start", "Frame on which the simulation starts");
+    prop = brna.def_property(srna, "frame_end", PROP_INT, PROP_TIME);
+    brna.def_property_int_sdna(prop, None, Some("endframe"));
+    brna.def_property_range(prop, 1.0, MAXFRAME as f64);
+    brna.def_property_ui_text(prop, "End", "Frame on which the simulation stops");
+    prop = brna.def_property(srna, "frame_step", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("step"));
+    brna.def_property_range(prop, 1.0, 20.0);
+    brna.def_property_int_funcs(prop, None, None, Some("rna_PointCache_frame_step_range"));
+    brna.def_property_ui_text(prop, "Cache Step", "Number of frames between cached frames");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_change"));
+    prop = brna.def_property(srna, "index", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("index"));
+    brna.def_property_range(prop, -1.0, 100.0);
+    brna.def_property_ui_text(prop, "Cache Index", "Index number of cache files");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_idname_change"));
+    prop = brna.def_property(srna, "is_baked", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_BAKED as i64);
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "", "The cache is baked");
+    prop = brna.def_property(srna, "is_baking", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_BAKING as i64);
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "", "The cache is being baked");
+    prop = brna.def_property(srna, "use_disk_cache", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_DISK_CACHE as i64);
+    brna.def_property_ui_text(prop, "Disk Cache", "Save cache files to disk (.blend file must be saved first)");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_toggle_disk_cache"));
+    brna.def_property_override_funcs(prop, None, None, Some("rna_Cache_use_disk_cache_override_apply"));
+    prop = brna.def_property(srna, "is_outdated", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_OUTDATED as i64);
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "Cache Is Outdated", "");
+    prop = brna.def_property(srna, "is_frame_skip", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_FRAMES_SKIPPED as i64);
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "", "Some frames were skipped while baking/saving that cache");
+    prop = brna.def_property(srna, "name", PROP_STRING, PROP_NONE);
+    brna.def_property_string_sdna(prop, None, Some("name"));
+    brna.def_property_ui_text(prop, "Name", "Cache name");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_idname_change"));
+    brna.def_struct_name_property(srna, prop);
+    prop = brna.def_property(srna, "filepath", PROP_STRING, PROP_DIRPATH);
+    brna.def_property_string_sdna(prop, None, Some("path"));
+    brna.def_property_flag(prop, PROP_PATH_SUPPORTS_BLEND_RELATIVE);
+    brna.def_property_ui_text(prop, "File Path", "Cache file path");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_idname_change"));
+    prop = brna.def_property(srna, "info", PROP_STRING, PROP_NONE);
+    brna.def_property_string_sdna(prop, None, Some("info"));
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_override_flag(prop, PROPOVERRIDE_NO_COMPARISON);
+    brna.def_property_string_funcs(prop, None, Some("rna_Cache_info_length"), None);
+    brna.def_property_string_maxlength(prop, 128);
+    brna.def_property_ui_text(prop, "Cache Info", "Info on current cache status");
+    prop = brna.def_property(srna, "use_external", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PTCACHE_EXTERNAL as i64);
+    brna.def_property_ui_text(prop, "External", "Read cache from an external location");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_idname_change"));
+    prop = brna.def_property(srna, "use_library_path", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_negative_sdna(prop, None, Some("flag"), PTCACHE_IGNORE_LIBPATH as i64);
+    brna.def_property_ui_text(prop, "Library Path", "Use this file's path for the disk cache when library linked into another file (for local bakes per scene file, disable this option)");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_idname_change"));
+    brna.define_lib_overridable(false);
+}
+
+fn rna_def_ptcache_point_caches(brna: &mut BlenderRna, cprop: PropId) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    brna.def_property_srna(cprop, "PointCaches");
+    srna = brna.def_struct("PointCaches", None);
+    brna.def_struct_sdna(srna, "PointCache");
+    brna.def_struct_ui_text(srna, "Point Caches", "Collection of point caches");
+    prop = brna.def_property(srna, "active_index", PROP_INT, PROP_UNSIGNED);
+    brna.def_property_int_funcs(prop, Some("rna_Cache_active_point_cache_index_get"), Some("rna_Cache_active_point_cache_index_set"), Some("rna_Cache_active_point_cache_index_range"));
+    brna.def_property_ui_text(prop, "Active Point Cache Index", "");
+    brna.def_property_update(prop, NC_OBJECT, Some("rna_Cache_change"));
+    srna = brna.def_struct("PointCacheItem", None);
+    brna.def_struct_sdna(srna, "PointCache");
+    brna.def_struct_ui_text(srna, "Point Cache", "Point cache for physics simulations");
+    brna.def_struct_ui_icon(srna, ICON_PHYSICS);
+    rna_def_pointcache_common(brna, srna);
+}
+
+fn rna_def_pointcache_active(brna: &mut BlenderRna) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    srna = brna.def_struct("PointCache", None);
+    brna.def_struct_ui_text(srna, "Active Point Cache", "Active point cache for physics simulations");
+    brna.def_struct_ui_icon(srna, ICON_PHYSICS);
+    rna_def_pointcache_common(brna, srna);
+    prop = brna.def_property(srna, "point_caches", PROP_COLLECTION, PROP_NONE);
+    brna.def_property_collection_funcs(prop, Some("rna_Cache_list_begin"), Some("rna_iterator_listbase_next"), Some("rna_iterator_listbase_end"), Some("rna_iterator_listbase_get"), None, None, None, None);
+    brna.def_property_struct_type(prop, "PointCacheItem");
+    brna.def_property_ui_text(prop, "Point Cache List", "");
+    brna.def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+    rna_def_ptcache_point_caches(brna, prop);
+}
+
+fn rna_def_collision(brna: &mut BlenderRna) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    srna = brna.def_struct("CollisionSettings", None);
+    brna.def_struct_sdna(srna, "PartDeflect");
+    brna.def_struct_path_func(srna, Some("rna_CollisionSettings_path"));
+    brna.def_struct_ui_text(srna, "Collision Settings", "Collision settings for object in physics simulation");
+    brna.define_lib_overridable(true);
+    prop = brna.def_property(srna, "use", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("deflect"), 1);
+    brna.def_property_ui_text(prop, "Enabled", "Enable this object as a collider for physics systems");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_dependency_update"));
+    prop = brna.def_property(srna, "damping_factor", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_damp"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Damping Factor", "Amount of damping during particle collision");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "damping_random", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_rdamp"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Random Damping", "Random variation of damping");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "friction_factor", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_frict"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Friction Factor", "Amount of friction during particle collision");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "friction_random", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_rfrict"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Random Friction", "Random variation of friction");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "permeability", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_perm"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Permeability", "Chance that the particle will pass through the mesh");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "use_particle_kill", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PDEFLE_KILL_PART as i64);
+    brna.def_property_ui_text(prop, "Kill Particles", "Kill collided particles");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "stickiness", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("pdef_stickness"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Stickiness", "Amount of stickiness to surface collision");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "thickness_inner", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("pdef_sbift"));
+    brna.def_property_range(prop, 0.001, 1.0);
+    brna.def_property_ui_text(prop, "Inner Thickness", "Inner face thickness (only used by softbodies)");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "thickness_outer", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("pdef_sboft"));
+    brna.def_property_range(prop, 0.001, 1.0);
+    brna.def_property_ui_text(prop, "Outer Thickness", "Outer face thickness");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "damping", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("pdef_sbdamp"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Damping", "Amount of damping during collision");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "absorption", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 1.0, 2);
+    brna.def_property_ui_text(prop, "Absorption", "How much of effector force gets lost during collision with this object (in percent)");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "cloth_friction", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("pdef_cfrict"));
+    brna.def_property_range(prop, 0.0, 80.0);
+    brna.def_property_ui_text(prop, "Friction", "Friction for cloth collisions");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "use_culling", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_CLOTH_USE_CULLING as i64);
+    brna.def_property_ui_text(prop, "Single Sided", "Cloth collision acts with respect to the collider normals (improves penetration recovery)");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    prop = brna.def_property(srna, "use_normal", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_CLOTH_USE_NORMAL as i64);
+    brna.def_property_ui_text(prop, "Override Normals", "Cloth collision impulses act in the direction of the collider normals (more reliable in some cases)");
+    brna.def_property_update(prop, 0, Some("rna_CollisionSettings_update"));
+    brna.define_lib_overridable(false);
+}
+
+fn rna_def_effector_weight(brna: &mut BlenderRna) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    srna = brna.def_struct("EffectorWeights", None);
+    brna.def_struct_sdna(srna, "EffectorWeights");
+    brna.def_struct_path_func(srna, Some("rna_EffectorWeight_path"));
+    brna.def_struct_ui_text(srna, "Effector Weights", "Effector weights for physics simulation");
+    brna.def_struct_ui_icon(srna, ICON_PHYSICS);
+    brna.define_lib_overridable(true);
+    prop = brna.def_property(srna, "apply_to_hair_growing", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), EFF_WEIGHT_DO_HAIR as i64);
+    brna.def_property_ui_text(prop, "Use For Growing Hair", "Use force fields when growing hair");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "collection", PROP_POINTER, PROP_NONE);
+    brna.def_property_struct_type(prop, "Collection");
+    brna.def_property_pointer_sdna(prop, None, Some("group"));
+    brna.def_property_flag(prop, PROP_EDITABLE | PROP_ID_REFCOUNT);
+    brna.def_property_ui_text(prop, "Effector Collection", "Limit effectors to this collection");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_dependency_update"));
+    prop = brna.def_property(srna, "gravity", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("global_gravity"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Gravity", "Global gravity weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "all", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[0]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "All", "All effector's weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "force", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[1]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Force", "Force effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "vortex", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[2]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Vortex", "Vortex effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "magnetic", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[3]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Magnetic", "Magnetic effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "wind", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[4]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Wind", "Wind effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "curve_guide", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[5]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Curve Guide", "Curve guide effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "texture", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[6]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Texture", "Texture effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "harmonic", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[7]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Harmonic", "Harmonic effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "charge", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[8]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Charge", "Charge effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "lennardjones", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[9]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Lennard-Jones", "Lennard-Jones effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "boid", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[10]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Boid", "Boid effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "turbulence", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[11]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Turbulence", "Turbulence effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "drag", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[12]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Drag", "Drag effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    prop = brna.def_property(srna, "smokeflow", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("weight[13]"));
+    brna.def_property_range(prop, -200.0, 200.0);
+    brna.def_property_ui_range(prop, 0.0, 1.0, 0.1, 3);
+    brna.def_property_ui_text(prop, "Fluid Flow", "Fluid Flow effector weight");
+    brna.def_property_update(prop, 0, Some("rna_EffectorWeight_update"));
+    brna.define_lib_overridable(false);
+}
+
+fn rna_def_field(brna: &mut BlenderRna) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    static field_type_items: &[EnumPropertyItem] = &[
+        item(0, "NONE", ICON_BLANK1, "None", ""),
+        item(PFIELD_BOID, "BOID", ICON_FORCE_BOID, "Boid", "Create a force that acts as a boid's predators or target"),
+        item(PFIELD_CHARGE, "CHARGE", ICON_FORCE_CHARGE, "Charge", "Spherical forcefield based on the charge of particles, only influences other charge force fields"),
+        item(PFIELD_GUIDE, "GUIDE", ICON_FORCE_CURVE, "Curve Guide", "Create a force along a curve object"),
+        item(PFIELD_DRAG, "DRAG", ICON_FORCE_DRAG, "Drag", "Create a force that dampens motion"),
+        item(PFIELD_FLUIDFLOW, "FLUID_FLOW", ICON_FORCE_FLUIDFLOW, "Fluid Flow", "Create a force based on fluid simulation velocities"),
+        item(PFIELD_FORCE, "FORCE", ICON_FORCE_FORCE, "Force", "Radial field toward the center of object"),
+        item(PFIELD_HARMONIC, "HARMONIC", ICON_FORCE_HARMONIC, "Harmonic", "The source of this force field is the zero point of a harmonic oscillator"),
+        item(PFIELD_LENNARDJ, "LENNARDJ", ICON_FORCE_LENNARDJONES, "Lennard-Jones", "Forcefield based on the Lennard-Jones potential"),
+        item(PFIELD_MAGNET, "MAGNET", ICON_FORCE_MAGNETIC, "Magnetic", "Forcefield depends on the speed of the particles"),
+        item(PFIELD_TEXTURE, "TEXTURE", ICON_FORCE_TEXTURE, "Texture", "Force field based on a texture"),
+        item(PFIELD_TURBULENCE, "TURBULENCE", ICON_FORCE_TURBULENCE, "Turbulence", "Create turbulence with a noise field"),
+        item(PFIELD_VORTEX, "VORTEX", ICON_FORCE_VORTEX, "Vortex", "Spiraling force that twists the force object's local Z axis"),
+        item(PFIELD_WIND, "WIND", ICON_FORCE_WIND, "Wind", "Constant force along the force object's local Z axis"),
+    ];
+    static falloff_items: &[EnumPropertyItem] = &[
+        item(PFIELD_FALL_CONE, "CONE", 0, "Cone", ""),
+        item(PFIELD_FALL_SPHERE, "SPHERE", 0, "Sphere", ""),
+        item(PFIELD_FALL_TUBE, "TUBE", 0, "Tube", ""),
+    ];
+    static texture_items: &[EnumPropertyItem] = &[
+        item(PFIELD_TEX_CURL, "CURL", 0, "Curl", ""),
+        item(PFIELD_TEX_GRAD, "GRADIENT", 0, "Gradient", ""),
+        item(PFIELD_TEX_RGB, "RGB", 0, "RGB", ""),
+    ];
+    static zdirection_items: &[EnumPropertyItem] = &[
+        item(PFIELD_Z_POS, "POSITIVE", 0, "+Z", ""),
+        item(PFIELD_Z_NEG, "NEGATIVE", 0, "-Z", ""),
+        item(PFIELD_Z_BOTH, "BOTH", 0, "Both Z", ""),
+    ];
+    static guide_kink_items: &[EnumPropertyItem] = &[
+        item(0, "NONE", 0, "None", ""),
+        item(4, "BRAID", 0, "Braid", ""),
+        item(1, "CURL", 0, "Curl", ""),
+        item(2, "RADIAL", 0, "Radial", ""),
+        item(6, "ROLL", 0, "Roll", ""),
+        item(5, "ROTATION", 0, "Rotation", ""),
+        item(3, "WAVE", 0, "Wave", ""),
+    ];
+    srna = brna.def_struct("FieldSettings", None);
+    brna.def_struct_sdna(srna, "PartDeflect");
+    brna.def_struct_path_func(srna, Some("rna_FieldSettings_path"));
+    brna.def_struct_ui_text(srna, "Field Settings", "Field settings for an object in physics simulation");
+    brna.def_struct_ui_icon(srna, ICON_PHYSICS);
+    brna.define_lib_overridable(true);
+    prop = brna.def_property(srna, "type", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("forcefield"));
+    brna.def_property_enum_items(prop, field_type_items);
+    brna.def_property_enum_funcs(prop, None, Some("rna_FieldSettings_type_set"), None);
+    brna.def_property_ui_text(prop, "Type", "Type of field");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_dependency_update"));
+    prop = brna.def_property(srna, "shape", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_items(prop, effector_shape_items);
+    brna.def_property_enum_funcs(prop, None, None, Some("rna_Effector_shape_itemf"));
+    brna.def_property_ui_text(prop, "Shape", "Which direction is used to calculate the effector force");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_shape_update"));
+    prop = brna.def_property(srna, "falloff_type", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("falloff"));
+    brna.def_property_enum_items(prop, falloff_items);
+    brna.def_property_ui_text(prop, "Falloff", "");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "texture_mode", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("tex_mode"));
+    brna.def_property_enum_items(prop, texture_items);
+    brna.def_property_ui_text(prop, "Texture Mode", "How the texture effect is calculated (RGB and Curl need a RGB texture, else Gradient will be used instead)");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "z_direction", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("zdir"));
+    brna.def_property_enum_items(prop, zdirection_items);
+    brna.def_property_ui_text(prop, "Z Direction", "Effect in full or only positive/negative Z direction");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "strength", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_strength"));
+    brna.def_property_ui_range(prop, -FLT_MAX, FLT_MAX, 10.0, 3);
+    brna.def_property_ui_text(prop, "Strength", "Strength of force field");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "linear_drag", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_strength"));
+    brna.def_property_ui_range(prop, -2.0, 2.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Linear Drag", "Drag component proportional to velocity");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "harmonic_damping", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_damp"));
+    brna.def_property_ui_range(prop, 0.0, 10.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Harmonic Damping", "Damping of the harmonic force");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "quadratic_drag", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_damp"));
+    brna.def_property_ui_range(prop, -2.0, 2.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Quadratic Drag", "Drag component proportional to the square of velocity");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "flow", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_flow"));
+    brna.def_property_ui_range(prop, 0.0, 10.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Flow", "Convert effector force into air flow velocity");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "wind_factor", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("f_wind_factor"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Wind Factor", "How much the force is reduced when acting parallel to a surface, e.g. cloth");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "inflow", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_flow"));
+    brna.def_property_ui_range(prop, -10.0, 10.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Inflow", "Inwards component of the vortex force");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "size", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_size"));
+    brna.def_property_range(prop, 0.0, FLT_MAX);
+    brna.def_property_ui_range(prop, 0.0, 10.0, 1.0, 3);
+    brna.def_property_ui_text(prop, "Size", "Size of the turbulence");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "rest_length", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_size"));
+    brna.def_property_range(prop, 0.0, FLT_MAX);
+    brna.def_property_ui_range(prop, 0.0, 1000.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Rest Length", "Rest length of the harmonic force");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "falloff_power", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_power"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Falloff Power", "How quickly strength falls off with distance from the force field");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "distance_min", PROP_FLOAT, PROP_DISTANCE);
+    brna.def_property_float_sdna(prop, None, Some("mindist"));
+    brna.def_property_range(prop, 0.0, 1000.0);
+    brna.def_property_ui_text(prop, "Minimum Distance", "Minimum distance for the field's falloff");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "distance_max", PROP_FLOAT, PROP_DISTANCE);
+    brna.def_property_float_sdna(prop, None, Some("maxdist"));
+    brna.def_property_range(prop, 0.0, FLT_MAX);
+    brna.def_property_ui_range(prop, 0.0, 1000.0, 1.0, 3);
+    brna.def_property_ui_text(prop, "Maximum Distance", "Maximum distance for the field to work");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "radial_min", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("minrad"));
+    brna.def_property_range(prop, 0.0, 1000.0);
+    brna.def_property_ui_text(prop, "Minimum Radial Distance", "Minimum radial distance for the field's falloff");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "radial_max", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("maxrad"));
+    brna.def_property_range(prop, 0.0, 1000.0);
+    brna.def_property_ui_text(prop, "Maximum Radial Distance", "Maximum radial distance for the field to work");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "radial_falloff", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_power_r"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Radial Falloff Power", "Radial falloff power (real gravitational falloff = 2)");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "texture_nabla", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("tex_nabla"));
+    brna.def_property_range(prop, 0.0001, 1.0);
+    brna.def_property_ui_text(prop, "Nabla", "Defines size of derivative offset used for calculating gradient and curl");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "noise", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_noise"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Noise", "Amount of noise for the force strength");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "seed", PROP_INT, PROP_UNSIGNED);
+    brna.def_property_range(prop, 1.0, 128.0);
+    brna.def_property_ui_text(prop, "Seed", "Seed of the noise");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_min_distance", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_USEMIN as i64);
+    brna.def_property_ui_text(prop, "Use Min", "Use a minimum distance for the field's falloff");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_max_distance", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_USEMAX as i64);
+    brna.def_property_ui_text(prop, "Use Max", "Use a maximum distance for the field to work");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_radial_min", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_USEMINR as i64);
+    brna.def_property_ui_text(prop, "Use Min", "Use a minimum radial distance for the field's falloff");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_radial_max", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_USEMAXR as i64);
+    brna.def_property_ui_text(prop, "Use Max", "Use a maximum radial distance for the field to work");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_object_coords", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_TEX_OBJECT as i64);
+    brna.def_property_ui_text(prop, "Use Coordinates", "Use object/global coordinates for texture");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_global_coords", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_GLOBAL_CO as i64);
+    brna.def_property_ui_text(prop, "Use Global Coordinates", "Use effector/global coordinates for turbulence");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_2d_force", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_TEX_2D as i64);
+    brna.def_property_ui_text(prop, "2D", "Apply force only in 2D");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_root_coords", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_TEX_ROOTCO as i64);
+    brna.def_property_ui_text(prop, "Root Texture Coordinates", "Texture coordinates from root particle locations");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "apply_to_location", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_DO_LOCATION as i64);
+    brna.def_property_ui_text(prop, "Location", "Affect particle's location");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "apply_to_rotation", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_DO_ROTATION as i64);
+    brna.def_property_ui_text(prop, "Rotation", "Affect particle's dynamic rotation");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_absorption", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_VISIBILITY as i64);
+    brna.def_property_ui_text(prop, "Absorption", "Force gets absorbed by collision objects");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_dependency_update"));
+    prop = brna.def_property(srna, "use_multiple_springs", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_MULTIPLE_SPRINGS as i64);
+    brna.def_property_ui_text(prop, "Multiple Springs", "Every point is affected by multiple springs");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_smoke_density", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_SMOKE_DENSITY as i64);
+    brna.def_property_ui_text(prop, "Apply Density", "Adjust force strength based on smoke density");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_gravity_falloff", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_GRAVITATION as i64);
+    brna.def_property_ui_text(prop, "Gravity Falloff", "Multiply force by 1/distance²");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "texture", PROP_POINTER, PROP_NONE);
+    brna.def_property_pointer_sdna(prop, None, Some("tex"));
+    brna.def_property_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "Texture", "Texture to use as force");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "source_object", PROP_POINTER, PROP_NONE);
+    brna.def_property_pointer_sdna(prop, None, Some("f_source"));
+    brna.def_property_ui_text(prop, "Domain Object", "Select domain object of the smoke simulation");
+    brna.def_property_flag(prop, PROP_EDITABLE);
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_minimum", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("f_strength"));
+    brna.def_property_ui_range(prop, 0.0, 1000.0, 10.0, 3);
+    brna.def_property_ui_text(prop, "Minimum Distance", "The distance from which particles are affected fully");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_free", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("free_end"));
+    brna.def_property_range(prop, 0.0, 0.99);
+    brna.def_property_ui_text(prop, "Free", "Guide-free time from particle life's end");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_guide_path_add", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_GUIDE_PATH_ADD as i64);
+    brna.def_property_ui_text(prop, "Additive", "Based on distance/falloff it adds a portion of the entire path");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "use_guide_path_weight", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("flag"), PFIELD_GUIDE_PATH_WEIGHT as i64);
+    brna.def_property_ui_text(prop, "Weights", "Use curve weights to influence the particle influence along the curve");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_clump_amount", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("clump_fac"));
+    brna.def_property_range(prop, -1.0, 1.0);
+    brna.def_property_ui_text(prop, "Amount", "Amount of clumping");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_clump_shape", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("clump_pow"));
+    brna.def_property_range(prop, -0.999, 0.999);
+    brna.def_property_ui_text(prop, "Shape", "Shape of clumping");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_kink_type", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("kink"));
+    brna.def_property_enum_items(prop, guide_kink_items);
+    brna.def_property_ui_text(prop, "Kink", "Type of periodic offset on the curve");
+    brna.def_property_translation_context(prop, Some("ParticleSettings"));
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_kink_axis", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("kink_axis"));
+    brna.def_property_enum_items(prop, rna_enum_axis_xyz_items);
+    brna.def_property_ui_text(prop, "Axis", "Which axis to use for offset");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_kink_frequency", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("kink_freq"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Frequency", "The frequency of the offset (1/total length)");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_kink_shape", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("kink_shape"));
+    brna.def_property_range(prop, -0.999, 0.999);
+    brna.def_property_ui_text(prop, "Shape", "Adjust the offset to the beginning/end");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    prop = brna.def_property(srna, "guide_kink_amplitude", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("kink_amp"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Amplitude", "The amplitude of the offset");
+    brna.def_property_update(prop, 0, Some("rna_FieldSettings_update"));
+    brna.define_lib_overridable(false);
+}
+
+fn rna_def_softbody(brna: &mut BlenderRna) {
+    let mut srna: StructId;
+    let mut prop: PropId;
+    static collision_type_items: &[EnumPropertyItem] = &[
+        item(SBC_MODE_MANUAL, "MANUAL", 0, "Manual", "Manual adjust"),
+        item(SBC_MODE_AVG, "AVERAGE", 0, "Average", "Average Spring length * Ball Size"),
+        item(SBC_MODE_MIN, "MINIMAL", 0, "Minimal", "Minimal Spring length * Ball Size"),
+        item(SBC_MODE_MAX, "MAXIMAL", 0, "Maximal", "Maximal Spring length * Ball Size"),
+        item(SBC_MODE_AVGMINMAX, "MINMAX", 0, "AvMinMax", "(Min+Max)/2 * Ball Size"),
+    ];
+    static aerodynamics_type: &[EnumPropertyItem] = &[
+        item(0, "SIMPLE", 0, "Simple", "Edges receive a drag force from surrounding media"),
+        item(1, "LIFT_FORCE", 0, "Lift Force", "Edges receive a lift force when passing through surrounding media"),
+    ];
+    srna = brna.def_struct("SoftBodySettings", None);
+    brna.def_struct_sdna(srna, "SoftBody");
+    brna.def_struct_path_func(srna, Some("rna_SoftBodySettings_path"));
+    brna.def_struct_ui_text(srna, "Soft Body Settings", "Soft body simulation settings for an object");
+    prop = brna.def_property(srna, "friction", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("mediafrict"));
+    brna.def_property_range(prop, 0.0, 50.0);
+    brna.def_property_ui_text(prop, "Friction", "General media friction for point movements");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "mass", PROP_FLOAT, PROP_MASS);
+    brna.def_property_float_sdna(prop, None, Some("nodemass"));
+    brna.def_property_range(prop, 0.0, 50000.0);
+    brna.def_property_ui_text(prop, "Mass", "General Mass value");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "vertex_group_mass", PROP_STRING, PROP_NONE);
+    brna.def_property_string_sdna(prop, None, Some("namedVG_Mass"));
+    brna.def_property_ui_text(prop, "Mass Vertex Group", "Control point mass values");
+    brna.def_property_string_funcs(prop, None, None, Some("rna_SoftBodySettings_mass_vgroup_set"));
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "gravity", PROP_FLOAT, PROP_ACCELERATION);
+    brna.def_property_float_sdna(prop, None, Some("grav"));
+    brna.def_property_range(prop, -10.0, 10.0);
+    brna.def_property_ui_text(prop, "Gravitation", "Apply gravitation to point movement");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "speed", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("physics_speed"));
+    brna.def_property_range(prop, 0.01, 100.0);
+    brna.def_property_ui_text(prop, "Speed", "Tweak timing for physics to control frequency and speed");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "vertex_group_goal", PROP_STRING, PROP_NONE);
+    brna.def_property_string_sdna(prop, None, Some("vertgroup"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_string_funcs(prop, Some("rna_SoftBodySettings_goal_vgroup_get"), Some("rna_SoftBodySettings_goal_vgroup_length"), Some("rna_SoftBodySettings_goal_vgroup_set"));
+    brna.def_property_ui_text(prop, "Goal Vertex Group", "Control point weight values");
+    prop = brna.def_property(srna, "goal_min", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("mingoal"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Goal Minimum", "Goal minimum, vertex weights are scaled to match this range");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "goal_max", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("maxgoal"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Goal Maximum", "Goal maximum, vertex weights are scaled to match this range");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "goal_default", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("defgoal"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Goal Default", "Default Goal (vertex target position) value");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "goal_spring", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("goalspring"));
+    brna.def_property_range(prop, 0.0, 0.999);
+    brna.def_property_ui_text(prop, "Goal Stiffness", "Goal (vertex target position) spring stiffness");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "goal_friction", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("goalfrict"));
+    brna.def_property_range(prop, 0.0, 50.0);
+    brna.def_property_ui_text(prop, "Goal Damping", "Goal (vertex target position) friction");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "pull", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("inspring"));
+    brna.def_property_range(prop, 0.0, 0.999);
+    brna.def_property_ui_text(prop, "Pull", "Edge spring stiffness when longer than rest length");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "push", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("inpush"));
+    brna.def_property_range(prop, 0.0, 0.999);
+    brna.def_property_ui_text(prop, "Push", "Edge spring stiffness when shorter than rest length");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("infrict"));
+    brna.def_property_range(prop, 0.0, 50.0);
+    brna.def_property_ui_text(prop, "Damp", "Edge spring friction");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "spring_length", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("springpreload"));
+    brna.def_property_range(prop, 0.0, 200.0);
+    brna.def_property_ui_text(prop, "Spring Length", "Alter spring length to shrink/blow up (unit %) 0 to disable");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "aero", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("aeroedge"));
+    brna.def_property_range(prop, 0.0, 30000.0);
+    brna.def_property_ui_text(prop, "Aero", "Make edges 'sail'");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "plastic", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("plastic"));
+    brna.def_property_range(prop, 0.0, 100.0);
+    brna.def_property_ui_text(prop, "Plasticity", "Permanent deform");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "bend", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("secondspring"));
+    brna.def_property_range(prop, 0.0, 10.0);
+    brna.def_property_ui_text(prop, "Bending", "Bending Stiffness");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "shear", PROP_FLOAT, PROP_FACTOR);
+    brna.def_property_float_sdna(prop, None, Some("shearstiff"));
+    brna.def_property_range(prop, 0.0, 1.0);
+    brna.def_property_ui_text(prop, "Shear", "Shear Stiffness");
+    prop = brna.def_property(srna, "vertex_group_spring", PROP_STRING, PROP_NONE);
+    brna.def_property_string_sdna(prop, None, Some("namedVG_Spring_K"));
+    brna.def_property_ui_text(prop, "Spring Vertex Group", "Control point spring strength values");
+    brna.def_property_string_funcs(prop, None, None, Some("rna_SoftBodySettings_spring_vgroup_set"));
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "collision_type", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_sdna(prop, None, Some("sbc_mode"));
+    brna.def_property_enum_items(prop, collision_type_items);
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_ui_text(prop, "Collision Type", "Choose Collision Type");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "ball_size", PROP_FLOAT, PROP_DISTANCE);
+    brna.def_property_float_sdna(prop, None, Some("colball"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_range(prop, -10.0, 10.0);
+    brna.def_property_ui_text(prop, "Ball Size", "Absolute ball size or factor if not manually adjusted");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "ball_stiff", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("ballstiff"));
+    brna.def_property_range(prop, 0.001, 100.0);
+    brna.def_property_ui_text(prop, "Stiffness", "Ball inflating pressure");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "ball_damp", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("balldamp"));
+    brna.def_property_range(prop, 0.001, 1.0);
+    brna.def_property_ui_text(prop, "Dampening", "Blending to inelastic collision");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "error_threshold", PROP_FLOAT, PROP_NONE);
+    brna.def_property_float_sdna(prop, None, Some("rklimit"));
+    brna.def_property_range(prop, 0.001, 10.0);
+    brna.def_property_ui_text(prop, "Error Limit", "The Runge-Kutta ODE solver error limit, low value gives more precision, high values speed");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "step_min", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("minloops"));
+    brna.def_property_range(prop, 0.0, 30000.0);
+    brna.def_property_ui_text(prop, "Min Step", "Minimal # solver steps/frame");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "step_max", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("maxloops"));
+    brna.def_property_range(prop, 0.0, 30000.0);
+    brna.def_property_ui_text(prop, "Max Step", "Maximal # solver steps/frame");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "choke", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("choke"));
+    brna.def_property_range(prop, 0.0, 100.0);
+    brna.def_property_ui_text(prop, "Choke", "'Viscosity' inside collision target");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "fuzzy", PROP_INT, PROP_NONE);
+    brna.def_property_int_sdna(prop, None, Some("fuzzyness"));
+    brna.def_property_range(prop, 1.0, 100.0);
+    brna.def_property_ui_text(prop, "Fuzzy", "Fuzziness while on collision, high values make collision handling faster but less stable");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_auto_step", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("solverflags"), SBSO_OLDERR as i64);
+    brna.def_property_ui_text(prop, "V", "Use velocities for automagic step sizes");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_diagnose", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("solverflags"), SBSO_MONITOR as i64);
+    brna.def_property_ui_text(prop, "Print Performance to Console", "Turn on SB diagnose console prints");
+    prop = brna.def_property(srna, "use_estimate_matrix", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_sdna(prop, None, Some("solverflags"), SBSO_ESTIMATEIPO as i64);
+    brna.def_property_ui_text(prop, "Estimate Transforms", "Store the estimated transforms in the soft body settings");
+    prop = brna.def_property(srna, "location_mass_center", PROP_FLOAT, PROP_TRANSLATION);
+    brna.def_property_float_sdna(prop, None, Some("lcom"));
+    brna.def_property_ui_text(prop, "Center of Mass", "Location of center of mass");
+    brna.def_property_ui_range(prop, -FLT_MAX, FLT_MAX, 1.0, RNA_TRANSLATION_PREC_DEFAULT);
+    prop = brna.def_property(srna, "rotation_estimate", PROP_FLOAT, PROP_MATRIX);
+    brna.def_property_float_sdna(prop, None, Some("lrot"));
+    brna.def_property_multi_array(prop, 2, rna_matrix_dimsize_3x3);
+    brna.def_property_ui_text(prop, "Rotation Matrix", "Estimated rotation matrix");
+    prop = brna.def_property(srna, "scale_estimate", PROP_FLOAT, PROP_MATRIX);
+    brna.def_property_float_sdna(prop, None, Some("lscale"));
+    brna.def_property_multi_array(prop, 2, rna_matrix_dimsize_3x3);
+    brna.def_property_ui_text(prop, "Scale Matrix", "Estimated scale matrix");
+    prop = brna.def_property(srna, "use_goal", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_use_goal_get"), Some("rna_SoftBodySettings_use_goal_set"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_ui_text(prop, "Use Goal", "Define forces for vertices to stick to animated position");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_edges", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_use_edges_get"), Some("rna_SoftBodySettings_use_edges_set"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_ui_text(prop, "Use Edges", "Use Edges as springs");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_stiff_quads", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_stiff_quads_get"), Some("rna_SoftBodySettings_stiff_quads_set"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_ui_text(prop, "Stiff Quads", "Add diagonal springs on 4-gons");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_edge_collision", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_edge_collision_get"), Some("rna_SoftBodySettings_edge_collision_set"));
+    brna.def_property_ui_text(prop, "Edge Collision", "Edges collide too");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_face_collision", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_face_collision_get"), Some("rna_SoftBodySettings_face_collision_set"));
+    brna.def_property_ui_text(prop, "Face Collision", "Faces collide too, can be very slow");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "aerodynamics_type", PROP_ENUM, PROP_NONE);
+    brna.def_property_enum_items(prop, aerodynamics_type);
+    brna.def_property_enum_funcs(prop, Some("rna_SoftBodySettings_new_aero_get"), Some("rna_SoftBodySettings_new_aero_set"), None);
+    brna.def_property_ui_text(prop, "Aerodynamics Type", "Method of calculating aerodynamic interaction");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "use_self_collision", PROP_BOOLEAN, PROP_NONE);
+    brna.def_property_boolean_funcs(prop, Some("rna_SoftBodySettings_self_collision_get"), Some("rna_SoftBodySettings_self_collision_set"));
+    brna.def_property_clear_flag(prop, PROP_ANIMATABLE);
+    brna.def_property_ui_text(prop, "Self Collision", "Enable naive vertex ball self collision");
+    brna.def_property_update(prop, 0, Some("rna_softbody_update"));
+    prop = brna.def_property(srna, "collision_collection", PROP_POINTER, PROP_NONE);
+    brna.def_property_struct_type(prop, "Collection");
+    brna.def_property_pointer_sdna(prop, None, Some("collision_group"));
+    brna.def_property_flag(prop, PROP_EDITABLE);
+    brna.def_property_ui_text(prop, "Collision Collection", "Limit colliders to this collection");
+    brna.def_property_update(prop, 0, Some("rna_softbody_dependency_update"));
+    prop = brna.def_property(srna, "effector_weights", PROP_POINTER, PROP_NONE);
+    brna.def_property_pointer_sdna(prop, None, Some("effector_weights"));
+    brna.def_property_struct_type(prop, "EffectorWeights");
+    brna.def_property_clear_flag(prop, PROP_EDITABLE);
+    brna.def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
+    brna.def_property_ui_text(prop, "Effector Weights", "");
+}
+
+pub fn def_object_force(brna: &mut BlenderRna) {
+    rna_def_pointcache_active(brna);
+    rna_def_collision(brna);
+    rna_def_effector_weight(brna);
+    rna_def_field(brna);
+    rna_def_softbody(brna);
+}

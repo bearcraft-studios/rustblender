@@ -1,0 +1,24 @@
+[package]
+name = "blendercraft-makesrna"
+description = "The definitions of Blender's RNA in Rust: every struct, property, enum item and function the interface, Python and animation see, and the callbacks behind them (port of source/blender/makesrna/intern/rna_*.cc)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "makesrna"
+
+[dependencies]
+rna.workspace = true
+dna.workspace = true
+blenlib.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+blenloader.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

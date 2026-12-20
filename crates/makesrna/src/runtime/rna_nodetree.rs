@@ -1,0 +1,218 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/makesrna/intern/rna_node_socket.cc and rna_nodetree.cc (v5.3.1), the
+// RNA_RUNTIME halves, and what they use of source/blender/blenkernel/intern/node.cc: what DNA and the
+// registered types tell. What sockets declare and infer waits for the nodes themselves.
+
+//! Nodes and their sockets.
+
+use super::rna_screen::links;
+use crate::consts::{self, SELECT};
+use crate::define::node_ui_text::NODE_KINDS;
+use dna::{bNode, bNodeLink, bNodeSocket, bNodeTree, bNodeTreeInterface, str_of};
+use rna::{Data, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, StructRna};
+use std::borrow::Cow;
+use std::mem::offset_of;
+
+/// `bke::node_find_node`: the node a socket is one of.
+fn socket_node(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    let Data::Dna(socket) = p.data else { return Err(RnaError::NoData) };
+    let tree = p.owner_id.ok_or(RnaError::NoData)?;
+    for node in links(r, tree.offset(offset_of!(bNodeTree, nodes)))? {
+        for list in [offset_of!(bNode, inputs), offset_of!(bNode, outputs)] {
+            if links(r, node.offset(list))?.contains(&socket) {
+                return r.pointer_create(p.owner_id, super::of_name(r, "Node")?, Data::Dna(node));
+            }
+        }
+    }
+    Err(RnaError::NoData)
+}
+
+/// `rna_Node_location_get`: where the node is, seen from the frame it is in.
+fn node_location(r: &Rna, p: &PointerRna, v: &mut [f32]) -> Res<()> {
+    let main = r.main()?;
+    let node: &bNode = r.dna(p)?;
+    let parent = main.follow(p.dna()?.offset(offset_of!(bNode, parent)))?;
+    let offset = match parent {
+        Some(parent) => main.dna::<bNode>(parent)?.location,
+        None => [0.0; 2],
+    };
+    for ((v, l), o) in v.iter_mut().zip(node.location).zip(offset) {
+        *v = l - o;
+    }
+    Ok(())
+}
+
+/// The struct of the node's type.
+fn node_struct<'a>(r: &'a Rna, p: &PointerRna) -> Res<&'a StructRna> {
+    Ok(r.brna.srna(p.type_.ok_or(RnaError::NoData)?))
+}
+
+fn idname(chars: &[u8]) -> Vec<u8> {
+    str_of(chars).into_owned().into_bytes()
+}
+
+/// Whether a link starts or ends at the socket (`bNodeSocket::is_directly_linked`).
+fn is_linked(r: &Rna, p: &PointerRna) -> Res<bool> {
+    let (main, socket) = (r.main()?, p.dna()?);
+    for link in links(r, p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(bNodeTree, links)))? {
+        for end in [offset_of!(bNodeLink, fromsock), offset_of!(bNodeLink, tosock)] {
+            if main.follow(link.offset(end))? == Some(socket) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `node_socket_link_limit`: that of the socket's type when the program registered it.
+fn link_limit(r: &Rna, p: &PointerRna) -> Res<i32> {
+    let socket: &bNodeSocket = r.dna(p)?;
+    if socket.flag as i32 & consts::SOCK_MULTI_INPUT != 0 {
+        return Ok(4095);
+    }
+    Ok(match (str_of(&socket.idname).as_ref(), i32::from(socket.in_out)) {
+        (_, consts::SOCK_OUT) | ("NodeSocketVirtual", _) => 0xFFF,
+        _ => 1,
+    })
+}
+
+/// `node_static_socket_label`.
+fn socket_type_label(type_: i32) -> &'static str {
+    match type_ {
+        consts::SOCK_FLOAT => "Float",
+        consts::SOCK_INT => "Integer",
+        consts::SOCK_BOOLEAN => "Boolean",
+        consts::SOCK_ROTATION => "Rotation",
+        consts::SOCK_MATRIX => "Matrix",
+        consts::SOCK_VECTOR => "Vector",
+        consts::SOCK_RGBA => "Color",
+        consts::SOCK_STRING => "String",
+        consts::SOCK_SHADER => "Shader",
+        consts::SOCK_OBJECT => "Object",
+        consts::SOCK_IMAGE => "Image",
+        consts::SOCK_GEOMETRY => "Geometry",
+        consts::SOCK_COLLECTION => "Collection",
+        consts::SOCK_TEXTURE => "Texture",
+        consts::SOCK_MATERIAL => "Material",
+        consts::SOCK_FONT => "Font",
+        consts::SOCK_SCENE => "Scene",
+        consts::SOCK_TEXT_ID => "Text",
+        consts::SOCK_MASK => "Mask",
+        consts::SOCK_SOUND => "Sound",
+        consts::SOCK_MENU => "Menu",
+        consts::SOCK_BUNDLE => "Bundle",
+        consts::SOCK_CLOSURE => "Closure",
+        consts::SOCK_INT_VECTOR => "Integer Vector",
+        _ => "",
+    }
+}
+
+/// What a node type was registered with: its legacy name and class.
+fn node_kind(r: &Rna, p: &PointerRna) -> Res<(&'static str, Option<i32>)> {
+    let idname = str_of(&r.dna::<bNode>(p)?.idname);
+    let kind = NODE_KINDS
+        .iter()
+        .find(|k| k.0 == idname)
+        .ok_or_else(|| RnaError::NotPorted(format!("type {idname}").into()))?;
+    Ok((kind.1, kind.2))
+}
+
+/// `rna_node_type_get`.
+fn node_type(r: &Rna, p: &PointerRna) -> Res<Vec<u8>> {
+    let (name, _) = node_kind(r, p)?;
+    Ok(if name.is_empty() { idname(&r.dna::<bNode>(p)?.idname) } else { name.into() })
+}
+
+/// `node_color_tag`.
+fn node_color_tag(r: &Rna, p: &PointerRna) -> Res<i32> {
+    use consts::bke::NodeColorTag as Tag;
+    Ok(match node_kind(r, p)?.1.ok_or_else(|| RnaError::NotPorted("bNodeType::ui_class".into()))? {
+        consts::NODE_CLASS_INPUT => Tag::Input,
+        consts::NODE_CLASS_OUTPUT => Tag::Output,
+        consts::NODE_CLASS_OP_COLOR => Tag::Color,
+        consts::NODE_CLASS_OP_VECTOR => Tag::Vector,
+        consts::NODE_CLASS_OP_FILTER => Tag::Filter,
+        consts::NODE_CLASS_CONVERTER => Tag::Converter,
+        consts::NODE_CLASS_MATTE => Tag::Matte,
+        consts::NODE_CLASS_DISTORT => Tag::Distort,
+        consts::NODE_CLASS_PATTERN => Tag::Pattern,
+        consts::NODE_CLASS_TEXTURE => Tag::Texture,
+        consts::NODE_CLASS_SCRIPT => Tag::Script,
+        consts::NODE_CLASS_INTERFACE => Tag::Interface,
+        consts::NODE_CLASS_SHADER => Tag::Shader,
+        consts::NODE_CLASS_GEOMETRY => Tag::Geometry,
+        consts::NODE_CLASS_ATTRIBUTE => Tag::Attribute,
+        consts::NODE_CLASS_GROUP => Tag::Group,
+        _ => Tag::None,
+    })
+}
+
+/// The name and description of the node trees the program registers (`register_node_tree_type_*`).
+static TREE_TYPES: &[(&str, &str, &str)] = &[
+    ("CompositorNodeTree", "Compositor", "Create effects and post-process renders, images, and the 3D Viewport"),
+    ("GeometryNodeTree", "Geometry Node Editor", "Advanced geometry editing and tools creation using nodes"),
+    ("ShaderNodeTree", "Shader Editor", "Edit materials, lights, and world shading using nodes"),
+    ("TextureNodeTree", "Texture Node Editor", "Edit textures using nodes"),
+];
+
+fn tree_type(r: &Rna, p: &PointerRna) -> Res<&'static (&'static str, &'static str, &'static str)> {
+    let idname = str_of(&r.dna::<bNodeTree>(p)?.idname);
+    TREE_TYPES.iter().find(|t| t.0 == idname).ok_or_else(|| RnaError::NotPorted(format!("type {idname}").into()))
+}
+
+/// `rna_NodeTree_color_tag_itemf`: the tags a tree of its type may have.
+fn tree_color_tags(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [EnumPropertyItem]>> {
+    use consts::bke::NodeColorTag as Tag;
+    let type_ = r.id::<bNodeTree>(p)?.r#type;
+    let may_have = |i: &&EnumPropertyItem| match i.value {
+        Tag::Attribute | Tag::Geometry => type_ == consts::NTREE_GEOMETRY,
+        Tag::Shader | Tag::Script => type_ == consts::NTREE_SHADER,
+        Tag::Distort | Tag::Filter | Tag::Matte => type_ == consts::NTREE_COMPOSIT,
+        Tag::Pattern | Tag::Interface | Tag::Group => false,
+        _ => true,
+    };
+    let items = crate::define::rna_nodetree::rna_enum_node_color_tag_items;
+    Ok(Cow::Owned(items.iter().filter(may_have).cloned().collect()))
+}
+
+static FUNCS: &[(&str, Func)] = &[
+    ("rna_NodeSocket_is_linked_get", Func::BoolGet(is_linked)),
+    ("rna_NodeSocket_link_limit_get", Func::IntGet(link_limit)),
+    (
+        "rna_NodeSocket_bl_label_get",
+        Func::StringGet(|r, p| Ok(socket_type_label(i32::from(r.dna::<bNodeSocket>(p)?.r#type)).into())),
+    ),
+    ("rna_node_type_get", Func::StringGet(node_type)),
+    ("rna_Node_color_tag_get", Func::EnumGet(node_color_tag)),
+    // A node type's name and description are those of its struct.
+    ("rna_Node_bl_label_get", Func::StringGet(|r, p| Ok(node_struct(r, p)?.name.as_bytes().to_vec()))),
+    ("rna_Node_bl_description_get", Func::StringGet(|r, p| Ok(node_struct(r, p)?.description.as_bytes().to_vec()))),
+    ("rna_NodeTree_bl_idname_get", Func::StringGet(|r, p| Ok(idname(&r.dna::<bNodeTree>(p)?.idname)))),
+    ("rna_NodeTree_bl_label_get", Func::StringGet(|r, p| Ok(tree_type(r, p)?.1.into()))),
+    ("rna_NodeTree_bl_description_get", Func::StringGet(|r, p| Ok(tree_type(r, p)?.2.into()))),
+    ("rna_NodeTree_color_tag_itemf", Func::EnumItems(tree_color_tags)),
+    (
+        "rna_NodeTreeInterface_root_panel_get",
+        Func::PointerGet(|r, p| {
+            let panel = p.dna()?.offset(offset_of!(bNodeTreeInterface, root_panel));
+            r.pointer_create(p.owner_id, super::of_name(r, "NodeTreeInterfacePanel")?, Data::Dna(panel))
+        }),
+    ),
+    ("rna_NodeSocket_select_get", Func::BoolGet(|r, p| Ok(r.dna::<bNodeSocket>(p)?.flag as i32 & SELECT != 0))),
+    ("rna_NodeSocket_node_get", Func::PointerGet(socket_node)),
+    (
+        "rna_NodeSocket_is_output_get",
+        Func::BoolGet(|r, p| Ok(i32::from(r.dna::<bNodeSocket>(p)?.in_out) == crate::consts::SOCK_OUT)),
+    ),
+    ("rna_NodeSocket_bl_idname_get", Func::StringGet(|r, p| Ok(idname(&r.dna::<bNodeSocket>(p)?.idname)))),
+    ("rna_Node_bl_idname_get", Func::StringGet(|r, p| Ok(idname(&r.dna::<bNode>(p)?.idname)))),
+    ("rna_Node_location_get", Func::FloatArrayGet(node_location)),
+];
+
+pub fn register(r: &mut Registry) {
+    r.add(FUNCS);
+}

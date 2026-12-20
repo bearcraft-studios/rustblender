@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/makesrna/intern/rna_ID.cc (v5.3.1), the RNA_RUNTIME half: names,
+// types and states. Renaming, copying, marking as an asset and library overrides wait for
+// blenkernel's IDs.
+
+//! IDs.
+
+use crate::consts::{ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED, ID_TAG_NO_MAIN, ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN};
+use rna::{Data, Func, PROP_EDITABLE, PointerRna, Registry, Res, Rna, RnaError, rna_id_type_name};
+use std::mem::offset_of;
+
+fn id<'a>(r: &'a Rna, p: &PointerRna) -> Res<&'a dna::ID> {
+    r.dna(p)
+}
+
+fn bytes(chars: &[u8]) -> Vec<u8> {
+    chars.split(|&c| c == 0).next().unwrap_or(&[]).to_vec()
+}
+
+fn name_get(r: &Rna, p: &PointerRna) -> Res<Vec<u8>> {
+    Ok(bytes(id(r, p)?.name.get(2..).unwrap_or(&[])))
+}
+
+/// `BKE_id_full_name_get`: the name, with its library's when it is linked.
+fn name_full_get(r: &Rna, p: &PointerRna) -> Res<Vec<u8>> {
+    let mut out = name_get(r, p)?;
+    let lib = p.dna()?.offset(std::mem::offset_of!(dna::ID, lib));
+    if let Some(lib) = r.main()?.follow(lib)? {
+        let lib: &dna::ID = r.main()?.dna(lib)?;
+        out.extend(b" [");
+        out.extend(bytes(lib.name.get(2..).unwrap_or(&[])));
+        out.push(b']');
+    }
+    Ok(out)
+}
+
+fn is_outside_of_main(tag: i32) -> bool {
+    tag & (ID_TAG_NO_MAIN | ID_TAG_TEMP_MAIN | ID_TAG_LOCALIZED | ID_TAG_COPIED_ON_EVAL) != 0
+}
+
+/// `BKE_previewimg_id_get`: the preview of the kinds of ID that have one.
+fn preview_get(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    let offset = match id(r, p)?.name.get(..2).unwrap_or(&[]) {
+        b"OB" => offset_of!(dna::Object, preview),
+        b"MA" => offset_of!(dna::Material, preview),
+        b"TE" => offset_of!(dna::Tex, preview),
+        b"WO" => offset_of!(dna::World, preview),
+        b"LA" => offset_of!(dna::Light, preview),
+        b"IM" => offset_of!(dna::Image, preview),
+        b"BR" => offset_of!(dna::Brush, preview),
+        b"GR" => offset_of!(dna::Collection, preview),
+        b"SC" => offset_of!(dna::Scene, preview),
+        b"SR" => offset_of!(dna::bScreen, preview),
+        b"AC" => offset_of!(dna::bAction, preview),
+        b"NT" => offset_of!(dna::bNodeTree, preview),
+        _ => return Ok(PointerRna::default()),
+    };
+    let at = r.main()?.follow(p.dna()?.offset(offset))?;
+    r.pointer_create_with_parent(p, super::of_name(r, "ImagePreview")?, at.map_or(Data::Null, Data::Dna))
+}
+
+static FUNCS: &[(&str, Func)] = &[
+    (
+        "rna_ID_refine",
+        Func::StructRefine(|r, p| {
+            let name = rna_id_type_name(&id(r, p)?.name).ok_or(RnaError::WrongType)?;
+            super::of_name(r, name)
+        }),
+    ),
+    ("rna_PropertyGroup_refine", Func::StructRefine(|_, p| p.type_.ok_or(RnaError::NoData))),
+    ("rna_IDPreview_get", Func::PointerGet(preview_get)),
+    ("rna_ID_name_get", Func::StringGet(name_get)),
+    (
+        // `ID_IS_EDITABLE`: linked data is not, but for some kinds in a library opened for it.
+        "rna_ID_is_editable_get",
+        Func::BoolGet(|r, p| {
+            if id(r, p)?.lib.is_null() { Ok(true) } else { Err(RnaError::NotPorted("ID_IS_EDITABLE".into())) }
+        }),
+    ),
+    ("rna_ID_deephash_get", Func::StringGet(|r, p| Ok(id(r, p)?.deep_hash.data.to_vec()))),
+    ("rna_ID_name_full_get", Func::StringGet(name_full_get)),
+    (
+        "rna_ID_type_get",
+        Func::EnumGet(|r, p| {
+            let name = &id(r, p)?.name;
+            Ok(name.get(..2).and_then(|c| c.try_into().ok()).map_or(0, |c| i32::from(i16::from_le_bytes(c))))
+        }),
+    ),
+    // Data read from files is never an evaluated copy: it is its own original.
+    ("rna_ID_is_evaluated_get", Func::BoolGet(|r, p| Ok(id(r, p)?.tag & ID_TAG_COPIED_ON_EVAL != 0))),
+    (
+        "rna_ID_original_get",
+        Func::PointerGet(|r, p| match (&p.data, id(r, p)?.tag & ID_TAG_COPIED_ON_EVAL) {
+            (Data::Dna(at), 0) => r.id_pointer_create(*at),
+            _ => Err(RnaError::NotPorted("DEG_get_original".into())),
+        }),
+    ),
+    (
+        "rna_ID_is_runtime_get",
+        Func::BoolGet(|r, p| {
+            let tag = id(r, p)?.tag;
+            Ok(is_outside_of_main(tag) || tag & ID_TAG_RUNTIME != 0)
+        }),
+    ),
+    (
+        "rna_ID_is_runtime_editable",
+        Func::Editable(|r, p| {
+            Ok(if is_outside_of_main(id(r, p)?.tag) {
+                let why = "Cannot edit 'runtime' status of non-blendfile data-blocks, as they are by definition \
+                           always runtime";
+                (0, Some(why))
+            } else {
+                (PROP_EDITABLE, None)
+            })
+        }),
+    ),
+];
+
+pub fn register(r: &mut Registry) {
+    r.add(FUNCS);
+}

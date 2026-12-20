@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/makesrna/intern/rna_screen.cc, rna_space.cc and rna_workspace.cc
+// (v5.3.1), the RNA_RUNTIME halves: what screens, areas, regions and editors are showing. What
+// needs the window manager's registered types waits for it.
+
+//! Screens, areas, regions, and which regions an editor shows.
+
+use crate::consts::*;
+use dna::{ARegion, ScrArea, SpaceLink, WorkSpace, bScreen, wmWindow};
+use rna::{Data, DataPtr, Func, PointerRna, Registry, Res, Rna, RnaError};
+use std::mem::offset_of;
+
+/// Every link of the list at `list`.
+pub(super) fn links(r: &Rna, list: DataPtr) -> Res<Vec<DataPtr>> {
+    let main = r.main()?;
+    let mut out = Vec::new();
+    let mut at = main.follow(list)?;
+    while let Some(l) = at {
+        out.push(l);
+        at = main.follow(l)?;
+    }
+    Ok(out)
+}
+
+/// `rna_area_from_space`: the area an editor is in, of a screen or of a window's own.
+fn area_from_space(r: &Rna, p: &PointerRna) -> Res<Option<DataPtr>> {
+    let Data::Dna(space) = p.data else { return Err(RnaError::NoData) };
+    let owner = p.owner_id.ok_or(RnaError::NoData)?;
+    let mut lists = Vec::new();
+    if r.main()?.dna::<dna::ID>(owner)?.name.starts_with(b"WM") {
+        for win in links(r, owner.offset(offset_of!(dna::wmWindowManager, windows)))? {
+            lists.push(win.offset(offset_of!(wmWindow, global_areas) + offset_of!(dna::ScrAreaMap, areabase)));
+        }
+    } else {
+        lists.push(owner.offset(offset_of!(bScreen, areabase)));
+    }
+    for list in lists {
+        for area in links(r, list)? {
+            if links(r, area.offset(offset_of!(ScrArea, spacedata)))?.contains(&space) {
+                return Ok(Some(area));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// `BKE_area_find_region_type`.
+fn region_of_type<'a>(r: &'a Rna, area: DataPtr, region_type: i32) -> Res<Option<&'a ARegion>> {
+    for region in links(r, area.offset(offset_of!(ScrArea, regionbase)))? {
+        let region: &ARegion = r.main()?.dna(region)?;
+        if i32::from(region.regiontype) == region_type {
+            return Ok(Some(region));
+        }
+    }
+    Ok(None)
+}
+
+/// `rna_Space_bool_from_region_flag_get_by_type`, the other way round: regions are shown unless
+/// hidden.
+fn is_region_shown(r: &Rna, p: &PointerRna, region_type: i32, flag: i32) -> Res<bool> {
+    let area = area_from_space(r, p)?.ok_or(RnaError::NoData)?;
+    Ok(region_of_type(r, area, region_type)?.is_none_or(|g| i32::from(g.flag) & flag == 0))
+}
+
+/// `rna_Space_view2d_sync_get`.
+fn view2d_sync(r: &Rna, p: &PointerRna) -> Res<bool> {
+    let Some(area) = area_from_space(r, p)? else { return Ok(false) };
+    let spacetype = i32::from(r.main()?.dna::<ScrArea>(area)?.spacetype);
+    let type_ = if spacetype == SPACE_CLIP { RGN_TYPE_PREVIEW } else { RGN_TYPE_WINDOW };
+    let region = region_of_type(r, area, type_)?;
+    Ok(region.is_some_and(|g| i32::from(g.v2d.flag) & V2D_VIEWSYNC_SCREEN_TIME != 0))
+}
+
+fn area_type(r: &Rna, p: &PointerRna) -> Res<i32> {
+    let a: &ScrArea = r.dna(p)?;
+    let pending = i32::from(a.butspacetype);
+    Ok(if pending == SPACE_EMPTY { i32::from(a.spacetype) } else { pending })
+}
+
+/// `rna_Region_data_get`: the 3D view of a main region of a 3D view editor. The original asks the
+/// region's registered type; here the area it is in tells.
+fn region_data(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    let region: &ARegion = r.dna(p)?;
+    let at = p.dna()?;
+    let Some(data) = r.main()?.follow(at.offset(offset_of!(ARegion, regiondata)))? else {
+        return Ok(PointerRna::default());
+    };
+    if i32::from(region.regiontype) != RGN_TYPE_WINDOW {
+        return Ok(PointerRna::default());
+    }
+    let owner = p.owner_id.ok_or(RnaError::NoData)?;
+    for area in links(r, owner.offset(offset_of!(bScreen, areabase)))? {
+        let is_view3d = i32::from(r.main()?.dna::<ScrArea>(area)?.spacetype) == SPACE_VIEW3D;
+        let mut lists = vec![area.offset(offset_of!(ScrArea, regionbase))];
+        // Regions of the editors the area showed before are kept with them.
+        lists.extend(
+            links(r, area.offset(offset_of!(ScrArea, spacedata)))?
+                .iter()
+                .skip(1)
+                .map(|s| s.offset(offset_of!(SpaceLink, regionbase))),
+        );
+        for (i, list) in lists.into_iter().enumerate() {
+            if links(r, list)?.contains(&at) {
+                return if i == 0 && is_view3d {
+                    r.pointer_create(p.owner_id, super::of_name(r, "RegionView3D")?, Data::Dna(data))
+                } else {
+                    Ok(PointerRna::default())
+                };
+            }
+        }
+    }
+    Ok(PointerRna::default())
+}
+
+fn screen_fullscreen(r: &Rna, p: &PointerRna) -> Res<bool> {
+    let state = i32::from(r.dna::<bScreen>(p)?.state);
+    Ok(state == crate::consts::SCREENMAXIMIZED || state == crate::consts::SCREENFULL)
+}
+
+macro_rules! regions_shown {
+    ($($name:literal: $region:ident, $flag:ident;)*) => {
+        &[$(($name, Func::BoolGet(|r, p| is_region_shown(r, p, $region, $flag)))),*]
+    };
+}
+
+static REGIONS: &[(&str, Func)] = regions_shown![
+    "rna_Space_show_region_header_get": RGN_TYPE_HEADER, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_footer_get": RGN_TYPE_FOOTER, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_tool_header_get": RGN_TYPE_TOOL_HEADER, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_toolbar_get": RGN_TYPE_TOOLS, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_tool_props_get": RGN_TYPE_TOOL_PROPS, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_channels_get": RGN_TYPE_CHANNELS, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_ui_get": RGN_TYPE_UI, RGN_FLAG_HIDDEN;
+    "rna_Space_show_region_hud_get": RGN_TYPE_HUD, RGN_FLAG_HIDDEN_BY_USER;
+    "rna_Space_show_region_asset_shelf_get": RGN_TYPE_ASSET_SHELF, RGN_FLAG_HIDDEN;
+];
+
+static FUNCS: &[(&str, Func)] = &[
+    ("rna_Region_alignment_get", Func::EnumGet(|r, p| Ok(i32::from(r.dna::<ARegion>(p)?.alignment) & ((1 << 4) - 1)))),
+    ("rna_Region_data_get", Func::PointerGet(region_data)),
+    ("rna_Area_type_get", Func::EnumGet(area_type)),
+    ("rna_Space_view2d_sync_get", Func::BoolGet(view2d_sync)),
+    ("rna_Screen_is_scrubbing_get", Func::BoolGet(|r, p| Ok(r.dna::<bScreen>(p)?.scrubbing != 0))),
+    ("rna_Screen_fullscreen_get", Func::BoolGet(screen_fullscreen)),
+    (
+        "rna_workspace_screens_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            let list: Option<DataPtr> = p.owner_id.map(|o| o.offset(offset_of!(WorkSpace, layouts)));
+            r.iterator_listbase_begin(iter, list, None)
+        }),
+    ),
+];
+
+pub fn register(r: &mut Registry) {
+    r.add(FUNCS);
+    r.add(REGIONS);
+}

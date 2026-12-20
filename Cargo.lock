@@ -292,6 +292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-makesrna"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenlib",
+ "blendercraft-blenloader",
+ "blendercraft-dna",
+ "blendercraft-rna",
+ "bytemuck",
+ "zstd",
+]
+
+[[package]]
 name = "blendercraft-rna"
 version = "0.0.1"
 dependencies = [

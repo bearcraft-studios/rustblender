@@ -1,0 +1,279 @@
+// SPDX-FileCopyrightText: 2023 Blender Authors
+// SPDX-FileCopyrightText: 2026 BlenderCraft authors
+//
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Ported from source/blender/makesrna/intern/rna_object.cc (v5.3.1), the RNA_RUNTIME half: what
+// of an object is in its DNA. Matrices and dimensions wait for blenkernel's evaluated objects.
+
+//! Objects.
+
+use crate::consts::{
+    ME_SYMMETRY_X, ME_SYMMETRY_Y, ME_SYMMETRY_Z, OB_ARMATURE, OB_CURVES_LEGACY, OB_DUPLICOLLECTION, OB_DUPLIVERTS,
+    OB_EMPTY, OB_FONT, OB_GREASE_PENCIL, OB_LATTICE, OB_MESH, OB_SURF, PARBONE, PAROBJECT, PARVERT1, PARVERT3,
+    ROT_MODE_AXISANGLE,
+};
+use blenlib::math_rotation::{axis_angle_to_mat3, eulo_to_mat3, normalize_qt, quat_to_mat3};
+use blenlib::{Float3x3, add_v3, mul_v3_v3};
+use dna::{Mesh, Object};
+use rna::{
+    CollectionPropertyIterator, Data, DataPtr, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna,
+    RnaError, item,
+};
+use std::borrow::Cow;
+use std::mem::offset_of;
+
+/// The object itself seen as one of its groups of properties.
+fn same_data(r: &Rna, p: &PointerRna, type_name: &str) -> Res<PointerRna> {
+    r.pointer_create_with_parent(p, super::of_name(r, type_name)?, p.data.clone())
+}
+
+/// What a pointer member of the object points at.
+fn pointed(r: &Rna, p: &PointerRna, offset: usize, type_name: &str) -> Res<PointerRna> {
+    super::pointed(r, p, p.owner_id.ok_or(RnaError::NoData)?.offset(offset), type_name)
+}
+
+fn data_get(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    match r.main()?.follow(p.dna()?.offset(offset_of!(Object, data)))? {
+        Some(id) => r.id_pointer_create(id),
+        None => Ok(PointerRna::default()),
+    }
+}
+
+fn is_mesh(r: &Rna, p: &PointerRna) -> Res<bool> {
+    Ok(i32::from(r.id::<Object>(p)?.r#type) == OB_MESH)
+}
+
+/// `mesh_symmetry_get_common`.
+fn mesh_symmetry(r: &Rna, p: &PointerRna, flag: i32) -> Res<bool> {
+    let data = r.main()?.follow(p.dna()?.offset(offset_of!(Object, data)))?;
+    match data {
+        Some(m) if is_mesh(r, p)? => Ok(i32::from(r.main()?.dna::<Mesh>(m)?.symmetry) & flag != 0),
+        _ => Ok(false),
+    }
+}
+
+/// Where the materials of an object's data are: the array's pointer and how many it has
+/// (`BKE_id_material_array_p`, `BKE_id_material_len_p`).
+fn data_materials(r: &Rna, data: DataPtr) -> Res<Option<(DataPtr, i32)>> {
+    let main = r.main()?;
+    macro_rules! array {
+        ($ty:ident, $mat:ident, $len:ident) => {
+            Some((data.offset(offset_of!(dna::$ty, $mat)), i32::from(main.dna::<dna::$ty>(data)?.$len)))
+        };
+    }
+    let name = main.dna::<dna::ID>(data)?.name;
+    Ok(match name.get(..2).unwrap_or(&[]) {
+        b"ME" => array!(Mesh, mat, totcol),
+        b"CU" => array!(Curve, mat, totcol),
+        b"MB" => array!(MetaBall, mat, totcol),
+        b"GD" => array!(bGPdata, mat, totcol),
+        b"CV" => array!(Curves, mat, totcol),
+        b"PT" => array!(PointCloud, mat, totcol),
+        b"VO" => array!(Volume, mat, totcol),
+        b"GP" => array!(GreasePencil, material_array, material_array_num),
+        _ => None,
+    })
+}
+
+/// Whether a slot's material is the object's own and not its data's.
+fn is_slot_on_object(r: &Rna, ob: DataPtr, index: usize) -> Res<bool> {
+    let main = r.main()?;
+    match main.follow(ob.offset(offset_of!(Object, matbits)))? {
+        Some(bits) => Ok(main.slice(bits, index + 1)?.last().is_some_and(|&b| b != 0)),
+        None => Ok(false),
+    }
+}
+
+/// A material slot is told by the address of its object plus its number.
+fn slot_index(p: &PointerRna) -> Res<(DataPtr, usize)> {
+    let (ob, at) = (p.owner_id.ok_or(RnaError::NoData)?, p.dna()?);
+    Ok((ob, at.addr.0.wrapping_sub(ob.addr.0) as usize))
+}
+
+/// `BKE_object_material_get`, by a number from 0.
+fn object_material(r: &Rna, ob: DataPtr, index: usize) -> Res<Option<DataPtr>> {
+    let main = r.main()?;
+    let object: &Object = main.dna(ob)?;
+    let Some(data) = main.follow(ob.offset(offset_of!(Object, data)))? else { return Ok(None) };
+    let Some((array, len)) = data_materials(r, data)?.filter(|a| a.1 > 0) else { return Ok(None) };
+    let index = index.min(len as usize - 1);
+    let own = (index as i32) < object.totcol.min(len) && is_slot_on_object(r, ob, index)?;
+    let array = if own { ob.offset(offset_of!(Object, mat)) } else { array };
+    let Some(array) = main.follow(array)? else { return Ok(None) };
+    let material = main.follow(array.offset(index * size_of::<u64>()))?;
+    // Grease pencil needs the settings for it.
+    let needs_gp = i32::from(object.r#type) == OB_GREASE_PENCIL;
+    Ok(match material {
+        Some(m) if needs_gp && main.dna::<dna::Material>(m)?.gp_style.is_null() => None,
+        m => m,
+    })
+}
+
+fn material_slots_begin(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) -> Res<()> {
+    let ob = p.owner_id.ok_or(RnaError::NoData)?;
+    let slot = super::of_name(r, "MaterialSlot")?;
+    let n = r.id::<Object>(p)?.totcol.max(0) as usize;
+    let items: Res<Vec<_>> = (0..n).map(|i| r.pointer_create_with_parent(p, slot, Data::Dna(ob.offset(i)))).collect();
+    super::gathered(iter, items?);
+    Ok(())
+}
+
+/// `BKE_object_to_mat4`: location, rotation and scale with their deltas, without a parent.
+fn matrix_basis(r: &Rna, p: &PointerRna, v: &mut [f32]) -> Res<()> {
+    let ob: &Object = r.id(p)?;
+    let mode = i32::from(ob.rotmode);
+    let (rotation, delta) = match mode {
+        1.. => (eulo_to_mat3(ob.rot, mode), eulo_to_mat3(ob.drot, mode)),
+        ROT_MODE_AXISANGLE => {
+            (axis_angle_to_mat3(ob.rotAxis, ob.rotAngle), axis_angle_to_mat3(ob.drotAxis, ob.drotAngle))
+        }
+        _ => (quat_to_mat3(normalize_qt(ob.quat)), quat_to_mat3(normalize_qt(ob.dquat))),
+    };
+    let scale = Float3x3::from_scale(mul_v3_v3(ob.scale, ob.dscale));
+    super::set_matrix(v, delta.mul(&rotation).mul(&scale).to_4x4().0, add_v3(ob.loc, ob.dloc));
+    Ok(())
+}
+
+/// The items of a list with one of these values, in the order of the values.
+fn picked(items: &[EnumPropertyItem], values: &[i32]) -> Cow<'static, [EnumPropertyItem]> {
+    Cow::Owned(values.iter().filter_map(|v| items.iter().find(|i| i.value == *v)).cloned().collect())
+}
+
+/// What an object of its parent's type can be a child of.
+fn parent_type_items_of(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [EnumPropertyItem]>> {
+    let items = crate::define::rna_object::parent_type_items;
+    let main = r.main()?;
+    let Some(parent) = main.follow(p.dna()?.offset(offset_of!(Object, parent)))? else {
+        return Ok(picked(items, &[PAROBJECT]));
+    };
+    let type_ = i32::from(main.dna::<Object>(parent)?.r#type);
+    let mut out = picked(items, &[PAROBJECT]).into_owned();
+    // "Armature" and "Lattice" have the same value.
+    let skeleton = match type_ {
+        OB_LATTICE => "LATTICE",
+        OB_ARMATURE => "ARMATURE",
+        _ => "",
+    };
+    out.extend(items.iter().filter(|i| i.identifier == skeleton).cloned());
+    if type_ == OB_ARMATURE {
+        out.extend(picked(items, &[PARBONE]).into_owned());
+    }
+    if [OB_MESH, OB_SURF, OB_CURVES_LEGACY, OB_LATTICE].contains(&type_) {
+        out.extend(picked(items, &[PARVERT1, PARVERT3]).into_owned());
+    }
+    Ok(Cow::Owned(out))
+}
+
+fn instance_type_items(r: &Rna, p: &PointerRna, _: PropId) -> Res<Cow<'static, [EnumPropertyItem]>> {
+    static FONT: &[EnumPropertyItem] =
+        &[item(0, "NONE", 0, "None", ""), item(OB_DUPLIVERTS, "VERTS", 0, "Vertices", "Use Object Font on characters")];
+    let items = crate::define::rna_object::instance_items;
+    Ok(match i32::from(r.dna::<Object>(p)?.r#type) {
+        OB_EMPTY => picked(items, &[0, OB_DUPLICOLLECTION]),
+        OB_FONT => Cow::Borrowed(FONT),
+        _ => Cow::Owned(items.iter().filter(|i| i.value != OB_DUPLICOLLECTION).cloned().collect()),
+    })
+}
+
+/// `rna_Object_active_material_get`.
+fn active_material(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
+    let ob: &Object = r.id(p)?;
+    if ob.totcol == 0 {
+        return Ok(PointerRna::default());
+    }
+    // `BKE_object_material_get`: a number outside the slots is the nearest.
+    let index = (ob.actcol.clamp(1, ob.totcol) - 1) as usize;
+    let at = p.owner_id.ok_or(RnaError::NoData)?;
+    object_material(r, at, index)?.map_or(Ok(PointerRna::default()), |m| r.id_pointer_create(m))
+}
+
+static FUNCS: &[(&str, Func)] = &[
+    ("rna_Object_matrix_basis_get", Func::FloatArrayGet(matrix_basis)),
+    ("rna_Object_parent_type_itemf", Func::EnumItems(parent_type_items_of)),
+    ("rna_Object_instance_type_itemf", Func::EnumItems(instance_type_items)),
+    ("rna_Object_active_material_get", Func::PointerGet(active_material)),
+    ("rna_Object_active_material_index_get", Func::IntGet(|r, p| Ok((r.id::<Object>(p)?.actcol - 1).max(0)))),
+    (
+        "rna_Object_active_shape_key_index_get",
+        Func::IntGet(|r, p| Ok((i32::from(r.id::<Object>(p)?.shapenr) - 1).max(0))),
+    ),
+    (
+        "rna_Object_lightgroup_get",
+        Func::StringGet(|r, p| {
+            super::rna_scene::lightgroup(r, p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, lightgroup)))
+        }),
+    ),
+    (
+        "rna_Object_vertex_groups_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            let list = super::vertex_groups::list(r, p)?;
+            r.iterator_listbase_begin(iter, list, None)
+        }),
+    ),
+    (
+        // `BKE_object_sculpt_use_dyntopo`: no sculpt session, none is read from a file.
+        "rna_Object_use_dynamic_topology_sculpting_get",
+        Func::BoolGet(|_, _| Ok(false)),
+    ),
+    ("rna_Object_data_get", Func::PointerGet(data_get)),
+    (
+        "rna_Object_rotation_axis_angle_get",
+        Func::FloatArrayGet(|r, p, v| {
+            let ob: &Object = r.dna(p)?;
+            let [x, y, z] = ob.rotAxis;
+            for (v, from) in v.iter_mut().zip([ob.rotAngle, x, y, z]) {
+                *v = from;
+            }
+            Ok(())
+        }),
+    ),
+    ("rna_Object_material_slots_length", Func::CollectionLength(|r, p| Ok(r.id::<Object>(p)?.totcol))),
+    ("rna_Object_material_slots_begin", Func::CollectionBegin(material_slots_begin)),
+    ("rna_Object_material_slots_next", Func::CollectionNext(super::items_next)),
+    ("rna_Object_material_slots_get", Func::CollectionGet(super::items_get)),
+    (
+        "rna_MaterialSlot_material_get",
+        Func::PointerGet(|r, p| {
+            let (ob, index) = slot_index(p)?;
+            object_material(r, ob, index)?.map_or(Ok(PointerRna::default()), |m| r.id_pointer_create(m))
+        }),
+    ),
+    (
+        "rna_MaterialSlot_name_get",
+        Func::StringGet(|r, p| {
+            let (ob, index) = slot_index(p)?;
+            let Some(m) = object_material(r, ob, index)? else { return Ok(Vec::new()) };
+            let name = r.main()?.dna::<dna::ID>(m)?.name;
+            Ok(dna::str_of(name.get(2..).unwrap_or(&[])).into_owned().into_bytes())
+        }),
+    ),
+    (
+        "rna_MaterialSlot_link_get",
+        Func::EnumGet(|r, p| {
+            let (ob, index) = slot_index(p)?;
+            Ok(i32::from(is_slot_on_object(r, ob, index)?))
+        }),
+    ),
+    ("rna_MaterialSlot_index_get", Func::IntGet(|_, p| Ok(slot_index(p)?.1 as i32))),
+    ("rna_Object_mesh_symmetry_x_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_X))),
+    ("rna_Object_mesh_symmetry_y_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_Y))),
+    ("rna_Object_mesh_symmetry_z_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_Z))),
+    ("rna_Object_display_get", Func::PointerGet(|r, p| same_data(r, p, "ObjectDisplay"))),
+    ("rna_Object_light_linking_get", Func::PointerGet(|r, p| same_data(r, p, "ObjectLightLinking"))),
+    ("rna_Object_field_get", Func::PointerGet(|r, p| pointed(r, p, offset_of!(Object, pd), "FieldSettings"))),
+    (
+        "rna_Object_collision_get",
+        Func::PointerGet(|r, p| {
+            if is_mesh(r, p)? {
+                pointed(r, p, offset_of!(Object, pd), "CollisionSettings")
+            } else {
+                Ok(PointerRna::default())
+            }
+        }),
+    ),
+];
+
+pub fn register(r: &mut Registry) {
+    r.add(FUNCS);
+}
