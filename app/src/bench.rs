@@ -21,7 +21,8 @@
 use crate::Args;
 use crate::memory;
 use crate::scene_view::{choose_view, frame_settings};
-use blenkernel::{DisplayScene, Mesh, mesh_normals, mesh_tessellate};
+use blenkernel::mesh_geometry::mesh_geometry;
+use blenkernel::{DisplayScene, Mesh};
 use blenloader::BlendFile;
 use blenloader::writefile::{file_blocks, write_blocks};
 use draw::engine::{GpuStart, Offscreen, extract_scene, wait_idle};
@@ -266,9 +267,7 @@ fn run_ours(path: &Path, runs: usize, save_dir: Option<&Path>) -> Result<Ours, S
         let meshes: Vec<Mesh<'_>> = file.ids(*b"ME").filter_map(|b| Mesh::read(b).ok()).collect();
         let t2 = Instant::now();
         for m in &meshes {
-            let faces = mesh_normals::face_normals(m);
-            std::hint::black_box(mesh_normals::vert_normals(m, &faces));
-            std::hint::black_box(mesh_tessellate::corner_tris(m, &faces));
+            std::hint::black_box(mesh_geometry(m, true));
         }
         geometry.push(ms(t2.elapsed()));
         drop(meshes);

@@ -11,7 +11,8 @@
 //! the index buffer), which cuts vertex memory by about 4x on quad meshes.
 
 use blenkernel::Mesh;
-use blenkernel::mesh_normals::{NormalsDomain, corner_normals, face_normals, normals_domain, vert_normals};
+use blenkernel::mesh_geometry::{MeshGeometry, mesh_geometry};
+use blenkernel::mesh_normals::{NormalsDomain, corner_normals, face_normals, normals_domain};
 use blenkernel::mesh_tessellate::{corner_tris, tri_offsets};
 use bytemuck::{Pod, Zeroable};
 use rayon::prelude::*;
@@ -62,16 +63,18 @@ pub struct ExtractTimings {
 pub fn extract(mesh: &Mesh<'_>, slots: usize) -> MeshBatch {
     let slots = slots.max(1);
     let t0 = Instant::now();
-    let fnor = face_normals(mesh);
     // The original draws vertex, face or corner normals by `Mesh::normals_domain`.
     let domain = normals_domain(mesh);
     let all_smooth = domain == NormalsDomain::Point;
-    let vnor = if all_smooth { vert_normals(mesh, &fnor) } else { Vec::new() };
+    // With vertex normals, the triangles come out of the same pass.
+    let geometry = if all_smooth { mesh_geometry(mesh, true) } else { MeshGeometry::default() };
+    let (vnor, smooth_tris) = (geometry.vert_normals, geometry.corner_tris);
+    let fnor = if all_smooth { geometry.face_normals } else { face_normals(mesh) };
     let cnor = if domain == NormalsDomain::Corner { corner_normals(mesh, &fnor) } else { Vec::new() };
     let normals = t0.elapsed();
 
     let t1 = Instant::now();
-    let tris = corner_tris(mesh, &fnor);
+    let tris = if all_smooth { smooth_tris } else { corner_tris(mesh, &fnor) };
     let tessellate = t1.elapsed();
 
     let t2 = Instant::now();

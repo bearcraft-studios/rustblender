@@ -340,6 +340,12 @@ impl<'a> Mesh<'a> {
         self.sharp_faces.as_ref().is_some_and(|s| s.get(f).copied().unwrap_or(false))
     }
 
+    /// `Mesh::bounds_min_max`: the smallest box around the vertices; `None` without any.
+    #[must_use]
+    pub fn bounds_min_max(&self) -> Option<([f32; 3], [f32; 3])> {
+        blenlib::bounds::min_max(&self.positions)
+    }
+
     #[must_use]
     pub fn material_index(&self, f: usize) -> i32 {
         self.material_indices.as_ref().and_then(|m| m.get(f).copied()).unwrap_or(0)
@@ -363,4 +369,33 @@ pub fn material_slots(file: &BlendFile, owner: &StructRef<'_>, member: &str, n: 
             file.resolve(arr.scope(), ptr).map(|b| b.index)
         })
         .collect()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A mesh of faces given as lists of vertices, without edges.
+    pub(crate) fn mesh_of(positions: Vec<[f32; 3]>, faces: &[Vec<i32>]) -> Mesh<'static> {
+        let mut face_offsets = vec![0];
+        face_offsets.extend(faces.iter().scan(0, |at, f| {
+            *at += f.len() as i32;
+            Some(*at)
+        }));
+        Mesh {
+            name: "test".into(),
+            block: 0,
+            positions: Cow::Owned(positions),
+            edges: Cow::Owned(Vec::new()),
+            face_offsets: Cow::Owned(face_offsets),
+            corner_verts: Cow::Owned(faces.concat()),
+            corner_edges: Cow::Owned(Vec::new()),
+            sharp_faces: None,
+            material_indices: None,
+            materials: Vec::new(),
+            sharp_edges: None,
+            custom_normals: None,
+            format: MeshFormat::Attributes,
+        }
+    }
 }

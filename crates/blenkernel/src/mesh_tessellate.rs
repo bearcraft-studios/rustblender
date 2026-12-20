@@ -9,7 +9,8 @@
 // of `BLI_polyfill_calc` (blenlib::polyfill).
 
 use crate::Mesh;
-use crate::threading::parallel_blocks;
+use crate::mesh_geometry::quad_tris;
+use crate::threading::{parallel_blocks, parallel_map};
 use blenlib::math_geom::is_quad_flip_first_third;
 use blenlib::polyfill::{polyfill_2d, project_to_plane};
 use std::ops::Range;
@@ -20,6 +21,24 @@ pub const FACE_BLOCK: usize = 4096;
 /// Where each face's triangles start; the last entry is the total (`faces_num + 1` entries).
 #[must_use]
 pub fn tri_offsets(mesh: &Mesh<'_>) -> Vec<u32> {
+    // `poly_to_tri_count`: with three corners or more everywhere, two corners of each face before
+    // make no triangle.
+    let offsets: &[i32] = &mesh.face_offsets;
+    let corners = mesh.corners_num();
+    let simple = offsets.first() == Some(&0)
+        && offsets.last().is_some_and(|&o| usize::try_from(o) == Ok(corners))
+        && parallel_map(offsets.len().div_ceil(FACE_BLOCK), 1, |b| {
+            let block = offsets.get(b * FACE_BLOCK..).unwrap_or(&[]);
+            let pairs = block.iter().zip(block.iter().skip(1)).take(FACE_BLOCK);
+            pairs.fold(true, |ok, (a, b)| ok & (b.wrapping_sub(*a) >= 3))
+        })
+        .iter()
+        .all(|&ok| ok);
+    if simple {
+        return parallel_map(offsets.len(), FACE_BLOCK, |f| {
+            offsets.get(f).map_or(0, |&o| o.cast_unsigned()).wrapping_sub(2 * f as u32)
+        });
+    }
     let mut out = Vec::with_capacity(mesh.faces_num() + 1);
     let mut at = 0u32;
     out.push(0);
@@ -80,15 +99,8 @@ fn face_tris_into(mesh: &Mesh<'_>, f: usize, normal: [f32; 3], dst: &mut [[u32; 
     match (r.len(), dst) {
         (3, [t]) => *t = [s, s + 1, s + 2],
         (4, [ta, tb]) => {
-            let mut a = [s, s + 1, s + 2];
-            let mut b = [s, s + 2, s + 3];
-            if is_quad_flip_first_third(pos(a[0]), pos(a[1]), pos(a[2]), pos(b[2])) {
-                // Flip out of the degenerate 0-2 split.
-                a[2] = b[2];
-                b[0] = a[1];
-            }
-            *ta = a;
-            *tb = b;
+            let flip = is_quad_flip_first_third(pos(s), pos(s + 1), pos(s + 2), pos(s + 3));
+            (*ta, *tb) = quad_tris(s, flip);
         }
         (n, dst) if n > 4 => {
             let pts: Vec<[f32; 3]> = (0..n as u32).map(|i| pos(s + i)).collect();
@@ -100,5 +112,35 @@ fn face_tris_into(mesh: &Mesh<'_>, f: usize, normal: [f32; 3], dst: &mut [[u32; 
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::tests::mesh_of;
+
+    /// The formula for faces of three corners or more and the count for any others agree.
+    #[test]
+    fn offsets_count_the_triangles() {
+        let count = |mesh: &Mesh<'_>| {
+            let mut at = 0;
+            let mut out = vec![0];
+            out.extend((0..mesh.faces_num()).map(|f| {
+                at += mesh.face(f).len().saturating_sub(2) as u32;
+                at
+            }));
+            out
+        };
+        let face = |i: i32| (0..3 + i % 5).map(|k| (i + k) % 100).collect::<Vec<i32>>();
+        for n in [0, 1, 5, FACE_BLOCK as i32, 3 * FACE_BLOCK as i32 + 1] {
+            let mut faces: Vec<Vec<i32>> = (0..n).map(face).collect();
+            let mesh = mesh_of(vec![[0.0; 3]; 100], &faces);
+            assert_eq!(tri_offsets(&mesh), count(&mesh), "{n}");
+            faces.push(vec![1, 2]);
+            faces.push(vec![1, 2, 3, 4]);
+            let mesh = mesh_of(vec![[0.0; 3]; 100], &faces);
+            assert_eq!(tri_offsets(&mesh), count(&mesh), "{n}");
+        }
     }
 }

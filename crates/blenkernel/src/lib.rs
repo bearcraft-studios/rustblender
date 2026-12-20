@@ -10,6 +10,7 @@ pub mod camera;
 pub mod customdata;
 pub mod material;
 pub mod mesh;
+pub mod mesh_geometry;
 pub mod mesh_normals;
 pub mod mesh_tessellate;
 pub mod object;
