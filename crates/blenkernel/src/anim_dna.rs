@@ -15,11 +15,11 @@
 //! where drivers find their targets. It doesn't order drivers by what they need (that is the
 //! dependency graph's work): drivers see animated values, not those of other drivers.
 
-use crate::action::{Actions, AnimatedId};
+use crate::action::{Actions, AnimatedId, is_before_slots};
 use crate::anim_data::AnimData;
 use crate::anim_enums::*;
 use crate::anim_sys::{
-    AnimCache, AnimatedData, MixMode, PropId, PropInfo, PropKind, evaluate_animdata, evaluate_drivers,
+    AnimCache, AnimatedData, MixMode, PropId, PropInfo, PropKind, PropSubType, evaluate_animdata, evaluate_drivers,
 };
 use crate::fcurve_driver::{BoneTransform, DriverContext, DriverSource, ObjectTransform, PropertyValue};
 use crate::id_read::IdReader;
@@ -29,6 +29,10 @@ use blenloader::{BlendFile, BlockRef};
 use bytemuck::Zeroable;
 use dna::{IDProperty, Ptr, bPose, bPoseChannel, str_of};
 use rustc_hash::FxHashMap;
+
+/// What a number that leads to no property says.
+const NO_PROP: PropInfo =
+    PropInfo { kind: PropKind::Float, subtype: PropSubType::Other, array_length: 0, mix_mode: MixMode::Add };
 
 /// A property with its value.
 #[derive(Debug, Clone)]
@@ -43,7 +47,7 @@ impl Prop {
     fn new(kind: PropKind, mix_mode: MixMode, default: f32, values: Vec<f32>) -> Prop {
         let array_length = if values.len() == 1 { 0 } else { values.len() };
         Prop {
-            info: PropInfo { kind, array_length, mix_mode },
+            info: PropInfo { kind, subtype: PropSubType::Other, array_length, mix_mode },
             default: vec![default; values.len()],
             range: [f32::MIN, f32::MAX],
             values,
@@ -56,11 +60,16 @@ impl Prop {
 
     /// A scale: from 1, and multiplied.
     fn scale(values: Float3) -> Prop {
-        Prop::new(PropKind::Float, MixMode::Multiply, 1.0, values.to_vec())
+        Prop::new(PropKind::Float, MixMode::Multiply, 1.0, values.to_vec()).xyz()
     }
 
     fn rotation(mix_mode: MixMode, values: [f32; 4]) -> Prop {
-        Prop { default: vec![1.0, 0.0, 0.0, 0.0], ..Prop::new(PropKind::Float, mix_mode, 0.0, values.to_vec()) }
+        let mut p = Prop::new(PropKind::Float, mix_mode, 0.0, values.to_vec());
+        p.default = vec![1.0, 0.0, 0.0, 0.0];
+        if mix_mode == MixMode::Quaternion {
+            p.info.subtype = PropSubType::Quaternion;
+        }
+        p
     }
 
     fn axis_angle(axis: Float3, angle: f32) -> Prop {
@@ -70,6 +79,11 @@ impl Prop {
 
     fn flag(on: bool) -> Prop {
         Prop::new(PropKind::Boolean, MixMode::Add, 0.0, vec![if on { 1.0 } else { 0.0 }])
+    }
+
+    fn xyz(mut self) -> Prop {
+        self.info.subtype = PropSubType::Xyz;
+        self
     }
 
     fn with_range(self, min: f32, max: f32) -> Prop {
@@ -160,16 +174,16 @@ impl<'a> DnaId<'a> {
         }
         let hidden = |bit: i16| Prop::flag(ob.visibility_flag & i32::from(bit) != 0);
         Some(match path {
-            "location" => Prop::floats(ob.loc),
-            "rotation_euler" => Prop::floats(ob.rot),
+            "location" => Prop::floats(ob.loc).xyz(),
+            "rotation_euler" => Prop::floats(ob.rot).xyz(),
             "rotation_quaternion" => Prop::rotation(MixMode::Quaternion, ob.quat),
             "rotation_axis_angle" => Prop::axis_angle(ob.rotAxis, ob.rotAngle),
             "scale" => Prop::scale(ob.scale),
-            "delta_location" => Prop::floats(ob.dloc),
-            "delta_rotation_euler" => Prop::floats(ob.drot),
+            "delta_location" => Prop::floats(ob.dloc).xyz(),
+            "delta_rotation_euler" => Prop::floats(ob.drot).xyz(),
             "delta_rotation_quaternion" => Prop::rotation(MixMode::Quaternion, ob.dquat),
             "delta_scale" => Prop::scale(ob.dscale),
-            "color" => Prop::new(PropKind::Float, MixMode::Add, 1.0, ob.color.to_vec()).with_range(0.0, f32::MAX),
+            "color" => Prop::new(PropKind::Float, MixMode::Add, 1.0, ob.color.to_vec()).xyz().with_range(0.0, f32::MAX),
             "hide_viewport" => hidden(1 << 0),
             "hide_select" => hidden(1 << 1),
             "hide_render" => hidden(1 << 2),
@@ -185,8 +199,8 @@ impl<'a> DnaId<'a> {
             return self.custom(pchan.prop, &name);
         }
         Some(match rest {
-            ".location" => Prop::floats(pchan.loc),
-            ".rotation_euler" => Prop::floats(pchan.eul),
+            ".location" => Prop::floats(pchan.loc).xyz(),
+            ".rotation_euler" => Prop::floats(pchan.eul).xyz(),
             ".rotation_quaternion" => Prop::rotation(MixMode::Quaternion, pchan.quat),
             ".rotation_axis_angle" => Prop::axis_angle(pchan.rotAxis, pchan.rotAngle),
             ".scale" => Prop::scale(pchan.scale),
@@ -302,9 +316,7 @@ impl AnimatedData for DnaId<'_> {
     }
 
     fn info(&self, prop: PropId) -> PropInfo {
-        self.props
-            .get(prop as usize)
-            .map_or(PropInfo { kind: PropKind::Float, array_length: 0, mix_mode: MixMode::Add }, |p| p.info)
+        self.props.get(prop as usize).map_or(NO_PROP, |p| p.info)
     }
 
     fn default_value(&self, prop: PropId, index: usize) -> f32 {
@@ -365,7 +377,9 @@ impl<'a> AnimScene<'a> {
             }
             let id = AnimatedId::new(&format!("{}{}", b.code_str(), block.id_name()));
             let mut adt = adt.unwrap_or_default();
-            adt.assign_legacy_slots(&mut actions, &id);
+            if is_before_slots(file) {
+                adt.assign_legacy_slots(&mut actions, &id);
+            }
             if is_object && let Some(ob) = Object::read(block) {
                 object_at.insert(block.index, Ptr(b.old));
                 objects.insert(Ptr(b.old), ob);
@@ -399,7 +413,7 @@ impl<'a> AnimScene<'a> {
             }
             if let Some(i) = self.ids.get(&ptr) {
                 results.data = Some(&i.data);
-                evaluate_drivers(&mut results, &mut drivers, &DriverContext { eval_time, source: self });
+                evaluate_drivers(&mut results, &mut drivers, &DriverContext::new(eval_time, self));
             }
             let values = results.values;
             if let Some(i) = self.ids.get_mut(&ptr) {
@@ -464,7 +478,7 @@ impl AnimatedData for Results<'_> {
     }
 
     fn info(&self, prop: PropId) -> PropInfo {
-        self.data.map_or(PropInfo { kind: PropKind::Float, array_length: 0, mix_mode: MixMode::Add }, |d| d.info(prop))
+        self.data.map_or(NO_PROP, |d| d.info(prop))
     }
 
     fn default_value(&self, prop: PropId, index: usize) -> f32 {
@@ -494,6 +508,21 @@ impl DriverSource for AnimScene<'_> {
             return match (p.info.array_length, p.values.first()) {
                 (0, Some(v)) => PropertyValue::Value(*v),
                 _ => PropertyValue::OutOfBounds,
+            };
+        }
+        // `RNA_property_array_item_index`: `location.x`, `rotation_quaternion.w`, `color.r`.
+        if let Some((path, letter)) = rna_path.rsplit_once('.')
+            && let Some(p) = lookup(path).filter(|p| p.info.array_length > 0)
+        {
+            let letters = match p.info.mix_mode {
+                MixMode::Quaternion | MixMode::AxisAngle => ["w", "x", "y", "z"],
+                _ if path == "color" => ["r", "g", "b", "a"],
+                _ => ["x", "y", "z", "w"],
+            };
+            let index = letters.iter().position(|l| *l == letter).filter(|_| p.info.subtype != PropSubType::Other);
+            return match index.and_then(|i| p.values.get(i)) {
+                Some(v) => PropertyValue::Value(*v),
+                None => PropertyValue::NotFound,
             };
         }
         let with_index = rna_path.strip_suffix(']').and_then(|p| p.rsplit_once('['));

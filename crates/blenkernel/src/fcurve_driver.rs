@@ -25,6 +25,7 @@ use blenlib::math_vector::len_v3v3;
 use blenlib::string_utils::uniquename;
 use blenlib::{Float3, Float4x4, len_v3};
 use dna::{Ptr, str_of};
+use std::cell::Cell;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
@@ -149,17 +150,26 @@ impl DriverSource for NoSource {
 }
 
 /// `AnimationEvalContext`: the time, and where targets are looked up.
-#[derive(Clone, Copy)]
 pub struct DriverContext<'a> {
     pub eval_time: f32,
     pub source: &'a dyn DriverSource,
+    /// Set when a target wasn't there or an expression had no result: the driver is invalid then
+    /// (`DRIVER_FLAG_INVALID`), and not evaluated again until it is changed.
+    pub failed: Cell<bool>,
+}
+
+impl<'a> DriverContext<'a> {
+    #[must_use]
+    pub fn new(eval_time: f32, source: &'a dyn DriverSource) -> Self {
+        DriverContext { eval_time, source, failed: Cell::new(false) }
+    }
 }
 
 impl DriverContext<'static> {
     /// A time alone, for curves without drivers.
     #[must_use]
     pub fn at(eval_time: f32) -> Self {
-        DriverContext { eval_time, source: &NoSource }
+        DriverContext::new(eval_time, &NoSource)
     }
 }
 
@@ -322,8 +332,8 @@ impl ChannelDriver {
     }
 }
 
-// The variables' values. The original also marks targets that could not be read as invalid, on the
-// evaluated copy; here the value says it by being `None` (which counts as 0).
+// The variables' values. `None` is a target that could not be read: it counts as 0, and makes the
+// driver invalid.
 
 /// `dtar_get_prop_val`.
 fn target_property(context: &DriverContext<'_>, dvar: &DriverVar, dtar: &DriverTarget) -> Option<f32> {
@@ -499,9 +509,12 @@ pub fn driver_get_variable_value(context: &DriverContext<'_>, dvar: &DriverVar) 
         DVAR_TYPE_ROT_DIFF => eval_rot_diff(context, dvar),
         DVAR_TYPE_LOC_DIFF => eval_loc_diff(context, dvar),
         DVAR_TYPE_TRANSFORM_CHAN => eval_trans_chan(context, dvar),
-        _ => None,
+        _ => Some(0.0),
     }
-    .unwrap_or(0.0)
+    .unwrap_or_else(|| {
+        context.failed.set(true);
+        0.0
+    })
 }
 
 /// `evaluate_driver_python`, for the expressions that don't need Python.
@@ -533,8 +546,11 @@ fn evaluate_expression(driver: &ChannelDriver, context: &DriverContext<'_>) -> f
     match expr.eval(params) {
         Ok(v) if v.is_finite() => v as f32,
         // A division by zero or a math error makes the driver invalid, with the value 0.
-        Ok(_) | Err((EvalError::DivByZero | EvalError::Math, _)) => 0.0,
-        Err(_) => 0.0,
+        Err((EvalError::DivByZero | EvalError::Math, _)) => {
+            context.failed.set(true);
+            0.0
+        }
+        Ok(_) | Err(_) => 0.0,
     }
 }
 

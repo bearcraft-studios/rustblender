@@ -53,10 +53,20 @@ pub enum MixMode {
     AxisAngle,
 }
 
+/// `PropertySubType`, the ones that give a new F-Curve its colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropSubType {
+    /// Translations, XYZ, Euler angles, colours, coordinates.
+    Xyz,
+    Quaternion,
+    Other,
+}
+
 /// What the animation system has to know of a property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PropInfo {
     pub kind: PropKind,
+    pub subtype: PropSubType,
     /// 0 for a property that isn't an array.
     pub array_length: usize,
     pub mix_mode: MixMode,
@@ -77,6 +87,12 @@ pub trait AnimatedData {
 
     /// Sets an element to a value of the property's kind, after limiting it to the property's range.
     fn write(&mut self, prop: PropId, index: usize, value: f32);
+
+    /// `visualkey_get_values`: the values that give what is seen, after parents and constraints, for
+    /// keys that keep it. Nothing where that is the property itself.
+    fn visual_values(&self, _prop: PropId) -> Option<Vec<f32>> {
+        None
+    }
 }
 
 /// `BKE_animsys_write_to_rna_path`: a value as the property's kind has it, when it is another one.
@@ -259,17 +275,23 @@ pub fn evaluate_and_apply_action(
     }
 }
 
-/// `animsys_evaluate_drivers`. A driver that could not be written is marked invalid, and not tried
-/// again until it is changed.
+/// `animsys_evaluate_drivers`. A driver that could not be written, whose targets are missing or whose
+/// expression has no result is marked invalid, and not tried again until it is changed.
 pub fn evaluate_drivers(data: &mut (impl AnimatedData + ?Sized), drivers: &mut [FCurve], context: &DriverContext<'_>) {
     for fcu in drivers.iter_mut().filter(|f| f.flag & (FCURVE_MUTED | FCURVE_DISABLED) == 0) {
         if !fcu.driver.as_ref().is_some_and(|d| d.flag & DRIVER_FLAG_INVALID == 0) {
             continue;
         }
         if let Some((prop, index)) = resolve_path(data, &fcu.rna_path, fcu.array_index) {
+            context.failed.set(false);
             let value = calculate_fcurve(fcu, context);
             write_to_prop(data, prop, index, value);
-        } else if let Some(d) = &mut fcu.driver {
+        } else {
+            context.failed.set(true);
+        }
+        if context.failed.get()
+            && let Some(d) = &mut fcu.driver
+        {
             d.flag |= DRIVER_FLAG_INVALID;
         }
     }
@@ -312,7 +334,7 @@ pub(crate) mod tests {
 
     impl Made {
         pub fn with(mut self, name: &str, length: usize, mix_mode: MixMode, default: f32) -> Made {
-            let info = PropInfo { kind: PropKind::Float, array_length: length, mix_mode };
+            let info = PropInfo { kind: PropKind::Float, subtype: PropSubType::Other, array_length: length, mix_mode };
             self.props.push((name.to_owned(), info, default, vec![default; length.max(1)]));
             self
         }

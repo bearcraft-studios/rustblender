@@ -1090,12 +1090,19 @@ impl Action {
             frame_start: act.frame_start,
             frame_end: act.frame_end,
         };
-        // `action_is_layered`: since 5.0 the lists are only there in old files.
-        if action.layers.is_empty() && action.slots.is_empty() && !act.curves.first_.is_null() {
+        // `convert_legacy_animato_actions`.
+        if is_before_slots(block.file) && action.layers.is_empty() && action.slots.is_empty() {
             read_legacy(&r, &act, &mut action);
         }
         Some(action)
     }
+}
+
+/// Whether a file is from before 4.4.2, when Actions got slots and layers.
+#[must_use]
+pub fn is_before_slots(file: &blenloader::BlendFile) -> bool {
+    let version = file.header.version;
+    version < 404 || (version == 404 && file.subversion() < 2)
 }
 
 /// The Actions of a file (or program), by the address other data refers to them by.
