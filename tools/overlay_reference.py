@@ -275,9 +275,81 @@ def select(kind):
     bmesh.update_edit_mesh(data)
 
 
+def scene_bones():
+    """An armature of a chain and some single bones, posed, with shapes, limits and constraints."""
+    arm = bpy.data.armatures.new("rig")
+    rig = link("rig", arm, (0, 0, 0.3), (0, 0, 0.3), (1.1, 1.1, 1.1), select=True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    joints = [(-2.4, 0, 0), (-2.2, 0, 1.2), (-1.4, 0.2, 1.9), (-0.5, 0.1, 1.6), (0.1, -0.1, 0.9)]
+    parent = None
+    for i, (a, b) in enumerate(zip(joints, joints[1:])):
+        bone = arm.edit_bones.new(f"chain{i}")
+        bone.head, bone.tail, bone.parent, bone.use_connect = a, b, parent, parent is not None
+        bone.roll, bone.head_radius, bone.tail_radius = 0.3 * i, 0.12, 0.08 + 0.02 * i
+        bone.envelope_distance, bone.bbone_x, bone.bbone_z = 0.15, 0.08, 0.05
+        parent = bone
+    for i, (x, y) in enumerate(((1.0, -0.8), (1.9, -0.6), (2.8, -0.4), (3.4, 0.6))):
+        bone = arm.edit_bones.new(f"single{i}")
+        bone.head, bone.tail, bone.roll = (x, y, 0), (x + 0.2, y, 0.9), 0.5 * i
+        bone.parent = arm.edit_bones["chain0"] if i == 0 else None
+        bone.head_radius, bone.tail_radius, bone.envelope_distance = 0.1, 0.14, 0.1
+        bone.bbone_x = bone.bbone_z = 0.07
+    target = arm.edit_bones.new("target")
+    target.head, target.tail = (0.6, 0.6, 1.4), (0.6, 0.6, 1.8)
+    bpy.ops.object.mode_set(mode="POSE")
+    bones = rig.pose.bones
+    bones["chain1"].rotation_mode = "XYZ"
+    bones["chain1"].rotation_euler = (0.2, 0.3, 0.1)
+    bones["single1"].location = (0, 0.1, 0.2)
+    ik = bones["chain3"].constraints.new("IK")
+    ik.target, ik.subtarget, ik.chain_count = rig, "target", 3
+    bones["single2"].constraints.new("LIMIT_LOCATION")
+    limited = bones["single0"]
+    limited.use_ik_limit_x = limited.use_ik_limit_z = True
+    limited.ik_min_x, limited.ik_max_x, limited.ik_min_z, limited.ik_max_z = -0.6, 0.9, -0.4, 1.2
+    for name, shape in (("single1", "cube"), ("single2", "sphere"), ("single3", None)):
+        if shape:
+            o = link("shape " + shape, mesh(shape, "shape " + shape, 0.5))
+            o.hide_set(True)
+        else:
+            o = link("shape empty", None)
+            o.empty_display_type = "CIRCLE"
+            o.hide_set(True)
+        bones[name].custom_shape = o
+        bones[name].custom_shape_wire_width = 2.0
+    for name in ("chain3", "single0"):
+        bones[name].select = True
+    arm.bones.active = arm.bones["single0"]
+    arm.bones["chain1"].color.palette = "THEME03"
+    kinds = {"octa": "OCTAHEDRAL", "stick": "STICK", "bbone": "BBONE", "envelope": "ENVELOPE", "wire": "WIRE"}
+    lines = {"show_bones": True, "show_relationship_lines": True, "show_outline_selected": True}
+    modes = {}
+    for name, kind in kinds.items():
+        modes[name] = {**lines, "RIG": ("POSE", kind)}
+        modes["object_" + name] = {**lines, "RIG": ("OBJECT", kind)}
+        modes["edit_" + name] = {**lines, "RIG": ("EDIT", kind)}
+    modes["shapes"] = {**lines, "RIG": ("POSE", "OCTAHEDRAL", "shapes", "axes", "colors")}
+    modes["object_shapes"] = {**lines, "RIG": ("OBJECT", "OCTAHEDRAL", "shapes")}
+    modes["xray"] = {**lines, "RIG": ("POSE", "OCTAHEDRAL", "shapes"), "shading.show_xray": True}
+    modes["wire_mode"] = {**lines, "RIG": ("POSE", "OCTAHEDRAL"), "shading.type": "WIREFRAME"}
+    return modes
+
+
+def set_rig(mode, kind, *shown):
+    rig = bpy.data.objects["rig"]
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode=mode)
+    rig.data.display_type = kind
+    rig.data.show_bone_custom_shapes = "shapes" in shown
+    rig.data.show_axes = "axes" in shown
+    rig.data.show_bone_colors = "colors" in shown
+    bpy.context.view_layer.update()
+
+
 SCENES = {
     "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
-    "cameras": scene_cameras, "edit": scene_edit,
+    "cameras": scene_cameras, "edit": scene_edit, "bones": scene_bones,
 }
 
 
@@ -379,6 +451,8 @@ def main():
                     setattr(shading, k[8:], v)
                 elif k == "SELECT":
                     select(v)
+                elif k == "RIG":
+                    set_rig(*v)
                 elif k != "view":
                     setattr(overlay, k, v)
             view, win = view_setup(context, settings.get("view", "PERSP"), width, height)

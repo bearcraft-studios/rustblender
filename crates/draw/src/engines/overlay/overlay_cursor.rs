@@ -37,10 +37,10 @@ impl Cursor {
         }
         let [x, y, z] = s.cursor_location;
         let persmat = state.winmat.mul(&state.viewmat);
-        let [cx, cy, _, cw] = persmat.mul_v4([x, y, z, 1.0]);
-        // `ED_view3d_project_int_global` with the near plane.
-        let [_, _, vz, _] = state.viewmat.mul_v4([x, y, z, 1.0]);
-        if cw <= 0.0 || (state.is_persp && -vz <= 0.0) {
+        // `ED_view3d_project_int_global`: nothing nearer than the near plane.
+        let [cx, cy, cz, cw] = persmat.mul_v4([x, y, z, 1.0]);
+        let cw = cw.abs();
+        if cz <= -cw {
             return;
         }
         let (w, h) = (state.size.0 as f32, state.size.1 as f32);

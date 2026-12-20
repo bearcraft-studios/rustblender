@@ -81,6 +81,8 @@ pub struct EditState<'a> {
     active_vert: Option<usize>,
     active_edge: Option<usize>,
     active_face: Option<usize>,
+    /// The edges of that face, while only faces are selected.
+    active_face_edges: Vec<usize>,
 }
 
 fn flag(values: &Option<AttributeValues<'_>>, i: usize) -> bool {
@@ -153,7 +155,7 @@ impl<'a> EditState<'a> {
 
     /// `mesh_render_data_edge_flag`
     fn edge(&self, e: usize, verts: [usize; 2], mode: i64, data: &mut EditLoopData) {
-        if self.active_edge == Some(e) {
+        if self.active_edge == Some(e) || self.active_face_edges.contains(&e) {
             data.e_flag |= edge_flag::EDGE_ACTIVE;
         }
         // While vertices are selected, an edge is when both of its vertices are.
@@ -226,8 +228,16 @@ pub struct EditMeshData {
 /// `extract_edit_data`, `extract_lines`, `extract_points` and `extract_face_dots`. `mr` has a vertex
 /// for each corner; `mode` is what is being selected ([`select_mode`]).
 #[must_use]
-pub fn extract_edit_mesh(mr: &MeshRenderData<'_, '_>, state: &EditState<'_>, mode: i64) -> EditMeshData {
+pub fn extract_edit_mesh(mr: &MeshRenderData<'_, '_>, state: &mut EditState<'_>, mode: i64) -> EditMeshData {
     let mesh: &Mesh<'_> = mr.mesh;
+    state.active_face_edges = match state.active_face {
+        Some(f) if mode == select_mode::FACE => {
+            let edges = mesh.face(f).filter_map(|c| mesh.corner_edges.get(c));
+            edges.map(|&e| e.max(0) as usize).collect()
+        }
+        _ => Vec::new(),
+    };
+    let state = &*state;
     debug_assert_eq!(mr.layout, VertexLayout::Corner);
     let verts_of_edge = |e: usize| mesh.edges.get(e).map_or([0; 2], |v| v.map(|v| v.max(0) as usize));
     let position = |v: usize| mesh.positions.get(v).copied().unwrap_or_default();

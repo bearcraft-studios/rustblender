@@ -18,6 +18,7 @@ use crate::intern::draw_cache_extract::{self, MeshBatchCache, MeshBatchRequest, 
 use crate::intern::draw_context::{ObjectRef, draw_type};
 use crate::intern::draw_curves::{CurveShape, CurvesData, CurvesEvalCache, OB_CURVES};
 use crate::intern::draw_lines::QUAD_LINES_MAX;
+use crate::intern::draw_manager_text::PlacedText;
 use crate::intern::draw_pointcloud::{OB_POINTCLOUD, PointCloudBatchCache, PointCloudData};
 use blenkernel::DisplayScene;
 use blenkernel::view3d::{Shading, find_view3d};
@@ -151,6 +152,13 @@ fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[Obj
         let w = wanted.entry(data).or_default();
         *w = w.union(lines);
     }
+    if !hidden && overlay.flag & overlay_private::overlay_flag::HIDE_BONES == 0 {
+        for mesh in objects.iter().filter_map(|o| o.overlay.armature.as_deref()).flat_map(|a| a.custom_meshes()) {
+            let shape = MeshBatchRequest { edge_detection: true, wires: true, loose: true, ..Default::default() };
+            let w = wanted.entry(mesh).or_default();
+            *w = w.union(shape);
+        }
+    }
     for (mesh, request) in requests {
         if let Some(lines) = wanted.get(&*mesh) {
             *request = request.union(*lines);
@@ -238,6 +246,12 @@ impl GpuScene {
         shadings: &[&ViewShading],
     ) -> Result<(), String> {
         let mut wanted = mesh_requests(scene, shadings);
+        // Shapes of bones need not be in the view themselves.
+        for mesh in self.objects.iter().filter_map(|o| o.overlay.armature.as_deref()).flat_map(|a| a.custom_meshes()) {
+            if !wanted.iter().any(|(m, _)| *m == mesh) {
+                wanted.push((mesh, MeshBatchRequest { materials: 1, ..MeshBatchRequest::default() }));
+            }
+        }
         for (mesh, request) in &mut wanted {
             request.visible_only = self.objects.iter().any(|o| o.data == Some(*mesh) && o.is_in_edit_mode());
         }
@@ -334,6 +348,8 @@ impl GpuScene {
             curves: &self.curves,
             curve_shape: self.curve_shape.with_quads(segments, self.quad_lines_max),
             quad_lines_max: self.quad_lines_max,
+            hide_edited_meshes: self.overlay.edit_flag & overlay_private::overlay_edit::RETOPOLOGY != 0
+                && self.overlay.v3d_flag2 & overlay_private::view_flag::HIDE_OVERLAYS == 0,
             textures: &self.textures,
         }
     }
@@ -573,6 +589,13 @@ impl Renderer {
             v.age <= VIEWPORT_KEEP
         });
         index
+    }
+
+    /// The words over a view's last frame (names of objects and bones), in pixels from its lower left
+    /// corner: the interface draws them, as it has the fonts.
+    #[must_use]
+    pub fn view_text(&self, key: u64) -> Vec<PlacedText> {
+        self.views.get(&key).and_then(|v| v.overlays.as_ref()).map(overlay::Instance::text).unwrap_or_default()
     }
 
     /// Draws a render of the scene and reads its scene linear colours back, bottom row first. For

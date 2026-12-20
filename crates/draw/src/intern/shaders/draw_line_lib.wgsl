@@ -30,8 +30,11 @@ fn line_in_diamond(p: vec2<f32>) -> bool {
     return d.x + d.y < 0.5;
 }
 
-// `pa` and `pb` are the ends of the line, `corner` is 0 to 5 for its two triangles.
-fn line_quad_corner(pa_in: vec4<f32>, pb_in: vec4<f32>, corner: u32, size_viewport: vec2<f32>) -> LineCorner {
+// `pa` and `pb` are the ends of the line, `corner` is 0 to 5 for its two triangles. They face the
+// view, or away from it with `is_flipped`, which mirrored objects need to be drawn at all.
+fn line_quad_corner(
+    pa_in: vec4<f32>, pb_in: vec4<f32>, corner: u32, size_viewport: vec2<f32>, is_flipped: bool
+) -> LineCorner {
     var out: LineCorner;
     out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     // Cut at the near plane.
@@ -77,7 +80,8 @@ fn line_quad_corner(pa_in: vec4<f32>, pb_in: vec4<f32>, corner: u32, size_viewpo
         along = edge_b;
     }
     let t_major = (along - dot(sa, major)) / d_major;
-    let side = select(-0.5, 0.5, corner == 2u || corner == 4u || corner == 5u);
+    let is_turned = (toward > 0.0) == (is_steep != is_flipped);
+    let side = select(-0.5, 0.5, (corner == 2u || corner == 4u || corner == 5u) != is_turned);
     let p = sa + d * t_major + minor * side;
 
     // Values change along the line only, not across it.

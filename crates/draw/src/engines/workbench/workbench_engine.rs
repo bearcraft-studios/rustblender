@@ -42,6 +42,8 @@ pub struct WorkbenchScene<'a> {
     pub curve_shape: CurveShape,
     /// Lines of wires up to which they are drawn as quads (see `draw_lines`).
     pub quad_lines_max: u32,
+    /// Meshes in edit mode have no surface: the "retopology" overlay shows their faces instead.
+    pub hide_edited_meshes: bool,
     /// Images by material block.
     pub textures: &'a HashMap<u32, MaterialTexture>,
 }
@@ -76,6 +78,7 @@ struct SyncKey {
     clip: bool,
     is_scene_render: bool,
     curve_shape: CurveShape,
+    hide_edited_meshes: bool,
 }
 
 /// `workbench::Instance`.
@@ -164,6 +167,7 @@ impl Instance {
             clip: !self.state.clip_planes.is_empty(),
             is_scene_render: input.is_scene_render,
             curve_shape: scene.curve_shape,
+            hide_edited_meshes: scene.hide_edited_meshes,
         };
         if self.synced.as_ref() == Some(&key) {
             return;
@@ -189,6 +193,10 @@ impl Instance {
     /// their data.
     fn object_sync(&mut self, ctx: &mut Context, ob: &ObjectRef, scene: &WorkbenchScene<'_>, is_scene_render: bool) {
         if !(ob.dt >= draw_type::SOLID || is_scene_render) {
+            return;
+        }
+        // `DRW_object_is_renderable`
+        if scene.hide_edited_meshes && !is_scene_render && ob.is_mesh() && ob.is_in_edit_mode() {
             return;
         }
         let Some(data) = ob.data else { return };

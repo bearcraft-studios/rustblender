@@ -9,7 +9,7 @@
 // `PassSimple` draws exactly what was recorded. A pass is kept and submitted again until
 // something it draws changes; only the commands are made anew for a new view.
 
-use crate::intern::draw_command::{DrawMultiBuf, EXPAND_INDEX_SLOT, EXPAND_POS_SLOT};
+use crate::intern::draw_command::{DrawMultiBuf, EXPAND_INDEX_SLOT, EXPAND_NOR_SLOT, EXPAND_POS_SLOT};
 use crate::intern::draw_handle::ResourceHandle;
 use crate::intern::draw_shader_shared::DRW_RESOURCE_ID_SLOT;
 use crate::intern::draw_state::DrawState;
@@ -291,6 +291,9 @@ impl Pass {
         }
         if let Some(elem) = &batch.buffers.elem {
             self.bind_storage(sub, EXPAND_INDEX_SLOT, elem);
+        }
+        if let Some(nor) = batch.buffers.attribute("nor") {
+            self.bind_storage(sub, EXPAND_NOR_SLOT, &nor.buffer);
         }
         self.has_draws = true;
         let id = ResourceHandle::default();

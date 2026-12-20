@@ -157,7 +157,7 @@ impl Meshes {
         // Normals: a sub-pass for each kind, when one is drawn.
         let mut pass_state = DrawState::WRITE_DEPTH | DrawState::WRITE_COLOR | depth | clip;
         if state.xray_flag_enabled {
-            pass_state = pass_state | DrawState::BLEND_ALPHA;
+            pass_state |= DrawState::BLEND_ALPHA;
         }
         let ps = &mut self.normals_ps;
         ps.state_set(Pass::ROOT, pass_state);
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn marks_that_are_not_shown_are_masked() {
-        assert_eq!(data_mask(0).to_le_bytes(), [0xff & !0b110, 0xff & !0b1110_0000, 0, 0]);
+        assert_eq!(data_mask(0).to_le_bytes(), [0b1111_1001, 0b0001_1111, 0, 0]);
         let all = overlay_edit::FACES
             | overlay_edit::FREESTYLE_FACE
             | overlay_edit::FREESTYLE_EDGE

@@ -64,7 +64,7 @@ fn mul_project_m4_v3_zfac(view: ViewMatrices, pixel_fac: f32, co: vec3<f32>) -> 
 
 // As in draw_line_lib.wgsl, in this view.
 fn line_corner_get(pa: vec4<f32>, pb: vec4<f32>, corner: u32) -> LineCorner {
-    return line_quad_corner(pa, pb, corner, uniform_buf.size_viewport);
+    return line_quad_corner(pa, pb, corner, uniform_buf.size_viewport, false);
 }
 
 fn point_corner(center: vec4<f32>, size: f32, corner: u32, coord: ptr<function, vec2<f32>>) -> vec4<f32> {

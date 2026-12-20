@@ -47,6 +47,16 @@ fn test_occlusion(position: vec4<f32>, bias: f32) -> bool {
     return ndc.z - bias > depth_at(vec2<i32>(floor(ndc.xy * uniform_buf.size_viewport)));
 }
 
+// The same for vertices, which are hidden only where all four texels around them are in front.
+fn test_vertex_occlusion(position: vec4<f32>) -> bool {
+    let ndc = (position.xyz / position.w) * 0.5 + 0.5;
+    let base = vec2<i32>(floor(ndc.xy * uniform_buf.size_viewport - 0.5));
+    let depths = vec4<f32>(
+        depth_at(base), depth_at(base + vec2<i32>(1, 0)), depth_at(base + vec2<i32>(0, 1)),
+        depth_at(base + vec2<i32>(1, 1)));
+    return all(vec4<f32>(ndc.z) > depths);
+}
+
 fn non_linear_blend_color(col1: vec3<f32>, col2: vec3<f32>, fac: f32) -> vec3<f32> {
     let g = vec3<f32>(1.0 / 2.2);
     return pow(mix(pow(col1, g), pow(col2, g), fac), vec3<f32>(2.2));
@@ -282,6 +292,7 @@ fn vert_points(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) ins
     p.z -= select(1e-6, 0.00035, view_is_perspective(view_buf[0]));
     let size = uniform_buf.sizes.face_dot;
     let lN = nor_flag.xyz;
+    let is_occluded = test_occlusion(p, 0.0);
 #else
     let v = edit_index[vert_id / 6u];
     let data = unpack4xU8(edit_data[v]);
@@ -307,8 +318,9 @@ fn vert_points(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) ins
         p.z -= 5e-7 * abs(p.w);
     }
     let lN = normal_unpack_i10(edit_nor[v]);
+    let is_occluded = test_vertex_occlusion(p);
 #endif
-    color.a *= select(1.0, push.alpha, test_occlusion(p, 0.0));
+    color.a *= select(1.0, push.alpha, is_occluded);
     v_out.final_color = vec4<f32>(fresnel(color.rgb, lN, vert.view_pos, resource_id), color.a);
     p.z -= push.ndc_offset_factor * push.ndc_offset;
     var coord: vec2<f32>;

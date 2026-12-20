@@ -361,6 +361,89 @@ pub fn wireframe_points(with_radius: bool) -> ShaderCreateInfo {
     wireframe(info)
 }
 
+/// The names of the armatures' shaders.
+pub const ARMATURE_SHADERS: [&str; 13] = [
+    "overlay_armature_dof_solid",
+    "overlay_armature_dof_wire",
+    "overlay_armature_envelope_solid",
+    "overlay_armature_envelope_outline",
+    "overlay_armature_shape_solid",
+    "overlay_armature_shape_solid_mesh",
+    "overlay_armature_shape_outline",
+    "overlay_armature_shape_outline_mesh",
+    "overlay_armature_shape_wire",
+    "overlay_armature_shape_wire_mesh",
+    "overlay_armature_sphere_solid",
+    "overlay_armature_sphere_outline",
+    "overlay_armature_stick",
+];
+
+/// A shader of bones, by the original's name; `_mesh` for those that draw an object's mesh. Also
+/// "overlay_armature_wire".
+#[must_use]
+pub fn armature(name: &'static str) -> ShaderCreateInfo {
+    const FILE: &str = "overlay_armature.wgsl";
+    const PLAIN: (&str, &str) = ("shape_verts", "array<vec4<f32>>");
+    let kind = name.trim_start_matches("overlay_armature_");
+    let is_mesh = kind.ends_with("_mesh");
+    let kind = kind.trim_end_matches("_mesh");
+    // What to draw, where, and from what shape.
+    let (define, data, shape) = match kind {
+        "dof_solid" | "dof_wire" => ("DEGREES_OF_FREEDOM", "array<ExtraInstanceData>", Some(PLAIN)),
+        "envelope_solid" => ("ENVELOPE", "array<BoneEnvelopeData>", Some(PLAIN)),
+        "envelope_outline" => {
+            ("ENVELOPE", "array<BoneEnvelopeData>", Some(("outline_verts", "array<array<vec2<f32>, 4>>")))
+        }
+        "shape_solid" => ("SHAPE_SOLID", "array<mat4x4<f32>>", Some(PLAIN)),
+        "shape_outline" => ("SHAPE_OUTLINE", "array<mat4x4<f32>>", Some(PLAIN)),
+        "shape_wire" => ("SHAPE_WIRE", "array<mat4x4<f32>>", Some(PLAIN)),
+        "sphere_solid" | "sphere_outline" => ("SPHERE", "array<mat4x4<f32>>", Some(PLAIN)),
+        "stick" => ("STICK", "array<BoneStickData>", Some(PLAIN)),
+        _ => ("WIRE_BONE", "array<VertexData>", None),
+    };
+    let is_lines =
+        matches!(kind, "dof_wire" | "envelope_outline" | "shape_outline" | "shape_wire" | "sphere_outline" | "wire");
+    let has_own_fragment = !matches!(kind, "envelope_outline" | "shape_outline" | "sphere_outline" | "wire");
+    let mut info = ShaderCreateInfo::new(name)
+        .vertex(FILE, if is_lines { "vert_lines" } else { "vert_tris" })
+        .fragment(FILE, if has_own_fragment { "frag_main" } else { "wire_frag" }, 2)
+        .define(define)
+        .storage(DATA_SLOT, "data_buf", data, Pass)
+        .push_constant("alpha", PushType::F32, 0);
+    match kind {
+        "envelope_outline" => info = info.define("ENVELOPE_OUTLINE"),
+        "envelope_solid" => info = info.push_constant("is_distance", PushType::I32, 0),
+        "sphere_outline" => info = info.define("SPHERE_OUTLINE"),
+        "shape_wire" => {
+            info = info.push_constant("do_smooth_wire", PushType::I32, 0).push_constant(
+                "use_arrow_drawing",
+                PushType::I32,
+                0,
+            );
+        }
+        "wire" => info = info.push_constant("colorid", PushType::I32, 0),
+        _ => {}
+    }
+    if is_mesh {
+        info = info
+            .define("MESH_SHAPE")
+            .storage(EXPAND_POS_SLOT, "shape_verts", "array<f32>", Pass)
+            .storage(EXPAND_INDEX_SLOT, "shape_index", "array<u32>", Pass)
+            .storage(EXPAND_NOR_SLOT, "shape_normals", "array<u32>", Pass);
+    } else {
+        if let Some((shape, ty)) = shape {
+            info = info.storage(EXPAND_POS_SLOT, shape, ty, Pass);
+        }
+        if matches!(kind, "shape_solid" | "shape_outline") {
+            info = info.define("SHADED_SHAPE");
+        }
+        if kind == "shape_outline" {
+            info = info.storage(EXPAND_INDEX_SLOT, "shape_index", "array<u32>", Pass);
+        }
+    }
+    view(globals(info))
+}
+
 /// `GPU_SHADER_3D_POLYLINE_FLAT_COLOR`
 #[must_use]
 pub fn polyline_flat_color() -> ShaderCreateInfo {
@@ -529,6 +612,8 @@ pub fn all() -> Vec<ShaderCreateInfo> {
     ];
     use CurveShape::{Cylinder, Strand, StrandQuads, Strip};
     all.extend([Strand, StrandQuads, Strip, Cylinder].map(outline_prepass_curves));
+    all.extend(ARMATURE_SHADERS.map(armature));
+    all.push(armature("overlay_armature_wire"));
     for native in [false, true] {
         all.extend([false, true].map(|bias| wireframe_mesh(native, bias)));
     }

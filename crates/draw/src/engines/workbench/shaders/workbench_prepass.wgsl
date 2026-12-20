@@ -148,7 +148,8 @@ fn vert_curves(@builtin(vertex_index) vert_id: u32, @builtin(instance_index) ins
     let pb = curves_point_get(segment + 1u);
     let a = curves_vertex(pa, inst_id);
     let b = curves_vertex(pb, inst_id);
-    let corner = line_quad_corner(a.position, b.position, vert_id % 6u, world_data.viewport_size);
+    let is_mirrored = determinant(to_mat3x3(matrix_buf[resource_id_buf[inst_id * 2u]].model)) < 0.0;
+    let corner = line_quad_corner(a.position, b.position, vert_id % 6u, world_data.viewport_size, is_mirrored);
     var v_out = a.v_out;
     v_out.normal = mix(a.v_out.normal, b.v_out.normal, corner.t_smooth);
     clip_set(mix(a.world_pos, b.world_pos, corner.t_smooth), &v_out);

@@ -280,7 +280,7 @@ pub fn add_lines(
                 if mr.vert_normals.is_empty() {
                     mr.vert_normals = mesh_geometry(&mesh, false).vert_normals;
                 }
-                lines.edit = Some(extract_edit_mesh(&mr, &EditState::read(&me), want.edit_mode));
+                lines.edit = Some(extract_edit_mesh(&mr, &mut EditState::read(&me), want.edit_mode));
             }
             lines
         })

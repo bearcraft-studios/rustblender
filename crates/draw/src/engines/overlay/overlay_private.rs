@@ -667,12 +667,11 @@ impl Resources {
         }
     }
 
-    /// `object_background_blend_color`: an object's line colour half way to the background, for
-    /// parts that are less important. Display values, as in the original.
+    /// The same as the theme has it, in display values.
     #[must_use]
-    pub fn object_background_blend_color(&self, ob: &ObjectRef) -> [f32; 4] {
+    pub fn object_wire_color_bytes(&self, ob: &ObjectRef) -> [u8; 4] {
         let ts = &self.theme.space_view3d;
-        let color = match self.object_wire_theme(ob) {
+        match self.object_wire_theme(ob) {
             WireTheme::Wire => ts.wire,
             WireTheme::WireEdit => ts.wire_edit,
             WireTheme::Active => ts.active,
@@ -681,8 +680,21 @@ impl Resources {
             WireTheme::Camera => ts.camera,
             WireTheme::Empty => ts.empty,
             WireTheme::Light => ts.lamp,
-        };
-        blend_shade(color, ts.back, 0.5, 0)
+        }
+    }
+
+    /// The theme's colours of words, and of words that stand out.
+    #[must_use]
+    pub fn text_colors(&self) -> ([u8; 4], [u8; 4]) {
+        let ts = &self.theme.space_view3d;
+        (self.theme.tui.panel_text, ts.text_hi)
+    }
+
+    /// `object_background_blend_color`: an object's line colour half way to the background, for
+    /// parts that are less important. Display values, as in the original.
+    #[must_use]
+    pub fn object_background_blend_color(&self, ob: &ObjectRef) -> [f32; 4] {
+        blend_shade(self.object_wire_color_bytes(ob), self.theme.space_view3d.back, 0.5, 0)
     }
 
     /// `background_color_get`: display values.
@@ -702,6 +714,12 @@ impl Resources {
     #[must_use]
     pub fn theme_background_type(&self) -> i8 {
         self.theme.space_view3d.background_type
+    }
+
+    /// The theme as it is in the preferences.
+    #[must_use]
+    pub fn raw_theme(&self) -> &bTheme {
+        &self.theme
     }
 
     /// How wide outlines are (`TH_OUTLINE_WIDTH`).
@@ -799,7 +817,7 @@ impl<T: bytemuck::Pod> ShapeInstanceBuf<T> {
         if let Some(b) = self.data_buf.buffer() {
             pass.bind_storage(sub, DATA_SLOT, b);
         }
-        let count = if shape.prim == PrimType::Lines { 2 } else { 1 };
+        let count = if shape.prim == PrimType::Tris { 1 } else { 2 };
         pass.draw_shape(sub, shape, (PrimType::Tris, count), n);
     }
 }

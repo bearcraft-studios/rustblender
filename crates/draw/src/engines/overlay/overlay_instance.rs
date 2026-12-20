@@ -8,10 +8,11 @@
 //! The overlay engine: goes through the objects once for all overlays, and draws them in the
 //! original's order into pictures of its own, which are merged with the view's in the end.
 //!
-//! Not here yet: armatures, what is shown in sculpt and paint modes, lattices, metaballs,
-//! curves, Grease Pencil, particles, fluids, motion paths, attribute values, text and picking.
+//! Not here yet: what is shown in sculpt and paint modes, lattices, metaballs,
+//! curves, Grease Pencil, particles, fluids, motion paths, attribute values and picking.
 
 use super::overlay_antialiasing::AntiAliasing;
+use super::overlay_armature::Armatures;
 use super::overlay_axes::Axes;
 use super::overlay_background::Background;
 use super::overlay_bounds::Bounds;
@@ -25,6 +26,7 @@ use super::overlay_grid::Grid;
 use super::overlay_light::Lights;
 use super::overlay_lightprobe::LightProbes;
 use super::overlay_mesh::Meshes;
+use super::overlay_name::{bone_names, object_name};
 use super::overlay_object::OverlayData;
 use super::overlay_origin::Origins;
 use super::overlay_outline::Outline;
@@ -39,6 +41,7 @@ use crate::intern::draw_context::{ObjectRef, draw_type, object_mode};
 use crate::intern::draw_curves::CurveShape;
 use crate::intern::draw_handle::ResourceHandle;
 use crate::intern::draw_manager::Manager;
+use crate::intern::draw_manager_text::{PlacedText, TextStore};
 use crate::intern::draw_pass::Pass;
 use crate::intern::draw_view::View;
 use blenlib::Float4x4;
@@ -48,6 +51,7 @@ use gpu::{Batch, Context, Texture};
 /// `OverlayLayer`: what is drawn once for ordinary objects and once for those in front.
 #[derive(Debug, Default)]
 struct OverlayLayer {
+    armatures: Armatures,
     axes: Axes,
     bounds: Bounds,
     cameras: Cameras,
@@ -112,6 +116,10 @@ pub struct Instance {
     background: Background,
     anti_aliasing: AntiAliasing,
     cursor: Cursor,
+    /// Names, for the interface to draw.
+    text: TextStore,
+    /// The last frame's view: its matrices and size.
+    last_view: (Float4x4, Float4x4, (u32, u32)),
     synced: Option<SyncKey>,
     /// How often the objects were gone through, for tests.
     pub sync_count: u64,
@@ -149,6 +157,8 @@ impl Instance {
             background: Background::default(),
             anti_aliasing: AntiAliasing::default(),
             cursor: Cursor::default(),
+            text: TextStore::default(),
+            last_view: (Float4x4::IDENTITY, Float4x4::IDENTITY, (1, 1)),
             synced: None,
             sync_count: 0,
         })
@@ -203,6 +213,7 @@ impl Instance {
         let res = &self.resources;
         self.manager.begin_sync();
         self.origins.begin_sync(state);
+        self.text.clear();
         self.outline.begin_sync(ctx, res, state, scene.curve_shape);
         let lines = wire_lines(scene, state.is_wireframe_mode || state.has(overlay_flag::WIREFRAMES));
         let native_lines = lines > scene.quad_lines_max;
@@ -265,10 +276,17 @@ impl Instance {
             ob_kind::LAMP => layer.lights.object_sync(ob, res, state),
             ob_kind::LIGHTPROBE => layer.light_probes.object_sync(ob, res),
             ob_kind::SPEAKER => layer.speakers.object_sync(ob, res),
+            ob_kind::ARMATURE => layer.armatures.object_sync(ob, res, state, scene),
             _ => {}
         }
+        object_name(&mut self.text, ob, res, state);
+        if let Some(armature) = &ob.overlay.armature {
+            let is_object_mode = ob.mode & (object_mode::POSE | object_mode::EDIT) == 0;
+            bone_names(&mut self.text, ob, armature, is_object_mode, res, state);
+        }
         layer.bounds.object_sync(ob, res, state);
-        if let Some(surface) = surface(ob, scene) {
+        let is_hidden = scene.hide_edited_meshes && ob.is_in_edit_mode();
+        if let Some(surface) = surface(ob, scene).filter(|_| !is_hidden) {
             if layer.facing.wants(ob) {
                 layer.facing.object_sync(surface, handle());
             }
@@ -295,6 +313,7 @@ impl Instance {
     /// `Instance::draw_v3d`: draws the overlays over the engines' picture in `vt`. What they are is
     /// in [`Instance::color_overlay`] then.
     pub fn draw(&mut self, ctx: &mut Context, input: &OverlayInput, scene: &WorkbenchScene<'_>, vt: &ViewportTextures) {
+        self.last_view = (input.viewmat, input.winmat, input.size);
         let state = Self::state(input, scene);
         self.resources.update(ctx, &state);
         let tx = self.resources.acquire(ctx, vt, &state);
@@ -363,6 +382,13 @@ impl Instance {
         ctx.unbind_all();
     }
 
+    /// The words over the last frame, for the interface to draw with its fonts.
+    #[must_use]
+    pub fn text(&self) -> Vec<PlacedText> {
+        let (viewmat, winmat, size) = &self.last_view;
+        self.text.placed(viewmat, winmat, *size)
+    }
+
     /// The overlays of the last frame, to be put over the view's picture.
     #[must_use]
     pub fn color_overlay(&self) -> Option<&Texture> {
@@ -372,6 +398,7 @@ impl Instance {
 
 impl OverlayLayer {
     fn begin_sync(&mut self, ctx: &Context, res: &Resources, tx: &FrameTextures, state: &State, native_lines: bool) {
+        self.armatures.begin_sync(state);
         self.axes.begin_sync();
         self.bounds.begin_sync();
         self.cameras.begin_sync(state);
@@ -388,6 +415,7 @@ impl OverlayLayer {
     }
 
     fn end_sync(&mut self, ctx: &Context, res: &Resources, state: &State) {
+        self.armatures.end_sync(ctx, res, state);
         self.axes.end_sync(ctx, res, state);
         self.bounds.end_sync(ctx, res, state);
         self.cameras.end_sync(ctx, res, state);
@@ -412,6 +440,7 @@ impl OverlayLayer {
             &mut self.light_probes.ps,
             &mut self.speakers.ps,
             &mut self.relations.ps,
+            &mut self.armatures.ps,
         ]
     }
 }

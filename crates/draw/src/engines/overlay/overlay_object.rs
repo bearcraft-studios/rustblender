@@ -10,6 +10,7 @@
 //! graph** these are the saved objects and their saved data: without modifiers, and constraints'
 //! targets only where they are whole objects.
 
+use super::overlay_bone::ArmatureData;
 use crate::engines::workbench::workbench_materials::MaterialImage;
 use blenkernel::DisplayScene;
 use blenkernel::scene::DisplayObject;
@@ -133,6 +134,7 @@ pub struct OverlayObject {
     /// The collision shape of a rigid body (`RigidBodyOb.shape`).
     pub rigidbody_shape: Option<i64>,
     pub data: OverlayData,
+    pub armature: Option<Box<ArmatureData>>,
 }
 
 fn f(s: &StructRef<'_>, name: &str) -> f32 {
@@ -271,7 +273,13 @@ impl OverlayObject {
         // Only parents that are shown get a line.
         let parent = ob.deref("parent").map(|b| b.index);
         let parent = parent.filter(|p| scene.objects.iter().any(|o| o.object == *p));
+        const ARMATURE: i64 = 25;
+        const OB_MODE_EDIT: i64 = 1 << 0;
+        let armature = data.as_ref().filter(|_| o.kind == ARMATURE);
+        let armature =
+            armature.map(|arm| Box::new(ArmatureData::read(file, &ob, arm, i(&ob, "mode") & OB_MODE_EDIT != 0)));
         Self {
+            armature,
             empty_drawtype,
             empty_drawsize: f(&ob, "empty_drawsize"),
             boundtype: i(&ob, "boundtype"),

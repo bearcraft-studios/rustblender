@@ -10,9 +10,11 @@
 //! without a surface. `overlay_instance` says what is still missing.
 
 pub mod overlay_antialiasing;
+pub mod overlay_armature;
 pub mod overlay_axes;
 pub mod overlay_background;
 pub mod overlay_base;
+pub mod overlay_bone;
 pub mod overlay_bounds;
 pub mod overlay_camera;
 pub mod overlay_cursor;
@@ -25,6 +27,7 @@ pub mod overlay_instance;
 pub mod overlay_light;
 pub mod overlay_lightprobe;
 pub mod overlay_mesh;
+pub mod overlay_name;
 pub mod overlay_object;
 pub mod overlay_origin;
 pub mod overlay_outline;
@@ -48,6 +51,7 @@ use gpu::{Context, FrameBuffer, PrimType, SamplerState, Texture};
 
 pub const SOURCES: &[(&str, &str)] = &[
     ("gpu_shader_polyline.wgsl", include_str!("shaders/gpu_shader_polyline.wgsl")),
+    ("overlay_armature.wgsl", include_str!("shaders/overlay_armature.wgsl")),
     ("overlay_common.wgsl", include_str!("shaders/overlay_common.wgsl")),
     ("overlay_edit_mesh.wgsl", include_str!("shaders/overlay_edit_mesh.wgsl")),
     ("overlay_extra.wgsl", include_str!("shaders/overlay_extra.wgsl")),
