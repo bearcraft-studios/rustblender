@@ -454,7 +454,12 @@ impl Rna<'_> {
     ) -> Res<Option<PointerRna>> {
         let prop = prop.into();
         let r = self.rna_or_id(ptr, prop)?;
-        if let (Some(f), None) = (Self::collection_kind(self.brna.prop(r.prop))?.lookupstring.get()?, r.idprop) {
+        // One that isn't ported yet is only a quicker way to the same item.
+        let lookup = match Self::collection_kind(self.brna.prop(r.prop))?.lookupstring.get() {
+            Err(RnaError::NotPorted(_)) => None,
+            lookup => lookup?,
+        };
+        if let (Some(f), None) = (lookup, r.idprop) {
             return f(self, ptr, key);
         }
         let mut iter = self.collection_begin(ptr, prop)?;
