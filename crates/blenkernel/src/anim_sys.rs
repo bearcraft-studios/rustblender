@@ -14,7 +14,7 @@
 //! ([`AnimCache`]) until the caller says that the Action or the data changed. The values are the
 //! same either way.
 //!
-//! Properties are reached through [`AnimatedData`], which `anim_rna` implements for all that RNA
+//! Properties are reached through [`AnimatedData`], which the graph (`depsgraph`) implements for all that RNA
 //! has.
 
 use crate::action::{

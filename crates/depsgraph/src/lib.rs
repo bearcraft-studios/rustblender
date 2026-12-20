@@ -17,8 +17,8 @@
 // Constants have the original's names.
 #![allow(non_upper_case_globals)]
 
-mod anim;
-mod anim_props;
+pub mod anim;
+pub mod anim_props;
 pub mod builder;
 mod depsgraph;
 pub mod depsgraph_debug;

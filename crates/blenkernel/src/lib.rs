@@ -8,11 +8,8 @@
 
 pub mod action;
 pub mod anim_data;
-pub mod anim_dna;
 pub mod anim_enums;
-mod anim_graph;
 pub mod anim_path;
-pub mod anim_rna;
 pub mod anim_sys;
 pub mod anim_sys_nla;
 pub mod armature;
@@ -65,7 +62,6 @@ pub mod object_eval;
 pub mod object_runtime;
 pub mod object_update;
 pub mod rig_enums;
-pub mod rig_place;
 pub mod scene;
 pub mod scene_time;
 pub mod shrinkwrap;

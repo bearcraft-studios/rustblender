@@ -52,7 +52,7 @@ pub(crate) struct DnaProp {
     /// The range depends on other values: RNA is asked at each write.
     asks: Option<Box<(PointerRna, rna::PropId)>>,
     /// Callbacks of it that aren't ported.
-    missing: Vec<String>,
+    pub(crate) missing: Vec<String>,
 }
 
 /// A number as DNA has it.
@@ -507,7 +507,7 @@ fn custom(data: &IdData, at: Ptr) -> Option<DnaProp> {
 
 /// The properties of an ID that paths led to, each looked up once.
 #[derive(Default)]
-pub(crate) struct PropTable {
+pub struct PropTable {
     props: Vec<DnaProp>,
     by_path: FxHashMap<String, Option<PropId>>,
     /// Callbacks that paths in use need and that aren't ported yet.
@@ -516,7 +516,7 @@ pub(crate) struct PropTable {
 
 impl PropTable {
     /// The table with the data it is for.
-    pub(crate) fn on<'t>(&'t mut self, data: &'t mut IdData) -> PropsOf<'t> {
+    pub fn on<'t>(&'t mut self, data: &'t mut IdData) -> PropsOf<'t> {
         PropsOf { table: self, data }
     }
 
@@ -537,7 +537,7 @@ impl PropTable {
 }
 
 /// Animated properties of an evaluated ID.
-pub(crate) struct PropsOf<'t> {
+pub struct PropsOf<'t> {
     table: &'t mut PropTable,
     data: &'t mut IdData,
 }

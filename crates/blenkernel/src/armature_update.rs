@@ -9,7 +9,7 @@
 //! The steps a pose is evaluated in, and chains of bones along a curve (Spline IK).
 //!
 //! Each step works on one object of [`EvalObjects`] and reads what it needs of the others; the
-//! order is the business of the caller (`anim_graph`), or of [`pose_where_is`] for a pose alone.
+//! order is the business of the caller (the dependency graph), or of [`pose_where_is`] for a pose alone.
 
 use crate::action::Actions;
 use crate::anim_path::AnimPath;

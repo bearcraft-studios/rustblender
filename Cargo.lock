@@ -1703,6 +1703,7 @@ dependencies = [
  "flate2",
  "log",
  "rayon",
+ "rustblender-animrig",
  "rustblender-blenkernel",
  "rustblender-blenlib",
  "rustblender-blenloader",

@@ -87,10 +87,11 @@ impl EvaluatedMesh {
         Some(out)
     }
 
-    /// The vertex groups of the changed mesh, as readers of weights want them.
+    /// The vertex groups of the mesh, as readers of weights want them.
     #[must_use]
     pub fn deform_verts(&self) -> Option<DeformVerts> {
-        let layers = &self.changed.as_ref()?.vert_data.layers;
+        let data = self.mesh_data();
+        let layers = &data.vert_data.layers;
         let weights = |w: &DeformWeight| MDeformWeight { def_nr: w.def_nr, weight: w.weight };
         layers.iter().find_map(|l| match &l.data {
             LayerData::DeformVert(v) => Some(DeformVerts::new(v.iter().map(|v| v.iter().map(weights).collect()))),

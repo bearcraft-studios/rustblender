@@ -9,11 +9,14 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use blenkernel::bmain::Main;
+use depsgraph::anim::{read_actions, read_animdata};
 use depsgraph::parts::Parts;
 use depsgraph::{Depsgraph, EvalMode};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use blenloader::BlendFile;
 
 fn data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data")
@@ -46,6 +49,13 @@ fn run(threads: usize) {
         .collect();
     let simple = json["simple"].as_object().unwrap();
     let mut main = Main::open(&data_dir().join("v503_animation.blend")).unwrap();
+    // The same drivers can do without Python; those that can't are a seam.
+    for (object, simple) in simple {
+        let id = main.find_name(&format!("OB{object}")).unwrap();
+        let adt = read_animdata(&main.id(id).unwrap().data).unwrap();
+        let driver = adt.drivers[0].driver.as_ref().unwrap();
+        assert_eq!(driver.has_simple_expression(), simple.as_bool().unwrap(), "{object}: {}", driver.expression);
+    }
     let scene = main.curscene.unwrap();
     let layer = blenkernel::layer::view_layers(&main, scene).next().unwrap().0;
     let mut graph = Depsgraph::new(&main, scene, layer, EvalMode::Viewport, Parts::default());
@@ -102,4 +112,77 @@ fn run(threads: usize) {
 fn scenes_through_the_graph_are_blenders() {
     run(1);
     run(8);
+}
+
+/// Files from before Actions had slots (2.93, 3.6, 4.2): when the program opens them their Actions get
+/// the same slots, groups and values as the original gives them when it opens them.
+#[test]
+fn old_actions_get_slots_as_in_the_original() {
+    for tag in ["v293", "v306", "v402"] {
+        let mut main = Main::open(&data_dir().join(format!("{tag}_oldanim.blend"))).unwrap();
+        let text = std::fs::read_to_string(data_dir().join(format!("{tag}_oldanim.json"))).unwrap();
+        let json: Value = serde_json::from_str(&text).unwrap();
+        let actions = read_actions(&main);
+        let wanted = json["actions"].as_object().unwrap();
+        assert_eq!(actions.0.len(), wanted.len());
+        for (name, want) in wanted {
+            let a = actions.0.values().find(|a| a.id_name == format!("AC{name}")).unwrap();
+            let slots: Vec<&str> = a.slots.iter().map(|s| s.identifier.as_str()).collect();
+            let layers: Vec<&str> = a.layers.iter().map(|l| l.name.as_str()).collect();
+            let bag = &a.strip_keyframe_data[0].channelbags[0];
+            let group = |g: Option<usize>| g.map_or("", |g| bag.groups[g].name.as_str());
+            let fcurves: Vec<Value> =
+                bag.fcurves.iter().map(|f| serde_json::json!([f.rna_path, f.array_index, group(f.grp)])).collect();
+            assert_eq!(serde_json::json!([slots, layers]), serde_json::json!([want["slots"], want["layers"]]));
+            assert_eq!(Value::Array(fcurves), want["fcurves"], "{tag} {name}");
+        }
+        for (name, want) in json["slots"].as_object().unwrap() {
+            let id = main.find_name(&format!("OB{name}")).unwrap();
+            let adt = read_animdata(&main.id(id).unwrap().data).unwrap();
+            let slot = actions.get(adt.action).and_then(|a| a.slot_for_handle(adt.slot_handle));
+            assert_eq!(slot.map_or("", |s| s.identifier.as_str()), want.as_str().unwrap(), "{tag} {name}");
+        }
+
+        let frames: Vec<f32> = json["frames"].as_array().unwrap().iter().map(|f| f.as_f64().unwrap() as f32).collect();
+        let scene = main.curscene.unwrap();
+        let layer = blenkernel::layer::view_layers(&main, scene).next().unwrap().0;
+        let mut graph = Depsgraph::new(&main, scene, layer, EvalMode::Viewport, Parts::default());
+        graph.is_active = true;
+        graph.tag_on_visible_update(true);
+        let (mut differ, mut compared, mut bits) = (0, 0, 0);
+        for (f, &frame) in frames.iter().enumerate() {
+            main.scene_frame_set(scene, frame);
+            graph.update_for_newframe(&mut main);
+            for (key, want) in json["values"].as_object().unwrap() {
+                let (object, path) = key.split_once('|').unwrap();
+                let want = floats(want);
+                let length = want.len() / frames.len();
+                let id = main.find_name(&format!("OB{object}")).unwrap();
+                let got = graph.value(id, path).unwrap_or_else(|| panic!("{tag} {key}"));
+                for (a, b) in got.iter().zip(&want[f * length..(f + 1) * length]) {
+                    compared += 1;
+                    bits += usize::from(a.to_bits() != b.to_bits());
+                    if !close(*a, *b) {
+                        differ += 1;
+                        if differ < 5 {
+                            println!("{tag} {key} at {frame}: {a} instead of {b}");
+                        }
+                    }
+                }
+            }
+        }
+        println!("{tag}: {differ} of {compared} values differ ({bits} not bit for bit)");
+        assert_eq!(differ, 0);
+    }
+}
+
+#[test]
+fn the_files_carry_no_user_paths() {
+    for name in ["v503_animation", "v402_oldanim", "v306_oldanim", "v293_oldanim"] {
+        let file = BlendFile::open(data_dir().join(format!("{name}.blend"))).unwrap();
+        let d = file.bytes();
+        for at in (0..d.len()).filter(|&i| d[i..].starts_with(b"\\Users\\")) {
+            assert!(d[at + 7..].starts_with(b"Public"), "{name}: a user folder at byte {at}");
+        }
+    }
 }

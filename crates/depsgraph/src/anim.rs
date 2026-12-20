@@ -45,6 +45,36 @@ struct AnimState {
     drivers: Arc<Vec<DriverState>>,
 }
 
+/// The answer of [`Depsgraph::animatable`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Animatable {
+    /// The path leads to a property that animation may set (it is `PROP_ANIMATABLE`).
+    pub is_found: bool,
+    /// Callbacks of RNA that finding it and setting it need and that aren't ported. While there are some,
+    /// animation can't set it.
+    pub missing: BTreeSet<String>,
+}
+
+/// The animation data of an ID in the program's data (`BKE_animdata_from_id`), without its drivers' places.
+#[must_use]
+pub fn read_animdata(data: &IdData) -> Option<AnimData> {
+    // The first member after the ID.
+    let at = data.bytes_at(data.addr)?.get(size_of::<dna::ID>()..)?.get(..8)?;
+    AnimData::read_dna(&IdReader::of(data), Ptr(bytemuck::pod_read_unaligned(at)))
+}
+
+/// The Actions of a Main as the graph parses them.
+#[must_use]
+pub fn read_actions(main: &Main) -> Actions {
+    let mut actions = Actions::default();
+    for id in main.ids(*b"AC") {
+        let Some(i) = main.id(*id) else { continue };
+        let Some(act) = i.data.own::<dna::bAction>() else { continue };
+        actions.0.insert(i.data.addr, Action::read_dna(&IdReader::of(&i.data), act, i.data.addr, i.name.clone()));
+    }
+    actions
+}
+
 impl Depsgraph {
     /// The evaluated value of a property by its path from an ID, a number for each element.
     #[must_use]
@@ -52,6 +82,18 @@ impl Depsgraph {
         let data = self.evaluated(id)?.data.clone();
         let p = find_animated(&data, path, &mut BTreeSet::new())?;
         (0..p.info.array_length.max(1)).map(|i| p.read(&data, i)).collect()
+    }
+
+    /// What animation may do with the property a path from an evaluated ID leads to
+    /// (`BKE_animsys_rna_path_resolve`); `None` when the ID isn't in the graph.
+    #[must_use]
+    pub fn animatable(&self, id: IdRef, path: &str) -> Option<Animatable> {
+        let data = self.evaluated(id)?.data.clone();
+        let mut missing = BTreeSet::new();
+        let prop = find_animated(&data, path, &mut missing);
+        let is_found = prop.is_some();
+        missing.extend(prop.into_iter().flat_map(|p| p.missing));
+        Some(Animatable { is_found, missing })
     }
 
     /// Callbacks of RNA that animation in this graph needs and that aren't ported yet.
@@ -92,10 +134,8 @@ struct Target {
 
 impl AnimState {
     fn read(data: &IdData) -> Option<AnimState> {
-        // The first member after the ID.
-        let at = data.bytes_at(data.addr)?.get(size_of::<dna::ID>()..)?.get(..8)?;
-        let at = Ptr(bytemuck::pod_read_unaligned(at));
-        let mut adt = AnimData::read_dna(&IdReader::of(data), at)?;
+        let mut adt = read_animdata(data)?;
+        let at = Ptr(bytemuck::pod_read_unaligned(data.bytes_at(data.addr)?.get(size_of::<dna::ID>()..)?.get(..8)?));
         let places = data.list::<dna::FCurve>(data.one::<dna::AnimData>(at)?.drivers).map(|(_, f)| f.driver);
         let drivers = std::mem::take(&mut adt.drivers)
             .into_iter()
@@ -139,16 +179,8 @@ impl DnaAnimation {
                     .zip(ids)
                     .all(|((old, data), id)| old == id && cx.main.id(*id).is_some_and(|i| i.data.is_shared_with(data)));
             if !is_same {
-                let mut actions = Actions::default();
-                p.from.clear();
-                for id in ids {
-                    let Some(i) = cx.main.id(*id) else { continue };
-                    let Some(act) = i.data.own::<dna::bAction>() else { continue };
-                    let action = Action::read_dna(&IdReader::of(&i.data), act, i.data.addr, i.name.clone());
-                    actions.0.insert(i.data.addr, action);
-                    p.from.push((*id, i.data.clone()));
-                }
-                p.actions = Arc::new(actions);
+                p.from = ids.iter().filter_map(|id| Some((*id, cx.main.id(*id)?.data.clone()))).collect();
+                p.actions = Arc::new(read_actions(cx.main));
             }
         }
         Arc::clone(&p.actions)

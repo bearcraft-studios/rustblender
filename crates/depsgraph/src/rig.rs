@@ -19,7 +19,7 @@ use blenkernel::action::Actions;
 use blenkernel::armature::{Armature, Pose};
 use blenkernel::armature_shared::SharedPose;
 use blenkernel::armature_update as update;
-use blenkernel::bmain::{IdData, IdRef};
+use blenkernel::bmain::{IdData, IdRef, Main};
 use blenkernel::constraint::{Constraint, ConstraintData, ConstraintOb, constraints_read, constraints_store};
 use blenkernel::id_read::IdReader;
 use blenkernel::key::Key;
@@ -370,4 +370,43 @@ pub(crate) fn rig_object(cx: &EvalContext<'_>, id: IdRef, needs_mesh: bool) -> O
         e.runtime = Some(Box::new(RigObject { key, ob: Arc::clone(&ob) }));
     }
     Some(ob)
+}
+
+/// The points of an object after its Armature modifier, worked out from the evaluated pose.
+///
+/// **Waits for** the Armature modifier in the crate `modifiers`: until it is in the stack, a mesh whose
+/// only modifier it is has [`EvaluatedMesh::not_ported`] `["Armature"]` and its original points, and this
+/// is what the stack will give (`armature_deform_verts` with `ArmatureModifierData`'s settings).
+#[must_use]
+pub fn armature_deformed(graph: &crate::Depsgraph, main: &Main, ob: IdRef) -> Option<Vec<Float3>> {
+    const MODIFIER_TYPE_ARMATURE: i32 = 8;
+    let e = graph.evaluated(ob)?;
+    let mesh = EvaluatedMesh::of(e.object.data_eval.as_ref())?;
+    let original = main.id(ob)?;
+    let modifiers = original.data.own::<Object>()?.modifiers;
+    let (_, m) = original
+        .data
+        .list::<dna::ArmatureModifierData>(modifiers)
+        .find(|(_, m)| m.modifier.r#type == MODIFIER_TYPE_ARMATURE)?;
+    let arm = graph.evaluated(main.find(m.object)?)?;
+    let pose = &EvalPose::of(arm.object.data_eval.as_ref())?.pose;
+    let me = mesh.original.data.own::<dna::Mesh>()?;
+    let groups: Vec<String> = mesh
+        .original
+        .data
+        .list::<dna::bDeformGroup>(me.vertex_group_names)
+        .map(|(_, g)| str_of(&g.name).into_owned())
+        .collect();
+    let view = pose.view();
+    let deform = blenkernel::armature_deform::ArmatureDeform::new(
+        (&*pose.armature, &view),
+        &arm.object.object_to_world,
+        &e.object.world_to_object,
+        &groups,
+        m.deformflag,
+        &str_of(&m.defgrp_name),
+    );
+    let mut coords = mesh.mesh_data().positions.clone();
+    deform.deform_coords(&mut coords, None, None, mesh.deform_verts().as_ref());
+    Some(coords)
 }
