@@ -228,6 +228,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blendercraft-bmesh"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenkernel",
+ "blendercraft-blenlib",
+ "flate2",
+ "rayon",
+ "rustc-hash 2.1.5",
+ "serde_json",
+]
+
+[[package]]
 name = "blendercraft-dna"
 version = "0.0.1"
 dependencies = [

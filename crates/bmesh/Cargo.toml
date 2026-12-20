@@ -1,0 +1,24 @@
+[package]
+name = "blendercraft-bmesh"
+description = "Mesh editing: the BMesh structure, its operators and tools (port of source/blender/bmesh)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "bmesh"
+
+[dependencies]
+blenlib.workspace = true
+blenkernel.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true
