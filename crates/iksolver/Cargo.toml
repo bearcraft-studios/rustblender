@@ -1,0 +1,17 @@
+[package]
+name = "blendercraft-iksolver"
+description = "Inverse kinematics of chains of joints (port of intern/iksolver)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "iksolver"
+
+[dependencies]
+blenlib.workspace = true
+
+[lints]
+workspace = true

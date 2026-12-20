@@ -194,7 +194,9 @@ dependencies = [
  "blendercraft-blenlib",
  "blendercraft-blenloader",
  "blendercraft-dna",
+ "blendercraft-iksolver",
  "bytemuck",
+ "flate2",
  "rayon",
  "rustc-hash 2.1.5",
  "serde_json",
@@ -282,6 +284,13 @@ dependencies = [
  "pollster",
  "rayon",
  "wgpu",
+]
+
+[[package]]
+name = "blendercraft-iksolver"
+version = "0.0.1"
+dependencies = [
+ "blendercraft-blenlib",
 ]
 
 [[package]]
