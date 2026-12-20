@@ -11,7 +11,12 @@
 // isn't one.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
+pub mod bits;
+pub mod bounds;
 pub mod eigen_inverse;
+pub mod heap;
+pub mod heap_simple;
+pub mod index_mask;
 pub mod math_base;
 pub mod math_color;
 pub mod math_geom;
@@ -20,7 +25,11 @@ pub mod math_matrix;
 pub mod math_rotation;
 pub mod math_vector;
 pub mod math_vector_types;
+pub mod offset_indices;
 pub mod polyfill;
+pub mod stack;
+pub mod threading;
+pub mod vector_set;
 
 pub use math_matrix::{Float3x3, Float4x4};
 pub use math_vector::{add_v3, cross_v3, dot_v3, len_v3, mul_v3_fl, mul_v3_v3, normalize_v3, sub_v3};
