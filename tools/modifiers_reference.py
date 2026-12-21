@@ -45,9 +45,10 @@ def layouts():
     for m in re.finditer(r"pub struct (\w*ModifierData) \{(.*?)\n\}", text, re.S):
         name = m.group(1)
         pointers = re.findall(r"pub (\w+): Ptr,", m.group(2))
+        arrays = re.findall(r"pub (\w+): \[Ptr; (\d+)\],", m.group(2))
         size = int(re.search(r"size_of::<%s>\(\) == (\d+)" % name, text).group(1))
         at = lambda f: int(re.search(r"offset_of!\(%s, %s\) == (\d+)" % (name, f), text).group(1))
-        out[name] = (size, [at(f) for f in pointers])
+        out[name] = (size, [at(f) for f in pointers] + [at(f) + 8 * k for f, n in arrays for k in range(int(n))])
     return out
 
 
@@ -78,6 +79,7 @@ STRUCTS = {
     "SOLIDIFY": "SolidifyModifierData",
     "SCREW": "ScrewModifierData",
     "SUBSURF": "SubsurfModifierData",
+    "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
     "LATTICE": "LatticeModifierData",
     "BOOLEAN": "BooleanModifierData",
@@ -103,6 +105,11 @@ def settings(md, numbers):
 
 def settings_of(md, props):
     for name, value in props.items():
+        if name == "projectors":
+            md.projector_count = len(value)
+            for i, ob in enumerate(value):
+                md.projectors[i].object = ob
+            continue
         if name.endswith(tuple("012")) and name[:-1] in ("use_axis", "use_bisect_axis", "use_bisect_flip_axis"):
             getattr(md, name[:-1])[int(name[-1])] = value
         else:
@@ -271,6 +278,34 @@ def cases():
     yield [("ARRAY", {"count": 3}), ("SIMPLE_DEFORM", {"angle": 2.0}), ("WELD", {"merge_threshold": 0.1}),
            ("TRIANGULATE", {})], None, few
     yield [("MIRROR", {}), ("SUBSURF", {"levels": 1}), ("SUBSURF", {"levels": 1}), ("DISPLACE", {"strength": 0.1})], None, few
+    # Screw and UV Project come last so that the cases before keep their numbers (the sample takes every third).
+    yield "SCREW", {}, many
+    for axis in "XY":
+        yield "SCREW", {"axis": axis}, few
+    yield "SCREW", {"angle": 1.5, "screw_offset": 0.5, "steps": 6, "iterations": 2}, many
+    yield "SCREW", {"angle": 6.2831855, "screw_offset": 0.3, "steps": 5}, few
+    yield "SCREW", {"use_merge_vertices": True, "merge_threshold": 0.5}, many
+    yield "SCREW", {"use_merge_vertices": True, "merge_threshold": 0.3, "angle": 3.0, "axis": "Y", "steps": 5}, few
+    yield "SCREW", {"use_merge_vertices": True, "merge_threshold": 0.4, "axis": "X", "iterations": 2, "steps": 4}, few
+    yield "SCREW", {"use_normal_calculate": True}, many
+    yield "SCREW", {"use_normal_calculate": True, "angle": -2.0, "axis": "X", "steps": 8}, many
+    yield "SCREW", {"use_normal_calculate": True, "use_normal_flip": True, "axis": "Y", "screw_offset": -0.4}, many
+    yield "SCREW", {"use_normal_flip": True, "use_smooth_shade": False}, few
+    yield "SCREW", {"use_smooth_shade": False, "steps": 3, "render_steps": 20}, few
+    yield "SCREW", {"object": 1}, few
+    yield "SCREW", {"object": 1, "use_object_screw_offset": True, "angle": 1.0, "steps": 7,
+                    "use_normal_calculate": True}, few
+    yield "SCREW", {"object": 1, "use_merge_vertices": True, "merge_threshold": 0.6, "axis": "X"}, few
+    yield "SCREW", {"use_stretch_u": True, "use_stretch_v": True, "angle": 2.5, "steps": 5}, many
+    yield "SCREW", {"use_stretch_u": True}, few
+    yield "SCREW", {"use_stretch_v": True, "iterations": 3, "steps": 4, "angle": 1.0}, few
+    yield "SCREW", {"steps": 2, "angle": 0.7}, few
+    yield "UV_PROJECT", {"projectors": [1]}, many
+    yield "UV_PROJECT", {"projectors": [3], "uv_layer": "Second"}, few
+    yield "UV_PROJECT", {"projectors": [1, 3], "uv_layer": "UVMap"}, many
+    yield "UV_PROJECT", {"projectors": [3, 4, 1], "uv_layer": "New"}, few
+    yield "UV_PROJECT", {"projectors": [], "uv_layer": "New"}, few
+    yield "UV_PROJECT", {"projectors": [2, 1], "aspect_x": 2.0, "scale_y": 0.5}, few
 
 
 def needs_patches(stack, me):
@@ -401,7 +436,7 @@ def reference_all(path, only=None, step=1, largest=None):
             main.modifiers.clear()
             for kind, props in stack:
                 md = main.modifiers.new(kind, kind)
-                link = {k: bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
+                link = {k: [others[x - 1][0] for x in v] if k == "projectors" else bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
             count = len(main.modifiers)

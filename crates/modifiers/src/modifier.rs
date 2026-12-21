@@ -13,8 +13,8 @@
 use crate::dna_modifier_types::*;
 use crate::{
     mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit,
-    mod_hook, mod_mask, mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_triangulate,
-    mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
+    mod_hook, mod_mask, mod_mirror, mod_screw, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf,
+    mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
 };
 use blenkernel::armature::{Armature, Pose};
 use blenlib::math_matrix::Float4x4;
@@ -180,6 +180,8 @@ modifiers! {
     Weld(WeldModifierData) = eModifierType_Weld;
     Armature(ArmatureModifierData) = eModifierType_Armature;
     Boolean(BooleanModifierData) = eModifierType_Boolean;
+    Screw(ScrewModifierData) = eModifierType_Screw;
+    UVProject(UVProjectModifierData) = eModifierType_UVProject;
 }
 
 /// Moves the vertices only.
@@ -232,6 +234,7 @@ impl Modifier {
             Self::Boolean(md) => mod_boolean::modify_mesh(md, ctx, mesh),
             Self::Armature(md) => deform(mesh, |mesh, co| mod_armature::deform_verts(md, ctx, mesh, co, None)),
             Self::Mirror(md) => mod_mirror::modify_mesh(md, ctx, mesh),
+            Self::Screw(md) => mod_screw::modify_mesh(md, ctx, mesh),
             Self::Decimate(md) => mod_decimate::modify_mesh(md, ctx, mesh),
             Self::Array(md) => mod_array::modify_mesh(md, ctx, mesh),
             Self::EdgeSplit(md) => mod_edgesplit::modify_mesh(md, mesh),
@@ -243,6 +246,7 @@ impl Modifier {
             Self::Mask(md) => mod_mask::modify_mesh(md, mesh),
             Self::Solidify(md) => mod_solidify::modify_mesh(md, ctx, mesh),
             Self::Subsurf(md) => mod_subsurf::modify_mesh(md, ctx, mesh),
+            Self::UVProject(md) => mod_uvproject::modify_mesh(md, ctx, mesh),
             Self::UVWarp(md) => mod_uvwarp::modify_mesh(md, ctx, mesh),
             Self::Wave(md) => deform(mesh, |mesh, co| mod_wave::deform_verts(md, ctx, mesh, co)),
             Self::Hook(md) => deform(mesh, |mesh, co| mod_hook::deform_verts(md, ctx, mesh, co)),

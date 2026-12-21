@@ -297,6 +297,8 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
     match md {
         Modifier::Array(md) => [md.start_cap, md.end_cap, md.curve_ob, md.offset_ob].into_iter().for_each(f),
         Modifier::Mirror(md) => f(md.mirror_ob),
+        Modifier::Screw(md) => f(md.ob_axis),
+        Modifier::UVProject(md) => md.projectors.into_iter().for_each(f),
         Modifier::Hook(md) => f(md.object),
         Modifier::Cast(md) => f(md.object),
         Modifier::SimpleDeform(md) => f(md.origin),
