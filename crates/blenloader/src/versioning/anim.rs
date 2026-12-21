@@ -466,8 +466,10 @@ struct SlotUse {
     identifier: usize,
 }
 
-/// `foreach_action_slot_use_with_references`: the animation data's action and temporary action,
-/// the NLA strips', and the action constraints' of an object and its bones.
+/// `foreach_action_slot_use_with_references`: the animation data's action, the NLA strips', and
+/// the action constraints' of an object and its bones. Not the temporary action of NLA tweak mode:
+/// a file saved in tweak mode keeps it without a slot (and the grease pencil conversion then loses
+/// the F-curves it moves there, as Blender does).
 fn slot_uses(main: &Main<'_>, id: IdAt) -> Vec<SlotUse> {
     let mut out = Vec::new();
     if let Some(block) = animdata(main, id) {
@@ -476,12 +478,6 @@ fn slot_uses(main: &Main<'_>, id: IdAt) -> Vec<SlotUse> {
             action: offset_of!(AnimData, action),
             handle: offset_of!(AnimData, slot_handle),
             identifier: offset_of!(AnimData, last_slot_identifier),
-        });
-        out.push(SlotUse {
-            block,
-            action: offset_of!(AnimData, tmpact),
-            handle: offset_of!(AnimData, tmp_slot_handle),
-            identifier: offset_of!(AnimData, tmp_last_slot_identifier),
         });
         out.extend(all_nla_strips(main, id).into_iter().map(|block| SlotUse {
             block,

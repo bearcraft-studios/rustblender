@@ -131,6 +131,8 @@ def enum_items(struct, prop):
 # Properties left alone when varying settings: identity, interface state, and values that ask for
 # heavy work or files.
 KEEP = {
+    # Such a data-block is not saved.
+    "is_runtime_data",
     "name", "type", "rna_type", "bl_idname", "label", "width", "width_hidden", "height", "location", "dimensions",
     "parent", "select", "show_expanded", "show_preview", "show_options", "hide", "mute", "is_active", "active",
     "use_fake_user", "levels", "render_levels", "sculpt_levels", "total_levels", "resolution", "spatial_size",
@@ -1573,6 +1575,41 @@ def theme_editors():
         vary(xr, 1)
 
 
+def theme_gpencilanim():
+    """Grease pencil before 4.3 whose layer animation moves to an object that has no action yet:
+    tint, thickness, thickness factor and layer transforms keyed on the data (in a group), drivers
+    on layers, and on the second one an action held aside by NLA tweak mode (the temporary one)."""
+    clear_scene()
+    if version() >= 403:
+        skip("gpencilanim", "only before 4.3")
+        return
+    bpy.context.scene.frame_set(1)
+    for n in (1, 2):
+        ob, _ = gpencil_legacy("Anim%d" % n, n)
+        gp = ob.data
+        keyed = [('layers["Layer1"].tint_factor', -1), ('layers["Layer1"].tint_color', -1),
+                 ('layers["Layer2"].line_change', -1), ("pixel_factor", -1), ('layers["Layer2"].location', -1)]
+        drive_and_key(gp, keyed, "AnimLayers%d" % n)
+        for path, index in (('layers["Layer0"].tint_factor', -1), ('layers["Layer0"].line_change', -1),
+                            ('layers["Layer2"].location', 1)):
+            fc = attempt("driver " + path, gp.driver_add, path, index)
+            if fc is not None:
+                fc.driver.type = "AVERAGE"
+        if n == 2:
+            strip_action = bpy.data.actions.new("AnimStrip2")
+            for path, group in (('layers["Layer1"].tint_factor', "Layer1"), ('layers["Layer0"].tint_factor', "")):
+                fc = strip_action.fcurves.new(path, index=0, action_group=group) if group else strip_action.fcurves.new(path)
+                fc.keyframe_points.insert(1, 0.1)
+                fc.keyframe_points.insert(20, 0.6)
+            adt = gp.animation_data
+            track = adt.nla_tracks.new()
+            strip = track.strips.new("Strip2", 1, strip_action)
+            adt.nla_tracks.active = track
+            strip.select = True
+            attempt("tweak mode", setattr, adt, "use_tweak_mode", True)
+            print("tweak", adt.use_tweak_mode, adt.action and adt.action.name)
+
+
 THEMES = {
     "nodes_shader": theme_nodes_shader,
     "nodes_geometry": theme_nodes_geometry,
@@ -1580,6 +1617,7 @@ THEMES = {
     "rig": theme_rig,
     "strips": theme_strips,
     "gpencil": theme_gpencil,
+    "gpencilanim": theme_gpencilanim,
     "curves": theme_curves,
     "particles": theme_particles,
     "modifiers": theme_modifiers,

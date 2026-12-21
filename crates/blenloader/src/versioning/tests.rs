@@ -111,6 +111,43 @@ fn upgraded_files_hold_together() {
     }
 }
 
+/// What moves F-curves between actions leaves every channel bag whole: each entry of its arrays is
+/// an F-curve or a group that is there, and the groups' ranges lie inside the F-curves. (The arrays
+/// are raw data, which `Main::dangling` can't look into.)
+#[test]
+fn channel_bags_hold_what_they_count() {
+    let mut bags = 0;
+    for (name, file) in &corpus() {
+        let (main, _) = upgraded(file);
+        for action in main.ids(*b"AC") {
+            for b in super::anim::channelbags(&main, action) {
+                let bag = main.get::<dna::ActionChannelbag>(b, 0).unwrap();
+                let there = |ptr, num| super::common::pointer_array(&main, action, ptr, num);
+                let curves = there(bag.fcurve_array, bag.fcurve_array_num);
+                assert_eq!(curves.len() as i32, bag.fcurve_array_num, "{name}: F-curves gone from a channel bag");
+                let groups = there(bag.group_array, bag.group_array_num);
+                assert_eq!(groups.len() as i32, bag.group_array_num, "{name}: groups gone from a channel bag");
+                let grouped: i32 =
+                    groups.iter().map(|&g| main.get::<dna::bActionGroup>(g, 0).unwrap().fcurve_range_length).sum();
+                assert!(grouped <= bag.fcurve_array_num, "{name}: more F-curves in groups than there are");
+                bags += 1;
+            }
+        }
+    }
+    assert!(bags > 10, "{bags} channel bags");
+}
+
+/// The file made for layer animation that moves to the object holds both drawings: a data-block
+/// flagged as run-time data is not saved, and its half of the file then tests nothing.
+#[test]
+fn the_layer_animation_file_has_both_drawings() {
+    let files = corpus();
+    let (_, file) = files.iter().find(|(name, _)| name == "v402_gpencilanim").unwrap();
+    let (blocks, _) = crate::upgrade::upgraded_blocks(file).unwrap();
+    let main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
+    assert_eq!(main.ids(*b"GD").len(), 2);
+}
+
 /// An upgraded file is a current one: written, read and upgraded again it stays as it is.
 #[test]
 fn upgrading_twice_changes_nothing() {

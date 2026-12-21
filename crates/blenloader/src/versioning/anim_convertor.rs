@@ -309,8 +309,8 @@ impl AnimDataConvertor {
             // A new action named like the source's, with a slot for the destination, assigned.
             let name = id_name(main, action_src);
             let action = action_add(main, &name);
-            let (handle, identifier) = slot_add_for_id(main, action, self.id_dst);
-            assign_action_and_slot(main, adt_dst, action, tmp, handle, &identifier);
+            slot_add_for_id(main, action, self.id_dst);
+            generic_assign_action(main, adt_dst, self.id_dst, action, tmp);
         }
         let Some(adt) = main.get::<AnimData>(adt_dst, 0) else { return };
         let (ptr, slot_handle) = if tmp { (adt.tmpact, adt.tmp_slot_handle) } else { (adt.action, adt.slot_handle) };
@@ -366,7 +366,8 @@ fn rewrite_array(main: &mut Main<'_>, owner: usize, old: Ptr, items: &[usize]) -
 /// `animrig::action_add`: `BKE_action_add` (an ID of the name, made unique, with the action
 /// defaults) and `id_us_min` for the default user, so it has none.
 fn action_add(main: &mut Main<'_>, name: &str) -> usize {
-    let mut cut = [0u8; 64];
+    // `MAX_ID_NAME - 2` bytes.
+    let mut cut = [0u8; 256];
     dna::set_str(&mut cut, if name.is_empty() { "Action" } else { name });
     let taken: Vec<String> = main.ids(*b"AC").into_iter().map(|a| id_name(main, a)).collect();
     let name = unique_name_with('.', &dna::str_of(&cut), |n| taken.iter().any(|t| t == n));
@@ -377,10 +378,9 @@ fn action_add(main: &mut Main<'_>, name: &str) -> usize {
 }
 
 /// `Action::slot_add_for_id`: a slot of the type of the ID, named like the ID's last used slot
-/// (or like the ID), with the type's prefix, unique among the action's slots; returns its handle
-/// and identifier.
-fn slot_add_for_id(main: &mut Main<'_>, action: usize, id: IdAt) -> (i32, [u8; 258]) {
-    let Some(a) = main.get::<bAction>(action, 0) else { return (0, [0; 258]) };
+/// (or like the ID), with the type's prefix, unique among the action's slots.
+fn slot_add_for_id(main: &mut Main<'_>, action: usize, id: IdAt) {
+    let Some(a) = main.get::<bAction>(action, 0) else { return };
     let slots = pointer_array(main, action, a.slot_array, a.slot_array_num);
     // `slot_allocate`: the next handle, and the "expanded" flag.
     let handle = a.last_slot_handle + 1;
@@ -424,30 +424,91 @@ fn slot_add_for_id(main: &mut Main<'_>, action: usize, id: IdAt) -> (i32, [u8; 2
         // A layered action has no `idroot`.
         a.idroot = 0;
     });
-    (handle, identifier)
 }
 
-/// `generic_assign_action` for an action just made with one slot for this ID, which is the one
-/// `generic_slot_for_autoassign` finds (the ID's own name or last used identifier), and
-/// `generic_assign_action_slot` for it: the action has one more user, the animation data names
-/// the action, the slot's handle and its identifier.
-fn assign_action_and_slot(
-    main: &mut Main<'_>,
-    adt: usize,
-    action: usize,
-    tmp: bool,
-    handle: i32,
-    identifier: &[u8; 258],
-) {
+/// `generic_assign_action` (through `assign_action` or `assign_tmpaction`) for an action just made,
+/// in a place of the animation data that has none: the action gets a user, the slot comes from
+/// `generic_slot_for_autoassign` with the last identifier of that place (`last_slot_identifier`,
+/// or `tmp_last_slot_identifier`), and `generic_assign_action_slot` assigns it. When none suits
+/// (the new slot was named after a last identifier of another ID type), the handle stays
+/// unassigned, as in the original, and `action_fcurve_attach` then loses the F-curves.
+fn generic_assign_action(main: &mut Main<'_>, adt: usize, id: IdAt, action: usize, tmp: bool) {
     let ptr = main.address(action);
     main.modify::<bAction>(action, 0, |a| a.id.us += 1);
+    let Some(a) = main.get::<AnimData>(adt, 0) else { return };
+    let (old_handle, last) = if tmp {
+        (a.tmp_slot_handle, dna::str_of(&a.tmp_last_slot_identifier).into_owned())
+    } else {
+        (a.slot_handle, dna::str_of(&a.last_slot_identifier).into_owned())
+    };
+    let slots = action_slots(main, action);
+    let chosen = generic_slot_for_autoassign(main, &slots, id, &last);
+    // `generic_assign_action_slot`: a slot of the new action with the handle the animation data
+    // still held has its identifier copied as the last used one first.
+    let unassigned = slots.iter().find(|s| s.handle == old_handle).map(|s| s.identifier);
     main.modify::<AnimData>(adt, 0, |a| {
-        if tmp {
-            (a.tmpact, a.tmp_slot_handle, a.tmp_last_slot_identifier) = (ptr, handle, *identifier);
+        let (action_ref, handle_ref, identifier_ref) = if tmp {
+            (&mut a.tmpact, &mut a.tmp_slot_handle, &mut a.tmp_last_slot_identifier)
         } else {
-            (a.action, a.slot_handle, a.last_slot_identifier) = (ptr, handle, *identifier);
+            (&mut a.action, &mut a.slot_handle, &mut a.last_slot_identifier)
+        };
+        *action_ref = ptr;
+        *handle_ref = 0;
+        if let Some(identifier) = unassigned {
+            *identifier_ref = identifier;
+        }
+        // `slot_setup_for_id` has nothing to do: the new action's one slot has the ID's type.
+        if let Some(slot) = chosen {
+            *handle_ref = slot.handle;
+            *identifier_ref = slot.identifier;
         }
     });
+}
+
+/// The slots of an action, in order.
+fn action_slots(main: &Main<'_>, action: usize) -> Vec<ActionSlot> {
+    let Some(a) = main.get::<bAction>(action, 0) else { return Vec::new() };
+    pointer_array(main, action, a.slot_array, a.slot_array_num)
+        .into_iter()
+        .filter_map(|s| main.get::<ActionSlot>(s, 0))
+        .collect()
+}
+
+/// `generic_slot_for_autoassign`: the slot named by the last used identifier (an untyped `XX` one
+/// first tried with the ID's type, a typed one last tried untyped), else the one named like the
+/// ID, else the action's only slot when it has no type. `slot_find_by_identifier` takes the
+/// first slot of that identifier, which must suit the ID (`Slot::is_suitable_for`).
+fn generic_slot_for_autoassign(main: &Main<'_>, slots: &[ActionSlot], id: IdAt, last: &str) -> Option<ActionSlot> {
+    let full_name = main.data(id.1).get(offset_of!(dna::ID, name)..).map(dna::str_of).unwrap_or_default();
+    let code = full_name.get(..2).unwrap_or_default();
+    let idtype = id_type(main, id).map_or(0, i16::from_le_bytes);
+    let find = |identifier: &str| {
+        slots
+            .iter()
+            .find(|s| dna::str_of(&s.identifier) == identifier)
+            .filter(|s| s.idtype == 0 || s.idtype == idtype)
+            .copied()
+    };
+    if !last.is_empty() {
+        let typed = last.get(..2) != Some("XX");
+        let rest = last.get(2..).unwrap_or_default();
+        if !typed && let Some(s) = find(&format!("{code}{rest}")) {
+            return Some(s);
+        }
+        if let Some(s) = find(last) {
+            return Some(s);
+        }
+        if typed && let Some(s) = find(&format!("XX{rest}")) {
+            return Some(s);
+        }
+    }
+    if let Some(s) = find(&full_name) {
+        return Some(s);
+    }
+    match slots {
+        [only] if only.idtype == 0 => Some(*only),
+        _ => None,
+    }
 }
 
 /// `Action::layer_keystrip_ensure`: the first layer and its first strip (a keyframe one, with its
@@ -691,15 +752,6 @@ fn action_fcurve_detach(main: &mut Main<'_>, action: usize, f: usize) -> bool {
 /// `action_fcurve_attach` for an F-curve that is not in the action (a copy made by
 /// `action_fcurve_move`): at the end of the slot's channel bag, in the group of that name.
 fn action_fcurve_attach(main: &mut Main<'_>, action: usize, slot_handle: i32, f: usize, group_name: Option<&str>) {
-    let slot_exists = main.get::<bAction>(action, 0).is_some_and(|a| {
-        pointer_array(main, action, a.slot_array, a.slot_array_num)
-            .into_iter()
-            .any(|s| main.get::<ActionSlot>(s, 0).is_some_and(|s| s.handle == slot_handle))
-    });
-    if !slot_exists {
-        main.miss("4.3.3 grease pencil animation moved to a slot the action doesn't have");
-        return;
-    }
     let bag = layer_keystrip_ensure(main, action)
         .and_then(|data| channelbag_for_slot_ensure(main, action, data, slot_handle))
         .and_then(|bag| Bag::load(main, action, bag));
@@ -725,8 +777,14 @@ fn action_fcurve_move(main: &mut Main<'_>, action_dst: usize, slot_dst: i32, act
         main.miss("4.3.3 grease pencil animation of an F-curve that is in none of the action's channel bags");
         return;
     }
-    // Nothing of the old action's lists is copied with it.
+    // Nothing of the old action's lists goes with it, copied or removed.
     main.modify::<FCurve>(f, 0, |c| (c.next, c.prev, c.grp) = (Ptr::NULL, Ptr::NULL, Ptr::NULL));
+    if !action_slots(main, action_dst).iter().any(|s| s.handle == slot_dst) {
+        // `action_fcurve_attach` finds no slot of that handle (an action assigned without one):
+        // the original prints an error and the F-curve, already out of its bag, is lost.
+        main.remove_deep(f, &[]);
+        return;
+    }
     let copy = main.copy_deep(f, action_dst);
     main.remove_deep(f, &[]);
     action_fcurve_attach(main, action_dst, slot_dst, copy, group_name.as_deref());

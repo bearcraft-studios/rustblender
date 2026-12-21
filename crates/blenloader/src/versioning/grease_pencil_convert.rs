@@ -14,7 +14,7 @@
 //! thickness of layers and the thickness factor (which become modifiers of the object) take their
 //! F-curves along to the object's action (`anim_convertor`).
 
-use super::anim::{add_pointer_array, animdata, escape};
+use super::anim::{add_pointer_array, all_nla_strips, animdata, escape};
 use super::anim_convertor::{AnimDataConvertor, FCurveConvertor};
 use super::attributes::{add_attribute, set_single, unique_name_with, update_typemap};
 use super::common::{local_ids, node_trees, spaces};
@@ -491,6 +491,26 @@ fn legacy_to_grease_pencil(main: &mut Main<'_>, gd: usize, name: &str, users: i3
             a.overrides = bytemuck::Zeroable::zeroed();
         });
         new.adt = main.address(copy);
+        // `BKE_animdata_copy_in_lib` without `LIB_ID_COPY_ACTIONS` shares the actions, each with one
+        // more user (`id_us_plus`): the action, the temporary one and those of the NLA strips
+        // (`BKE_nlastrip_copy` with the same actions), the strips inside meta strips too.
+        let mut actions = Vec::new();
+        if let Some(a) = main.get::<dna::AnimData>(adt, 0) {
+            actions.extend([a.action, a.tmpact]);
+        }
+        for s in all_nla_strips(main, (gd, gd)) {
+            actions.extend(main.get::<dna::NlaStrip>(s, 0).map(|s| s.act));
+        }
+        let local = |main: &Main<'_>, b: usize| main.blocks.get(b).is_some_and(|b| b.code.starts_with(b"AC"));
+        let actions: Vec<usize> =
+            actions.into_iter().filter_map(|p| main.resolve(gd, p)).filter(|&b| local(main, b)).collect();
+        for action in actions {
+            main.modify::<dna::bAction>(action, 0, |a| {
+                // `id_us_plus`: never at or below the fake user (`LIB_FAKEUSER`, 1 << 9).
+                let fake = i32::from(a.id.flag & (1 << 9) != 0);
+                a.id.us = (a.id.us + 1).max(fake + 1);
+            });
+        }
     }
 
     main.modify::<GreasePencil>(gp, 0, |g| *g = new);
