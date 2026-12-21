@@ -255,7 +255,33 @@ fn object_hide_update(r: &mut Rna, p: &PointerRna, _: rna::PropRef) -> Res<()> {
     Ok(())
 }
 
+/// `ND_PARENT`.
+const ND_PARENT: i32 = 29 << 16;
+
+/// `rna_Object_dependency_update`.
+fn object_dependency_update(r: &mut Rna, p: &PointerRna, _: rna::PropRef) -> Res<()> {
+    let ob = p.owner_id.ok_or(rna::RnaError::NoData)?;
+    r.id_tag_update(ob, crate::consts::ID_RECALC_TRANSFORM);
+    r.relations_tag_update();
+    r.add_notifier(crate::consts::NC_OBJECT | ND_PARENT, Some(ob));
+    collection_object_parented_sort_index_reset(r, ob)
+}
+
+/// `BKE_collection_object_parented_sort_index_reset`, in every collection but the scenes' own.
+fn collection_object_parented_sort_index_reset(r: &mut Rna, ob: DataPtr) -> Res<()> {
+    for collection in r.main()?.ids(*b"GR") {
+        for cob in super::rna_screen::links(r, collection.offset(offset_of!(dna::Collection, gobject)))? {
+            let main = r.main_mut()?;
+            if main.dna::<dna::CollectionObject>(cob)?.ob == ob.addr {
+                main.dna_mut::<dna::CollectionObject>(cob)?.parented_sort_index = -1;
+            }
+        }
+    }
+    Ok(())
+}
+
 static FUNCS: &[(&str, Func)] = &[
+    ("rna_Object_dependency_update", Func::Update(object_dependency_update)),
     ("rna_Object_hide_update", Func::Update(object_hide_update)),
     (
         "rna_LightLinking_receiver_collection_get",

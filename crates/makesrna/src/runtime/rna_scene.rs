@@ -70,6 +70,31 @@ fn active_lineset(r: &Rna, p: &PointerRna) -> Res<Option<(usize, DataPtr)>> {
     Ok(None)
 }
 
+/// `rna_Scene_frame_current_set`: without negative frames when the user's settings rule them out.
+fn scene_frame_current_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
+    // Without settings those Blender starts with, that allow them.
+    let user = r.context.and_then(|c| c.preferences);
+    let flag = user.map_or(Ok(0), |u| r.main()?.dna::<dna::UserDef>(u).map(|u| u.flag))?;
+    let clamped = if flag & consts::USER_NONEGFRAMES != 0 { value.max(0) } else { value };
+    r.dna_mut::<Scene>(p)?.r.cfra = clamped;
+    Ok(())
+}
+
+/// `rna_Scene_frame_update_context`.
+fn scene_frame_update_context(r: &mut Rna, p: &PointerRna, _: rna::PropRef) -> Res<()> {
+    let scene = p.owner_id.ok_or(RnaError::NoData)?;
+    r.id_tag_update(scene, consts::ID_RECALC_FRAME_CHANGE);
+    r.add_notifier(consts::NC_SCENE | consts::ND_FRAME, Some(scene));
+    // It comes first in Blender, but adds nothing the two above need.
+    if let Some(at) = r.context.and_then(|c| c.workspace) {
+        let workspace = r.main()?.dna::<dna::WorkSpace>(at)?;
+        if workspace.flags & consts::WORKSPACE_SYNC_SCENE_TIME != 0 && !workspace.sequencer_scene.is_null() {
+            return Err(RnaError::NotPorted("sync_active_scene_and_time_with_scene_strip".into()));
+        }
+    }
+    Ok(())
+}
+
 static FUNCS: &[(&str, Func)] = &[
     (
         "rna_FreestyleSettings_active_lineset_get",
@@ -115,6 +140,8 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_World_use_nodes_get", Func::BoolGet(|_, _| Ok(true))),
     ("rna_Light_use_nodes_get", Func::BoolGet(|_, _| Ok(true))),
     ("rna_Scene_transform_orientation_slots_length", Func::CollectionLength(|_, _| Ok(4))),
+    ("rna_Scene_frame_current_set", Func::IntSet(scene_frame_current_set)),
+    ("rna_Scene_frame_update_context", Func::Update(scene_frame_update_context)),
     (
         // `BKE_scene_frame_to_ctime`.
         "rna_Scene_frame_current_final_get",
