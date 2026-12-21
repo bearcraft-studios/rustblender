@@ -347,3 +347,75 @@ fn chars_above_127_are_read_and_written_as_positive_numbers() {
         assert_eq!(rna.id::<dna::Material>(&material).unwrap().blend_flag, wanted);
     }
 }
+
+/// A layer collection of the scene's first view layer, by its path from the scene.
+fn layer_collection(rna: &Rna, scene: &PointerRna, path: &str) -> Option<PointerRna> {
+    let found = rna.path_resolve(scene, &format!("view_layers[0].layer_collection{path}")).ok()??;
+    Some(if found.item.is_null() { found.ptr } else { found.item })
+}
+
+/// The Outliner's switches of collections (`rna_LayerCollection_flag_set`,
+/// `rna_Collection_flag_set`, `layer_collection_flag_recursive_set`): never on the scene's own
+/// collection; excluding goes for those inside, and including again leaves excluded what was
+/// excluded before.
+#[test]
+fn collection_switches_are_the_originals() {
+    const EXCLUDE: i16 = 16;
+    const PREVIOUSLY_EXCLUDED: i16 = 1 << 8;
+    let mut data = load("v503_scene");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let at = rna.main().unwrap().ids(*b"SC")[0];
+    let scene = rna.id_pointer_create(at).unwrap();
+    let flag = |rna: &Rna, p: &PointerRna| rna.dna::<dna::LayerCollection>(p).unwrap().flag;
+    // The scene's own collection takes no switch.
+    let master = layer_collection(&rna, &scene, "").unwrap();
+    let hide = prop(&rna, &master, "hide_viewport");
+    rna.boolean_set(&master, hide, true).unwrap();
+    assert_eq!(flag(&rna, &master) & 128, 0);
+    let own = rna.pointer_get(&master, prop(&rna, &master, "collection")).unwrap();
+    let hide_select = prop(&rna, &own, "hide_select");
+    rna.boolean_set(&own, hide_select, true).unwrap();
+    assert!(!rna.boolean_get(&own, hide_select).unwrap());
+    // Another collection's do, and say what the rest of the program has to do.
+    let child = layer_collection(&rna, &scene, ".children[0]").unwrap();
+    rna.boolean_set(&child, prop(&rna, &child, "hide_viewport"), true).unwrap();
+    assert_eq!(flag(&rna, &child) & 128, 128);
+    rna.property_update(&child, prop(&rna, &child, "hide_viewport")).unwrap();
+    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::ViewLayerNeedResync { .. })));
+    let collection = rna.pointer_get(&child, prop(&rna, &child, "collection")).unwrap();
+    for (name, bit) in [("hide_select", 2u8), ("hide_viewport", 1), ("hide_render", 8)] {
+        let p = prop(&rna, &collection, name);
+        rna.boolean_set(&collection, p, true).unwrap();
+        assert_eq!(rna.dna::<dna::Collection>(&collection).unwrap().flag & bit, bit, "{name}");
+        rna.property_update(&collection, p).unwrap();
+        rna.boolean_set(&collection, p, false).unwrap();
+        assert_eq!(rna.dna::<dna::Collection>(&collection).unwrap().flag & bit, 0, "{name}");
+    }
+    // One inside excluded before stays excluded when the one around it is included again.
+    let inner = layer_collection(&rna, &scene, ".children[0].children[0]");
+    let exclude = prop(&rna, &child, "exclude");
+    if let Some(inner) = &inner {
+        rna.boolean_set(inner, exclude, true).unwrap();
+        rna.property_update(inner, exclude).unwrap();
+    }
+    rna.events.clear();
+    rna.boolean_set(&child, exclude, true).unwrap();
+    rna.property_update(&child, exclude).unwrap();
+    assert_eq!(flag(&rna, &child) & (EXCLUDE | PREVIOUSLY_EXCLUDED), EXCLUDE);
+    if let Some(inner) = &inner {
+        assert_eq!(flag(&rna, inner) & (EXCLUDE | PREVIOUSLY_EXCLUDED), EXCLUDE | PREVIOUSLY_EXCLUDED);
+    }
+    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::MsgPublishRnaProp { prop: "active", .. })));
+    rna.events.clear();
+    rna.boolean_set(&child, exclude, false).unwrap();
+    rna.property_update(&child, exclude).unwrap();
+    assert_eq!(flag(&rna, &child) & EXCLUDE, 0);
+    if let Some(inner) = &inner {
+        assert_eq!(flag(&rna, inner) & EXCLUDE, EXCLUDE);
+    }
+    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::ViewLayerObjectsTagUpdate { flags: 4, .. })));
+    let seams = makesrna::blender_rna().seams();
+    for name in ["rna_LayerCollection_exclude_update", "rna_Collection_flag_update", "rna_Object_hide_update"] {
+        assert!(seams.iter().all(|(n, _)| *n != name), "{name}");
+    }
+}

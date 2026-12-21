@@ -159,6 +159,18 @@ pub enum UpdateEvent {
     IdTagUpdate { id: DataPtr, flags: i32 },
     /// `DEG_relations_tag_update(bmain)`.
     RelationsTagUpdate,
+    /// `BKE_view_layer_need_resync_tag(view_layer)`: its bases are made again from its
+    /// collections before they are next used.
+    ViewLayerNeedResync { view_layer: DataPtr },
+    /// `BKE_collection_object_cache_free(bmain, collection, 0)`.
+    CollectionObjectCacheFree { collection: DataPtr },
+    /// `BKE_main_collection_sync(bmain)`; with `remap`, `BKE_main_collection_sync_remap(bmain)`.
+    MainCollectionSync { remap: bool },
+    /// `FOREACH_OBJECT_BEGIN (bmain, scene, view_layer, ob)` with `DEG_id_tag_update(&ob->id,
+    /// flags)`: each object of the view layer once it is synced again, which only the program can do.
+    ViewLayerObjectsTagUpdate { scene: DataPtr, view_layer: DataPtr, flags: i32 },
+    /// `WM_msg_publish_rna_prop(mbus, owner, data, type, prop)`.
+    MsgPublishRnaProp { owner: DataPtr, data: DataPtr, type_: &'static str, prop: &'static str },
 }
 
 /// `eReportType`, for the messages callbacks leave.

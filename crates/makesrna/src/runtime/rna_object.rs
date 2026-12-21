@@ -245,7 +245,18 @@ fn active_material(r: &Rna, p: &PointerRna) -> Res<PointerRna> {
     object_material(r, at, index)?.map_or(Ok(PointerRna::default()), |m| r.id_pointer_create(m))
 }
 
+/// `rna_Object_hide_update`: all view layers are made again, as hiding changes what is in them.
+fn object_hide_update(r: &mut Rna, p: &PointerRna, _: rna::PropRef) -> Res<()> {
+    let ob = p.owner_id.ok_or(rna::RnaError::NoData)?;
+    r.events.push(rna::UpdateEvent::MainCollectionSync { remap: true });
+    r.id_tag_update(ob, crate::consts::ID_RECALC_SYNC_TO_EVAL);
+    r.relations_tag_update();
+    r.add_notifier(crate::consts::NC_OBJECT | crate::consts::ND_DRAW, Some(ob));
+    Ok(())
+}
+
 static FUNCS: &[(&str, Func)] = &[
+    ("rna_Object_hide_update", Func::Update(object_hide_update)),
     (
         "rna_LightLinking_receiver_collection_get",
         Func::PointerGet(|r, p| linking_collection(r, p, offset_of!(dna::LightLinking, receiver_collection))),
