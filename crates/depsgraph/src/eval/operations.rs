@@ -17,15 +17,17 @@ use crate::depsgraph::{Depsgraph, EvalMode};
 use crate::mesh_data_update::EvaluatedMesh;
 use crate::node::*;
 use crate::parts::EvalContext;
+use blenkernel::bmain::IdData;
 use blenkernel::bmain::{IdRef, Main, Place};
 use blenkernel::dna_enums::*;
 use blenkernel::layer::base_eval_flags;
 use blenkernel::object_update::{
     object_eval_parent, object_eval_transform_final, object_sync_to_original, object_to_mat4,
 };
-use dna::{CorrectiveSmoothModifierData, ModifierData, Object};
-use modifiers::dna_modifier_types::eModifierType_CorrectiveSmooth;
-use modifiers::modifier::BoundCoords;
+use dna::{CorrectiveSmoothModifierData, ModifierData, Object, Ptr, SDefBind, SDefVert, SurfaceDeformModifierData};
+use modifiers::dna_modifier_types::{eModifierType_CorrectiveSmooth, eModifierType_SurfaceDeform};
+use modifiers::mod_surfacedeform::SurfaceBound;
+use modifiers::modifier::{Bound, BoundData};
 use rayon::prelude::*;
 
 impl Depsgraph {
@@ -207,7 +209,7 @@ impl Depsgraph {
         let mut objects: Vec<(usize, u32)> = Vec::new();
         let mut animated: Vec<u32> = Vec::new();
         let mut based: Vec<u32> = Vec::new();
-        let mut bound: Vec<(IdRef, BoundCoords)> = Vec::new();
+        let mut bound: Vec<(IdRef, BoundData)> = Vec::new();
         for op in ran.iter().filter(|op| self.op_flag(**op) & op_flag::NEEDS_UPDATE == 0) {
             let (Some(o), Some(node)) = (self.operation(*op), self.id_node_of(*op)) else { continue };
             match o.evaluate {
@@ -229,8 +231,11 @@ impl Depsgraph {
                 _ => {}
             }
         }
-        for (id, bound) in bound {
-            corrective_smooth_bind_to_original(main, id, &bound);
+        for (id, (uid, bound)) in bound {
+            match bound {
+                Bound::Points(coords) => corrective_smooth_bind_to_original(main, id, uid, &coords),
+                Bound::Surface(bound) => surface_deform_bind_to_original(main, id, uid, &bound),
+            }
         }
         objects.sort_unstable();
         // `base_orig->flag = base->flag`: what can't be selected isn't any more.
@@ -291,15 +296,76 @@ impl Depsgraph {
     }
 }
 
-/// `correctivesmooth_modifier_do`: copies bound data to the original modifier, if it still asks for a bind.
-fn corrective_smooth_bind_to_original(main: &mut Main, id: IdRef, (uid, coords): &BoundCoords) {
-    let wanted = main.id(id).and_then(|i| {
-        let modifiers = i.data.own::<Object>()?.modifiers;
-        let mut all = i.data.list::<ModifierData>(modifiers);
-        let (at, _) = all.find(|(_, md)| md.persistent_uid == *uid && md.r#type == eModifierType_CorrectiveSmooth)?;
-        i.data.one::<CorrectiveSmoothModifierData>(at).filter(|md| md.bind_coords_num == u32::MAX).map(|_| at)
+/// `BKE_modifier_get_original`: the modifier of an original object with a `persistent_uid`, if it is of a type.
+fn original_modifier(main: &Main, id: IdRef, uid: i32, kind: i32) -> Option<Ptr> {
+    let data = &main.id(id)?.data;
+    let mut all = data.list::<ModifierData>(data.own::<Object>()?.modifiers);
+    all.find(|(_, md)| md.persistent_uid == uid && md.r#type == kind).map(|(at, _)| at)
+}
+
+/// What `surfacedeformBind` writes into the original modifier (`smd_orig`), with `free_data` of the bind it had.
+fn surface_deform_bind_to_original(main: &mut Main, id: IdRef, uid: i32, bound: &SurfaceBound) {
+    let Some(at) = original_modifier(main, id, uid, eModifierType_SurfaceDeform) else { return };
+    main.edit(id, |data| free_surface_bind(data, at));
+    let verts = bound.verts.as_ref().map_or(Ptr::NULL, |verts| {
+        let verts: Vec<SDefVert> = verts
+            .iter()
+            .map(|v| {
+                let binds: Vec<SDefBind> = v
+                    .binds
+                    .iter()
+                    .map(|b| SDefBind {
+                        vert_inds: main.alloc_bytes(id, 0, bytemuck::cast_slice(&b.vert_inds)),
+                        verts_num: u32::try_from(b.vert_inds.len()).unwrap_or(0),
+                        mode: b.mode,
+                        vert_weights: main.alloc_bytes(id, 0, bytemuck::cast_slice(&b.vert_weights)),
+                        normal_dist: b.normal_dist,
+                        influence: b.influence,
+                    })
+                    .collect();
+                // `BLO_write_struct_array` leaves out an empty one.
+                let at = if binds.is_empty() { Ptr::NULL } else { main.alloc(id, &binds) };
+                SDefVert { binds: at, binds_num: u32::try_from(binds.len()).unwrap_or(0), vertex_idx: v.vertex_idx }
+            })
+            .collect();
+        main.alloc(id, &verts)
     });
-    let Some(at) = wanted else { return };
+    main.edit(id, |data| {
+        data.modify::<SurfaceDeformModifierData>(at, |md| {
+            md.verts = verts;
+            md.mat = bound.mat.unwrap_or(md.mat);
+            if let Some(counts) = bound.counts {
+                md.mesh_verts_num = counts.mesh_verts_num;
+                md.bind_verts_num = counts.bind_verts_num;
+                md.target_verts_num = counts.target_verts_num;
+                md.target_polys_num = counts.target_polys_num;
+            }
+        })
+    });
+}
+
+/// `free_data` of a Surface Deform modifier: its bind with all in it.
+fn free_surface_bind(data: &mut IdData, at: Ptr) {
+    let Some(md) = data.one::<SurfaceDeformModifierData>(at).filter(|md| !md.verts.is_null()) else { return };
+    let num = |n: u32| i32::try_from(n).unwrap_or(0);
+    let mut blocks = vec![md.verts];
+    for v in data.structs::<SDefVert>(md.verts, num(md.bind_verts_num)) {
+        blocks.push(v.binds);
+        for b in data.structs::<SDefBind>(v.binds, num(v.binds_num)) {
+            blocks.extend([b.vert_inds, b.vert_weights]);
+        }
+    }
+    data.remove_blocks(&blocks);
+    data.modify::<SurfaceDeformModifierData>(at, |md| md.verts = Ptr::NULL);
+}
+
+/// `correctivesmooth_modifier_do`: copies bound data to the original modifier, if it still asks for a bind.
+fn corrective_smooth_bind_to_original(main: &mut Main, id: IdRef, uid: i32, coords: &[[f32; 3]]) {
+    let is_wanted = |at: &Ptr| {
+        let md = main.id(id).and_then(|i| i.data.one::<CorrectiveSmoothModifierData>(*at));
+        md.is_some_and(|md| md.bind_coords_num == u32::MAX)
+    };
+    let Some(at) = original_modifier(main, id, uid, eModifierType_CorrectiveSmooth).filter(is_wanted) else { return };
     // Plain floats, as `BLO_write_float3_array` has them.
     let bind_coords = main.alloc_bytes(id, 0, bytemuck::cast_slice(coords));
     main.edit(id, |data| {

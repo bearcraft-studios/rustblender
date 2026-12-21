@@ -148,6 +148,15 @@ def build():
         md = add(ob, kind, **props)
         scene.frame_set(1)
         assert getattr(bpy.ops.object, operator)(modifier=md.name) == {"FINISHED"} and md.is_bind
+    # And to the surface of a sphere that bends; only a part of its vertices.
+    ball = mesh_object("SurfaceTarget", "uv_sphere", segments=12, ring_count=7, radius=2)
+    ball.location = (0.3, -0.2, 0.1)
+    keyed(add(ball, "SIMPLE_DEFORM", deform_method="BEND"), "angle", 0.1, 1.2)
+    ob = mesh_object("BoundSurface", "cylinder", vertices=9, depth=3)
+    keyed(add(ob, "SIMPLE_DEFORM", deform_method="TWIST"), "angle", 0.2, 1.4)
+    md = add(ob, "SURFACE_DEFORM", target=ball, falloff=3.0, vertex_group="Group", use_sparse_bind=True, strength=0.8)
+    scene.frame_set(1)
+    assert bpy.ops.object.surfacedeform_bind(modifier=md.name) == {"FINISHED"} and md.is_bound
     child = empty("VertexChild", (0.1, 0.2, 0.3))
     child.parent, child.parent_type = bpy.data.objects["WaveDisplace"], "VERTEX"
     child.parent_vertices[0] = 17

@@ -11,7 +11,7 @@
 //! takes off) is a [`LaplacianDeformCache`] here, which lives as long as that copy of the modifier does
 //! (`ModifierEvalContext::caches`). Not ported: `blend_write` / `blend_read` (the file side) and the panel; the
 //! operator that binds copies the points to the original modifier itself (`laplaciandeform_bind_exec`), and finds
-//! them in `ModifierEvalContext::take_bound_coords`.
+//! them in `ModifierEvalContext::take_bound`.
 
 use crate::deform::VertexGroup;
 use crate::dna_modifier_types::*;

@@ -324,7 +324,14 @@ impl IdData {
 
     /// Takes a block out. Pointers to it must be gone.
     pub fn remove_block(&mut self, addr: Ptr) {
-        Arc::make_mut(&mut self.blocks).retain(|b| b.addr != addr.0);
+        self.remove_blocks(&[addr]);
+    }
+
+    /// Takes many blocks out at once.
+    pub fn remove_blocks(&mut self, addrs: &[Ptr]) {
+        let mut gone: Vec<u64> = addrs.iter().map(|a| a.0).collect();
+        gone.sort_unstable();
+        Arc::make_mut(&mut self.blocks).retain(|b| gone.binary_search(&b.addr).is_err());
     }
 
     /// Whether both have all blocks in common.

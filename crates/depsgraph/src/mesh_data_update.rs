@@ -27,7 +27,8 @@ use bmesh::MeshData;
 use bmesh::customdata::{CdType, DeformWeight, LayerData};
 use dna::{MDeformVert, MDeformWeight, ModifierData, Ptr, str_of};
 use modifiers::dna_modifier_types as types;
-use modifiers::modifier::{BoundCoords, ModifierCaches};
+use modifiers::mod_surfacedeform::{SDefBind, SDefVert};
+use modifiers::modifier::{BoundData, ModifierCaches};
 use modifiers::{Modifier, ModifierEvalContext, mesh_calc_modifiers};
 use std::any::Any;
 use std::borrow::Cow;
@@ -135,7 +136,7 @@ pub struct EvaluatedMesh {
     /// What modifiers bound themselves to in this evaluation. The graph gives a Corrective Smooth modifier's to the
     /// original object (`Depsgraph::write_back`); for Laplacian Deform that is the operator's work
     /// (`laplaciandeform_bind_exec`).
-    pub bound: Vec<BoundCoords>,
+    pub bound: Vec<BoundData>,
     /// What the modifiers keep for the next evaluation, and which copy of the object they belong to
     /// (`EvalId::copied_at`): the original has it in the modifiers, which go when the object is copied again.
     caches: Mutex<ModifierCaches>,
@@ -301,6 +302,37 @@ fn layers_left_out(data: &IdData) -> Vec<String> {
     layers.filter_map(name).collect()
 }
 
+/// The bind of a Surface Deform modifier, as its `blend_read` leaves it: none if the array of the vertices is shorter
+/// than its count, a vertex without places if that of its places is, and a place without corners if one of its own
+/// arrays is.
+fn surface_bind_of(data: &IdData, md: &dna::SurfaceDeformModifierData) -> Option<Arc<[SDefVert]>> {
+    fn whole<T: Clone>(items: &[T], num: u32) -> Option<&[T]> {
+        (u32::try_from(items.len()).ok()? == num).then_some(items)
+    }
+    let count = |num: u32| i32::try_from(num).unwrap_or(-1);
+    let verts = whole(data.structs::<dna::SDefVert>(md.verts, count(md.bind_verts_num)), md.bind_verts_num)?;
+    let bind = |b: &dna::SDefBind| {
+        // Two modes have the weights of three points, however many corners the face has.
+        let is_ngon = b.mode == modifiers::dna_modifier_types::MOD_SDEF_MODE_NGONS;
+        let weights_num = if is_ngon { b.verts_num } else { 3 };
+        let inds = whole(data.array::<u32>(b.vert_inds, count(b.verts_num)), b.verts_num);
+        let weights = whole(data.array::<f32>(b.vert_weights, count(weights_num)), weights_num);
+        let (vert_inds, vert_weights) = inds.zip(weights).unwrap_or_default();
+        SDefBind {
+            mode: b.mode,
+            vert_inds: vert_inds.to_vec(),
+            vert_weights: vert_weights.to_vec(),
+            normal_dist: b.normal_dist,
+            influence: b.influence,
+        }
+    };
+    let vert = |v: &dna::SDefVert| {
+        let binds = whole(data.structs::<dna::SDefBind>(v.binds, count(v.binds_num)), v.binds_num);
+        SDefVert { binds: binds.unwrap_or_default().iter().map(bind).collect(), vertex_idx: v.vertex_idx }
+    };
+    Some(verts.iter().map(vert).collect())
+}
+
 /// The other objects a modifier looks at (`foreach_ID_link`). Every type is named: a new one has to say what it
 /// looks at before this compiles.
 fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
@@ -320,6 +352,7 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         Modifier::Armature(md) => f(md.object),
         // The objects of its collection are in `boolean_collections`.
         Modifier::Boolean(md) => f(md.object),
+        Modifier::SurfaceDeform(md) => f(md.target),
         Modifier::Subsurf(_)
         | Modifier::Build(_)
         | Modifier::Decimate(_)
@@ -336,11 +369,13 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
     }
 }
 
-/// The objects whose evaluated mesh a modifier reads: the caps of Array and the operand of Boolean.
+/// The objects whose evaluated mesh a modifier reads: the caps of Array, the operand of Boolean and the target
+/// of Surface Deform.
 fn meshes_read(md: &Modifier) -> Vec<Ptr> {
     match md {
         Modifier::Array(md) => vec![md.start_cap, md.end_cap],
         Modifier::Boolean(md) => vec![md.object],
+        Modifier::SurfaceDeform(md) => vec![md.target],
         _ => Vec::new(),
     }
 }
@@ -563,6 +598,17 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                         md.verts_num = 0;
                     }
                 }
+                Modifier::SurfaceDeform(md) if !md.verts.is_null() => {
+                    let mut caches = ctx.caches.borrow_mut();
+                    let kept = &mut caches.surface_deform.entry(md.modifier.persistent_uid).or_default().verts;
+                    let kept_verts = kept.as_ref().filter(|(at, _)| *at == md.verts).map(|(_, v)| Arc::clone(v));
+                    if let Some(verts) = kept_verts.or_else(|| surface_bind_of(&ob.data, md)) {
+                        *kept = Some((md.verts, Arc::clone(&verts)));
+                        ctx.surface_binds.insert(md.verts, verts);
+                    } else {
+                        (*kept, md.verts, md.bind_verts_num) = (None, Ptr::NULL, 0);
+                    }
+                }
                 _ => {}
             }
         }
@@ -633,7 +679,7 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                 _ => mesh_calc_modifiers(&stack, &ctx, mesh),
             };
             out.caches = Mutex::new(ctx.caches.take());
-            out.bound = ctx.take_bound_coords();
+            out.bound = ctx.take_bound();
             out.errors = names.into_iter().zip(errors).filter_map(|(n, e)| Some((n, e?))).collect();
             out.changed = Some(Arc::new(mesh));
         }

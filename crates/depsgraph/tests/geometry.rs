@@ -18,7 +18,8 @@ use depsgraph::mesh_data_update::EvaluatedMesh;
 use depsgraph::parts::Parts;
 use depsgraph::{Depsgraph, EvalMode};
 use dna::Ptr;
-use modifiers::dna_modifier_types::eModifierType_CorrectiveSmooth;
+use modifiers::dna_modifier_types::{MOD_SDEF_BIND, MOD_SDEF_MODE_NGONS, eModifierType_CorrectiveSmooth};
+use modifiers::modifier::Bound;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -111,6 +112,78 @@ fn stored_bind(main: &Main, object: &str) -> (Ptr, Vec<[f32; 3]>) {
     (at, ob.array::<[f32; 3]>(ptr, num).to_vec())
 }
 
+/// What the Surface Deform modifier of `BoundSurface` has in the original object: its address, the counts with the
+/// modes and corners of the places, the matrix with the distances, influences and weights, and how many blocks the
+/// object has.
+fn stored_surface(main: &Main) -> (Ptr, Vec<i32>, Vec<f32>, usize) {
+    let ob = &main.id(main.find_name("OBBoundSurface").unwrap()).unwrap().data;
+    let (at, _) = ob.list::<dna::ModifierData>(ob.own::<dna::Object>().unwrap().modifiers).nth(1).unwrap();
+    let md = ob.one::<dna::SurfaceDeformModifierData>(at).unwrap();
+    let counts = [md.mesh_verts_num, md.bind_verts_num, md.target_verts_num, md.target_polys_num];
+    let mut whole = counts.map(u32::cast_signed).to_vec();
+    let mut numbers = md.mat.as_flattened().to_vec();
+    for v in ob.structs::<dna::SDefVert>(md.verts, md.bind_verts_num.cast_signed()) {
+        whole.extend([v.vertex_idx.cast_signed(), v.binds_num.cast_signed()]);
+        for b in ob.structs::<dna::SDefBind>(v.binds, v.binds_num.cast_signed()) {
+            let corners = b.verts_num.cast_signed();
+            whole.extend([b.mode, corners]);
+            whole.extend(ob.array::<i32>(b.vert_inds, corners));
+            numbers.extend([b.normal_dist, b.influence]);
+            numbers.extend(ob.array::<f32>(b.vert_weights, if b.mode == MOD_SDEF_MODE_NGONS { corners } else { 3 }));
+        }
+    }
+    (at, whole, numbers, ob.blocks().len())
+}
+
+/// The bind Blender's operator left in the file goes when the bind flag does, and comes back with it: the same one,
+/// in the original object. Only the active graph does either.
+#[test]
+fn a_surface_deform_bind_goes_to_the_original() {
+    let mut main = open();
+    let scene = main.curscene.unwrap();
+    let id = main.find_name("OBBoundSurface").unwrap();
+    let (at, whole, numbers, blocks) = stored_surface(&main);
+    assert!(numbers.len() > 100, "the file has a bind");
+    let set_flag = |main: &mut Main, is_on: bool| {
+        main.edit(id, |data| {
+            data.modify::<dna::SurfaceDeformModifierData>(at, |md| {
+                md.flags = if is_on { md.flags | MOD_SDEF_BIND } else { md.flags & !MOD_SDEF_BIND };
+            })
+        });
+    };
+    let evaluate = |main: &mut Main, frame: f32, is_active: bool| {
+        main.scene_frame_set(scene, frame);
+        let mut graph = graph_of(main);
+        graph.is_active = is_active;
+        graph.update_for_newframe(main);
+        let e = graph.evaluated(id).unwrap();
+        let mesh = EvaluatedMesh::of(e.object.data_eval.as_ref()).unwrap();
+        (mesh.bound.len(), mesh.errors.iter().map(|e| e.1.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(evaluate(&mut main, 7.0, true), (0, vec![]), "it is bound already");
+
+    set_flag(&mut main, false);
+    let error = "Attempt to bind from inactive dependency graph".to_owned();
+    assert_eq!(evaluate(&mut main, 1.0, false), (0, vec![error]));
+    assert_eq!(stored_surface(&main).3, blocks);
+    assert_eq!(evaluate(&mut main, 1.0, true), (1, vec![]));
+    let (_, _, matrix, left) = stored_surface(&main);
+    assert_eq!(matrix.len(), 16, "the bind is still there");
+    assert!(left < blocks / 2, "{left} of {blocks} blocks are left");
+
+    set_flag(&mut main, true);
+    let error = "Attempt to unbind from inactive dependency graph".to_owned();
+    assert_eq!(evaluate(&mut main, 1.0, false), (0, vec![error]));
+    assert_eq!(evaluate(&mut main, 1.0, true), (1, vec![]));
+    let (_, new_whole, new_numbers, new_blocks) = stored_surface(&main);
+    assert_eq!((new_whole, new_blocks), (whole, blocks));
+    assert_eq!(new_numbers.len(), numbers.len());
+    for (a, b) in new_numbers.iter().zip(&numbers) {
+        assert!((a - b).abs() < 1e-5 * b.abs().max(1.0), "{a} instead of {b}");
+    }
+    assert_eq!(evaluate(&mut main, 7.0, true), (0, vec![]), "it is bound again");
+}
+
 fn assert_near(ours: &[[f32; 3]], theirs: &[[f32; 3]]) {
     assert_eq!(ours.len(), theirs.len());
     for (a, b) in ours.as_flattened().iter().zip(theirs.as_flattened()) {
@@ -160,7 +233,8 @@ fn a_fresh_bind_is_blenders() {
     assert_near(&stored_bind(&main, "OBBoundSmooth").1, &blenders);
     let mesh = evaluated(&graph, &main, "OBBoundLaplacian");
     let bound = &EvaluatedMesh::of(Some(&mesh)).unwrap().bound;
-    assert_near(&bound.first().unwrap().1, &blenders_laplacian);
+    let Some((_, Bound::Points(points))) = bound.first() else { panic!("no points were bound") };
+    assert_near(points, &blenders_laplacian);
     // The next frame keeps to it.
     main.scene_frame_set(scene, 7.0);
     graph.update_for_newframe(&mut main);

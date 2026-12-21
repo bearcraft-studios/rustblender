@@ -14,8 +14,8 @@ use crate::dna_modifier_types::*;
 use crate::{
     mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_correctivesmooth, mod_decimate,
     mod_displace, mod_edgesplit, mod_hook, mod_laplaciandeform, mod_laplaciansmooth, mod_mask, mod_mirror, mod_screw,
-    mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp,
-    mod_wave, mod_weld, mod_wireframe,
+    mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_surfacedeform, mod_triangulate, mod_uvproject,
+    mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
 };
 use blenkernel::armature::{Armature, Pose};
 use blenlib::math_matrix::Float4x4;
@@ -93,15 +93,25 @@ pub struct ModifierEvalContext<'a> {
     /// The points modifiers are bound to, by their address: Corrective Smooth's `bind_coords`, Laplacian Deform's
     /// `vertexco`.
     pub bind_coords: HashMap<dna::Ptr, Vec<[f32; 3]>>,
+    /// The binds of Surface Deform modifiers, by the address of `verts`.
+    pub surface_binds: HashMap<dna::Ptr, Arc<[mod_surfacedeform::SDefVert]>>,
     /// What the evaluated modifiers keep; whoever evaluates gives them back until the object is copied again.
     pub caches: RefCell<ModifierCaches>,
-    /// What modifiers bound in this evaluation; [`Self::take_bound_coords`] gives it to whoever copies it to the
+    /// What modifiers bound in this evaluation; [`Self::take_bound`] gives it to whoever copies it to the
     /// modifier of the original object (`BKE_modifier_get_original`).
-    bound_coords: RefCell<Vec<BoundCoords>>,
+    bound: RefCell<Vec<BoundData>>,
 }
 
-/// The `persistent_uid` of a modifier and the points it bound itself to.
-pub type BoundCoords = (i32, Vec<[f32; 3]>);
+/// What a modifier bound itself to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Bound {
+    /// Points: Corrective Smooth's and Laplacian Deform's.
+    Points(Vec<[f32; 3]>),
+    Surface(mod_surfacedeform::SurfaceBound),
+}
+
+/// The `persistent_uid` of a modifier and what it bound itself to.
+pub type BoundData = (i32, Bound);
 
 /// What modifiers of an evaluated object keep between two evaluations, by their `persistent_uid`: the original has
 /// it in the evaluated modifier, which goes when the object is copied from the original again.
@@ -110,6 +120,7 @@ pub struct ModifierCaches {
     /// `bind_coords` that a Corrective Smooth modifier filled itself.
     pub corrective_smooth: HashMap<i32, Vec<[f32; 3]>>,
     pub laplacian_deform: HashMap<i32, mod_laplaciandeform::LaplacianDeformCache>,
+    pub surface_deform: HashMap<i32, mod_surfacedeform::SurfaceDeformCache>,
 }
 
 impl<'a> ModifierEvalContext<'a> {
@@ -126,8 +137,9 @@ impl<'a> ModifierEvalContext<'a> {
             graph_is_active: true,
             original_positions: None,
             bind_coords: HashMap::new(),
+            surface_binds: HashMap::new(),
             caches: RefCell::default(),
-            bound_coords: RefCell::default(),
+            bound: RefCell::default(),
         }
     }
 
@@ -142,14 +154,18 @@ impl<'a> ModifierEvalContext<'a> {
     }
 
     /// What the modifier with a `persistent_uid` binds at this evaluation.
-    pub fn set_bound_coords(&self, uid: i32, coords: Vec<[f32; 3]>) {
-        self.bound_coords.borrow_mut().push((uid, coords));
+    pub fn set_bound(&self, uid: i32, bound: Bound) {
+        self.bound.borrow_mut().push((uid, bound));
     }
 
-    /// The points [`Self::set_bound_coords`] left.
+    pub fn set_bound_coords(&self, uid: i32, coords: Vec<[f32; 3]>) {
+        self.set_bound(uid, Bound::Points(coords));
+    }
+
+    /// What [`Self::set_bound`] left.
     #[must_use]
-    pub fn take_bound_coords(&self) -> Vec<BoundCoords> {
-        self.bound_coords.take()
+    pub fn take_bound(&self) -> Vec<BoundData> {
+        self.bound.take()
     }
 
     /// The message [`Self::set_error`] left, if any.
@@ -237,6 +253,7 @@ modifiers! {
     Boolean(BooleanModifierData) = eModifierType_Boolean;
     Screw(ScrewModifierData) = eModifierType_Screw;
     UVProject(UVProjectModifierData) = eModifierType_UVProject;
+    SurfaceDeform(SurfaceDeformModifierData) = eModifierType_SurfaceDeform;
 }
 
 /// Moves the vertices only.
@@ -260,6 +277,7 @@ impl Modifier {
                 | Self::LaplacianSmooth(_)
                 | Self::CorrectiveSmooth(_)
                 | Self::LaplacianDeform(_)
+                | Self::SurfaceDeform(_)
                 | Self::Cast(_)
                 | Self::SimpleDeform(_)
                 | Self::Warp(_)
@@ -282,6 +300,7 @@ impl Modifier {
             Self::LaplacianSmooth(md) => mod_laplaciansmooth::is_disabled(md),
             Self::LaplacianDeform(md) => mod_laplaciandeform::is_disabled(md),
             Self::Subsurf(md) => mod_subsurf::is_disabled(md, ctx),
+            Self::SurfaceDeform(md) => mod_surfacedeform::is_disabled(md, ctx),
             Self::Warp(md) => mod_warp::is_disabled(md),
             _ => false,
         }
@@ -314,6 +333,7 @@ impl Modifier {
             Self::Smooth(md) => deform(mesh, |mesh, co| mod_smooth::deform_verts(md, mesh, co)),
             Self::LaplacianSmooth(md) => deform(mesh, |mesh, co| mod_laplaciansmooth::deform_verts(md, mesh, co)),
             Self::LaplacianDeform(md) => deform(mesh, |mesh, co| mod_laplaciandeform::deform_verts(md, ctx, mesh, co)),
+            Self::SurfaceDeform(md) => deform(mesh, |mesh, co| mod_surfacedeform::deform_verts(md, ctx, mesh, co)),
             Self::CorrectiveSmooth(md) => {
                 deform(mesh, |mesh, co| mod_correctivesmooth::deform_verts(md, ctx, mesh, co))
             }

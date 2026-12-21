@@ -26,6 +26,7 @@ import json
 import math
 import os
 import re
+import struct
 import sys
 import time
 
@@ -82,6 +83,7 @@ STRUCTS = {
     "LAPLACIANSMOOTH": "LaplacianSmoothModifierData",
     "CORRECTIVE_SMOOTH": "CorrectiveSmoothModifierData",
     "LAPLACIANDEFORM": "LaplacianDeformModifierData",
+    "SURFACE_DEFORM": "SurfaceDeformModifierData",
     "SUBSURF": "SubsurfModifierData",
     "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
@@ -395,14 +397,62 @@ def cases():
     yield [("ARRAY", {"keys": {"count": (1, 2)}}), lap()], None, few
     yield [("TRIANGULATE", {"keys": {"show_viewport": (False, True)}}), lap()], None, few
 
+    # Surface Deform. "target": the mesh of the target when it is bound, "now": its mesh afterwards (else the same
+    # one bent, "~name"), "turn": False if it isn't turned afterwards, "then": settings made after the bind, "at": "same"
+    # with both objects at the origin, "unbind": the operator runs twice.
+    surf = lambda target="ico", **props: ("SURFACE_DEFORM", {"target": target, "bind": True, **props})
+    yield "SURFACE_DEFORM", {}, few
+    yield "SURFACE_DEFORM", {"bind": True}, few
+    yield "SURFACE_DEFORM", {"target": "ico"}, few
+    for target in ("ico", "hexes", "sheet"):
+        yield *surf(target), many
+    for target in ("cube", "quad", "torus", "tube", "holed", "monkey", "doubled", "rings", "flat"):
+        yield *surf(target), few
+    for falloff in (2.0, 7.5, 16.0):
+        yield *surf("hexes", falloff=falloff), few
+    for strength in (0.5, -1.0, 2.0, 0.0):
+        yield *surf("cube", strength=strength), few
+    for invert in (False, True):
+        for sparse in (False, True):
+            limits = {"invert_vertex_group": invert, "use_sparse_bind": sparse}
+            yield *surf("torus", vertex_group="Group", **limits), many
+            yield *surf("hexes", vertex_group="Missing", **limits), few
+            yield *surf("ico", **limits), few
+            yield *surf("ico", vertex_group="Side.L", then={"vertex_group": "Group"}, **limits), few
+    yield *surf(then={"strength": 0.0}), few
+    yield *surf(then={"falloff": 9.0, "use_sparse_bind": True, "strength": 0.3}), few
+    yield *surf(unbind=True), few
+    # Bound and not moved; target and mesh one on the other, and vertices on and over the middles of faces.
+    yield *surf("sheet", now="sheet", turn=False), few
+    on_grid = ["grid", "cube", "quad", "sheet"]
+    for target in ("grid", "half", "half_low", "cube"):
+        yield *surf(target, at="same"), on_grid
+        yield *surf(target, at="same", now=target, turn=False), on_grid
+    yield *surf("half", at="same", falloff=2.0), on_grid
+    # Another target than the one it was bound to: more vertices, fewer, other faces.
+    for now in ("sheet_more", "quad", "sheet_tris"):
+        yield *surf("sheet", now=now), few
+        yield *surf("sheet", now=now, then={"strength": 0.0}), few
+    # Targets nothing can be bound to.
+    for target in ("ngons", "odd", "empty", "overlap", "straight", "sliver", "needle"):
+        yield *surf(target), few
+        yield *surf(target, use_sparse_bind=True, vertex_group="Group"), few
+    yield [twist, surf()], None, many
+    yield [twist, surf("hexes", bind="HERE")], None, many
+    yield [("MIRROR", {}), surf()], None, few
+    yield [("MIRROR", {}), surf(bind="HERE")], None, few
+    yield [twist, surf(bind="HERE"), bend, surf(bind="HERE", falloff=2.0, strength=0.5)], None, few
+    yield [twist, surf(bind="HERE"), bend, surf()], None, few
 
-def bind_stack(main, stack):
-    """Binds the Corrective Smooth and Laplacian Deform modifiers of the stack that ask for it, as the operator does
+
+def bind_stack(main, stack, known):
+    """Binds the Corrective Smooth, Laplacian Deform and Surface Deform modifiers of the stack that ask for it, as the operator does
     it: with the modifiers before it off, so that its rest shape is the mesh as stored, or on ("HERE"). Returns ({pointer: number},
-    {number: the points it was bound to}); the pointers are the bound arrays', which the settings name by number."""
-    numbers, coords = {}, {}
+    {number: the points it was bound to}, what Surface Deform modifiers were bound to); the pointers are the bound
+    arrays', which the settings name by number."""
+    numbers, coords, surfaces = {}, {}, []
     for n, (kind, props) in enumerate(stack):
-        if kind not in ("CORRECTIVE_SMOOTH", "LAPLACIANDEFORM") or not props.get("bind"):
+        if kind not in ("CORRECTIVE_SMOOTH", "LAPLACIANDEFORM", "SURFACE_DEFORM") or not props.get("bind"):
             continue
         md = main.modifiers[n]
         before = list(main.modifiers[:n])
@@ -410,14 +460,29 @@ def bind_stack(main, stack):
         for m in before if props["bind"] != "HERE" else []:
             m.show_viewport = False
         bpy.context.view_layer.objects.active = main
+        if kind == "SURFACE_DEFORM":
+            stored = [settings(m, {**known, **numbers}) for m in main.modifiers[: n + 1]]
         with bpy.context.temp_override(object=main, active_object=main):
             if kind == "LAPLACIANDEFORM":
                 result = bpy.ops.object.laplaciandeform_bind(modifier=md.name)
+            elif kind == "SURFACE_DEFORM":
+                for _ in range(2 if props.get("unbind") else 1):
+                    result = bpy.ops.object.surfacedeform_bind(modifier=md.name)
             else:
                 result = bpy.ops.object.correctivesmooth_bind(modifier=md.name)
+        if kind == "SURFACE_DEFORM":
+            # The target as it was bound to, and the modifiers before it still off: why a bind failed.
+            graph = bpy.context.evaluated_depsgraph_get()
+            graph.update()
+            error = error_of(main.evaluated_get(graph).modifiers[n])
         for m, was in zip(before, shown):
             m.show_viewport = was
         bpy.context.evaluated_depsgraph_get().update()
+        if kind == "SURFACE_DEFORM":
+            if not props.get("unbind"):
+                bind = surface_bind(md, 200 + n, numbers)
+                surfaces.append({"number": 200 + n, "md": stored, "bind": bind, "error": error})
+            continue
         # `bind_coords` and `bind_coords_num` of CorrectiveSmoothModifierData (offsets 128 and 144), `vertexco` and
         # `verts_num` of LaplacianDeformModifierData (200 and 192).
         size, _ = LAYOUTS[STRUCTS[kind]]
@@ -434,7 +499,83 @@ def bind_stack(main, stack):
         floats = (ctypes.c_float * (3 * count)).from_address(ptr)
         numbers[ptr] = 200 + n
         coords[str(200 + n)] = [[floats[3 * i], floats[3 * i + 1], floats[3 * i + 2]] for i in range(count)]
-    return numbers, coords
+    return numbers, coords, surfaces
+
+
+def surface_bind(md, number, numbers):
+    """What SurfaceDeformModifierData has bound: `verts` (at 144), the counts (from 164), `mat` (184)."""
+    raw = ctypes.string_at(md.as_pointer(), 320)
+    pointer = lambda data, at: int.from_bytes(data[at : at + 8], "little")
+    whole = lambda data, at: int.from_bytes(data[at : at + 4], "little")
+    verts, num = pointer(raw, 144), whole(raw, 168)
+    if not verts:
+        return None
+    numbers[verts] = number
+    out = []
+    data = ctypes.string_at(verts, 16 * num)
+    for v in range(num):
+        binds, binds_num, index = pointer(data, 16 * v), whole(data, 16 * v + 8), whole(data, 16 * v + 12)
+        places = []
+        for b in range(binds_num):
+            bind = ctypes.string_at(binds + 32 * b, 32)
+            corners, mode = whole(bind, 8), whole(bind, 12)
+            weights = (ctypes.c_float * (corners if mode == 1 else 3)).from_address(pointer(bind, 16))
+            inds = (ctypes.c_uint * corners).from_address(pointer(bind, 0))
+            places.append([mode, ref.floats([*struct.unpack("<2f", bind[24:32]), *weights]), list(inds)])
+        out.append([index, places])
+    return {"mat": raw[184:248].hex(), "counts": struct.unpack("<4I", raw[164:180]), "verts": out}
+
+
+def surface_targets(meshes):
+    """More meshes for Surface Deform to be bound to, and all of its targets bent (`~name`)."""
+    hexes, corners, faces = [], {}, []
+    for i in range(4):
+        for j in range(4):
+            x, y = 1.05 * i - 1.6, 0.7 * math.sqrt(3.0) * (j + i % 2 / 2) - 2.2
+            ring = []
+            for k in range(6):
+                co = (round(x + 0.7 * math.cos(k * math.pi / 3), 3), round(y + 0.7 * math.sin(k * math.pi / 3), 3))
+                if co not in corners:
+                    corners[co] = len(hexes)
+                    hexes.append((*co, 0.2 * math.sin(1.7 * co[0] + co[1])))
+                ring.append(corners[co])
+            # A few of them in two parts.
+            faces += [ring] if (i + 2 * j) % 5 else [ring[:4], [ring[0], *ring[3:]]]
+    strip = lambda *more: [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0.3), (2, 1, 0.3), *more]
+    made = {
+        "hexes": (hexes, [], faces),
+        # The last face has two corners at one place, one in the middle of an edge, hardly any height.
+        "overlap": (strip((3, 0, 0), (3, 0, 0)), [], [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 7, 5)]),
+        "straight": (strip((3, 0, 0), (3, 1, 0), (3, 0.5, 0)), [], [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 8, 7, 5)]),
+        "sliver": (strip((2.0000002, 0.5, 0.3)), [], [(0, 1, 2, 3), (1, 4, 5, 2), (4, 6, 5)]),
+        "needle": (strip((9, 0.000001, 0.3)), [], [(0, 1, 2, 3), (1, 4, 5, 2), (4, 1, 6)]),
+    }
+    for name, parts in made.items():
+        meshes[name] = me = bpy.data.meshes.new(name)
+        me.from_pydata(*parts)
+    # Bent, and with other counts than the sheet.
+    sheet = meshes["sheet"]
+    verts, faces = [v.co[:] for v in sheet.vertices], [p.vertices[:] for p in sheet.polygons]
+    meshes["sheet_more"] = bpy.data.meshes.new("sheet_more")
+    meshes["sheet_more"].from_pydata([*verts, (4, 0, 0), (5, 0, 0), (4, 1, 0)], [], [*faces, tuple(len(verts) + i for i in range(3))])
+    meshes["sheet_tris"] = bpy.data.meshes.new("sheet_tris")
+    meshes["sheet_tris"].from_pydata(verts, [], [t for f in faces for t in ((f[0], *f[1:3]), (f[0], *f[2:]))])
+    grid = meshes["grid"]
+    ends = [grid.edges[0].vertices[i] for i in range(2)]
+    step = max(abs(a - b) for a, b in zip(grid.vertices[ends[0]].co, grid.vertices[ends[1]].co))
+    for name, z in (("half", 0.0), ("half_low", -0.5)):
+        meshes[name] = grid.copy()
+        for v in meshes[name].vertices:
+            v.co = (v.co.x + step / 2, v.co.y + step / 2, v.co.z + z)
+    for name in ("ico", "hexes", "sheet", "cube", "quad", "torus", "tube", "holed", "monkey", "doubled", "rings", "flat",
+                 "grid", "half", "half_low", *made, "ngons", "odd", "empty"):
+        if f"~{name}" not in meshes:
+            meshes[f"~{name}"] = me = meshes[name].copy()
+            for v in me.vertices:
+                x, y, z = v.co
+                v.co = (x + 0.15 * math.sin(3 * y + 1), y + 0.1 * math.cos(2 * x), z + 0.25 * math.sin(2 * x + y))
+    for name, me in meshes.items():
+        me.name = name
 
 
 def needs_patches(stack, me):
@@ -528,6 +669,7 @@ def reference_rig(path):
 
 def reference_all(path, only=None, step=1, largest=None):
     meshes = ref.test_meshes()
+    surface_targets(meshes)
     for name, me in meshes.items():
         for i in range(3):
             me.materials.append(bpy.data.materials.new(f"{name}{i}"))
@@ -543,6 +685,13 @@ def reference_all(path, only=None, step=1, largest=None):
     col.objects.link(others[1][0])
     col.objects.link(others[3][0])
     numbers[col.as_pointer()] = 100
+    # The target of Surface Deform, with the mesh a case names and two places.
+    surface = bpy.data.objects.new("Surface", meshes["quad"])
+    bpy.context.scene.collection.objects.link(surface)
+    numbers[surface.as_pointer()] = 300
+    main_at = main.matrix_world.copy()
+    surface_at = main_at @ Matrix.Translation((0.1, 0.05, -0.2)) @ Matrix.Rotation(0.2, 4, "Y")
+    surface_later = Matrix.Translation((0.4, -0.3, 0.2)) @ Matrix.Rotation(0.6, 4, "X") @ surface_at
     matrix = lambda ob: [x for col in ob.matrix_world.transposed() for x in col]
     objects = {"0": {"mat": matrix(main), "mesh": None}}
     objects.update({str(i + 1): {"mat": matrix(ob), "mesh": mesh} for i, (ob, mesh) in enumerate(others)})
@@ -567,8 +716,11 @@ def reference_all(path, only=None, step=1, largest=None):
                 scene.frame_set(4)
             for kind, props in stack:
                 keys = props.get("keys", {})
-                props = {k: v for k, v in props.items() if k not in ("bind", "keys")}
+                props = {k: v for k, v in props.items() if k not in ("bind", "keys", "now", "turn", "then", "at", "unbind")}
                 md = main.modifiers.new(kind, kind)
+                if kind == "SURFACE_DEFORM" and "target" in props:
+                    surface.data = meshes[props.pop("target")]
+                    md.target = surface
                 link = {k: [others[x - 1][0] for x in v] if k == "projectors" else bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
@@ -577,7 +729,23 @@ def reference_all(path, only=None, step=1, largest=None):
                         setattr(md, prop, value)
                         md.keyframe_insert(prop, frame=frame)
             count = len(main.modifiers)
-            bind = bind_stack(main, stack)
+            sdef = next((props for kind, props in stack if kind == "SURFACE_DEFORM"), None)
+            if sdef is not None:
+                same = sdef.get("at") == "same"
+                main.matrix_world = Matrix() if same else main_at
+                surface.matrix_world = Matrix() if same else surface_at
+                bpy.context.view_layer.update()
+                target = {"bind": {"mat": matrix(surface), "mesh": surface.data.name}}
+            bind = bind_stack(main, stack, numbers)
+            if sdef is not None:
+                if "target" in sdef:
+                    surface.data = meshes[sdef.get("now", "~" + sdef["target"])]
+                if sdef.get("turn", True):
+                    surface.matrix_world = surface_later
+                for md, (_, props) in zip(main.modifiers, stack):
+                    settings_of(md, props.get("then", {}))
+                bpy.context.view_layer.update()
+                target["now"] = {"mat": matrix(surface), "mesh": surface.data.name}
             before = None
             if any("keys" in props for _, props in stack):
                 bpy.context.evaluated_depsgraph_get().update()
@@ -605,10 +773,14 @@ def reference_all(path, only=None, step=1, largest=None):
                 main.animation_data_clear()
             if bind[1]:
                 case["bind"] = bind[1]
+            if sdef is not None:
+                case["own"], case["target"], case["surfaces"] = matrix(main), target, bind[2]
             if largest and len(json.dumps(case)) > largest:
                 continue
             out.append(case)
             used.add(name)
+            if sdef is not None:
+                used |= {target["bind"]["mesh"], target["now"]["mesh"]}
     used |= {o["mesh"] for o in objects.values() if o["mesh"]}
     main.modifiers.clear()
     doc = {

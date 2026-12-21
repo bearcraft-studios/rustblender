@@ -24,8 +24,11 @@ use blenkernel::attribute_storage::AttrDomain;
 use blenlib::math_matrix::Float4x4;
 use bmesh::MeshData;
 use common::{Diff, Report, compare_mesh, fixture, floats, groups, ints, load_mesh};
+use modifiers::mod_surfacedeform::{SDefVert, SurfaceBound};
+use modifiers::modifier::{Bound, ModifierCaches};
 use modifiers::{Modifier, ModifierEvalContext, Object, PosedArmature, mesh_calc_modifiers};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -147,18 +150,96 @@ fn reorder_like(ours: &MeshData, theirs: &Value) -> Option<MeshData> {
     Some(out)
 }
 
+/// Binds the Surface Deform modifiers of a case as the operator does it, and compares what each vertex is bound to
+/// with Blender's, or why it failed. The binds by the number the settings have for them: ours, which then deform the mesh.
+/// And what the modifiers keep: one that couldn't be bound says so once, until its settings are copied again.
+fn surface_binds(
+    d: &mut Diff,
+    case: &Value,
+    mesh: &MeshData,
+    object: &Object,
+    objects: &HashMap<dna::Ptr, Object>,
+) -> (HashMap<dna::Ptr, Arc<[SDefVert]>>, ModifierCaches) {
+    let mut binds = HashMap::new();
+    let mut caches = ModifierCaches::default();
+    for surface in case["surfaces"].as_array().into_iter().flatten() {
+        let of = |md: &Value| Modifier::from_bytes(md[0].as_i64().unwrap() as i32, &bytes(&md[1])).unwrap();
+        let mut stack: Vec<Modifier> = surface["md"].as_array().unwrap().iter().map(of).collect();
+        if let Some(Modifier::SurfaceDeform(md)) = stack.last_mut().filter(|_| case["target"].is_object()) {
+            md.flags |= modifiers::dna_modifier_types::MOD_SDEF_BIND;
+        }
+        let mut ctx = ModifierEvalContext::new(object, objects);
+        ctx.surface_binds.clone_from(&binds);
+        let (_, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
+        d.checks += 1;
+        let error = errors.last().and_then(Option::as_deref);
+        if surface["error"].as_str() != error {
+            d.wrong.push(format!("error {error:?} at the bind instead of {}", surface["error"]));
+        }
+        caches = ctx.caches.take();
+        let bound = match ctx.take_bound().pop() {
+            Some((_, Bound::Surface(bound))) => bound,
+            _ => SurfaceBound::default(),
+        };
+        let theirs = &surface["bind"];
+        d.checks += 1;
+        if theirs.is_null() != bound.verts.is_none() {
+            d.wrong.push(format!("bound {}, Blender {}", bound.verts.is_some(), !theirs.is_null()));
+        }
+        let Some(verts) = bound.verts.filter(|_| !theirs.is_null()) else { continue };
+        d.floats("bind matrix", bound.mat.unwrap_or_default().as_flattened(), &floats(&theirs["mat"]));
+        let counts = bound.counts.unwrap_or_default();
+        let counts = [counts.mesh_verts_num, counts.bind_verts_num, counts.target_verts_num, counts.target_polys_num];
+        d.equal("bind counts", &counts.map(|n| n as i32), &ints(&theirs["counts"]));
+        // The vertices, their modes and corners; the influences, distances and weights.
+        let (mut whole, mut numbers) = (Vec::new(), Vec::new());
+        for v in verts.iter() {
+            whole.extend([v.vertex_idx as i32, v.binds.len() as i32]);
+            for b in &v.binds {
+                whole.extend([b.mode, b.vert_inds.len() as i32]);
+                whole.extend(b.vert_inds.iter().map(|&v| v as i32));
+                numbers.extend([b.normal_dist, b.influence]);
+                numbers.extend(&b.vert_weights);
+            }
+        }
+        let (mut their_whole, mut their_numbers) = (Vec::new(), Vec::new());
+        for v in theirs["verts"].as_array().unwrap() {
+            let places = v[1].as_array().unwrap();
+            their_whole.extend([v[0].as_i64().unwrap() as i32, places.len() as i32]);
+            for b in places {
+                let inds = ints(&b[2]);
+                their_whole.extend([b[0].as_i64().unwrap() as i32, inds.len() as i32]);
+                their_whole.extend(inds);
+                their_numbers.extend(floats(&b[1]));
+            }
+        }
+        d.equal("bind places", &whole, &their_whole);
+        d.floats("bind weights", &numbers, &their_numbers);
+        binds.insert(dna::Ptr(surface["number"].as_u64().unwrap()), verts);
+    }
+    (binds, caches)
+}
+
 /// `None` if one of the modifiers isn't ported.
 fn run(
     case: &Value,
     mesh: &MeshData,
     object: &Object,
-    objects: &HashMap<dna::Ptr, Object>,
+    // As they are when modifiers are bound, and when the stack is evaluated.
+    objects: (&HashMap<dna::Ptr, Object>, &HashMap<dna::Ptr, Object>),
     collections: &HashMap<dna::Ptr, Vec<dna::Ptr>>,
     ids: &BTreeMap<String, u32>,
 ) -> Option<Diff> {
     let of = |md: &Value| Modifier::from_bytes(md[0].as_i64().unwrap() as i32, &bytes(&md[1]));
     let stack: Vec<Modifier> = case["md"].as_array().unwrap().iter().map(of).collect::<Option<_>>()?;
-    let mut ctx = ModifierEvalContext::new(object, objects);
+    let mut d = Diff::default();
+    let (binds, caches) = surface_binds(&mut d, case, mesh, object, objects.0);
+    let mut ctx = ModifierEvalContext::new(object, objects.1);
+    ctx.surface_binds = binds;
+    // A setting made after the bind copies the modifiers, a target that moves doesn't.
+    if case["args"].get("then").is_none() {
+        ctx.caches = RefCell::new(caches);
+    }
     ctx.collections.clone_from(collections);
     ctx.ctime = case["ctime"].as_f64().unwrap() as f32;
     // The mesh as stored, which Corrective Smooth takes as its rest shape, and the points it was bound to.
@@ -176,7 +257,6 @@ fn run(
         let _ = mesh_calc_modifiers(&before, &ctx, mesh.clone());
     }
     let (ours, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
-    let mut d = Diff::default();
     for (want, ours) in case.get("errors").and_then(Value::as_array).into_iter().flatten().zip(&errors) {
         d.checks += 1;
         if want.as_str() != ours.as_deref() {
@@ -271,9 +351,21 @@ pub fn modifiers_as_blender(pose_rig: Option<PoseRig<'_>>) {
         }
         let input = case["in"].as_str().unwrap();
         // The object has the materials of the mesh it is given.
-        let object = Object { materials: meshes[input].materials.clone(), ..object.clone() };
+        let mut object = Object { materials: meshes[input].materials.clone(), ..object.clone() };
+        // Surface Deform's target, before and after the bind.
+        let target = case.get("target").map(|target| {
+            object.object_to_world = matrix(&case["own"]);
+            ["bind", "now"].map(|when| {
+                let mut objects = objects.clone();
+                let mesh = Some(meshes[target[when]["mesh"].as_str().unwrap()].clone());
+                let ob = Object { object_to_world: matrix(&target[when]["mat"]), mesh, ..Object::default() };
+                objects.insert(dna::Ptr(300), ob);
+                objects
+            })
+        });
+        let both = target.as_ref().map_or((&objects, &objects), |[bind, now]| (bind, now));
         let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run(case, &meshes[input], &object, &objects, &collections, &ids)
+            run(case, &meshes[input], &object, both, &collections, &ids)
         }));
         report.add(op, &format!("case {n} on {input}"), &case["args"], got);
     }

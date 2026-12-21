@@ -14,6 +14,7 @@
 #![allow(non_upper_case_globals)]
 
 pub mod attribute_math;
+pub mod bvh;
 pub mod deform;
 pub mod dna_modifier_types;
 pub mod mesh_boolean;
@@ -40,6 +41,7 @@ pub mod mod_simpledeform;
 pub mod mod_smooth;
 pub mod mod_solidify;
 pub mod mod_subsurf;
+pub mod mod_surfacedeform;
 pub mod mod_triangulate;
 pub mod mod_uvproject;
 pub mod mod_uvwarp;
