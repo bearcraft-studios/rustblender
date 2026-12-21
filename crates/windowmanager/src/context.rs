@@ -183,6 +183,8 @@ pub struct Context {
     pub window: Option<WindowId>,
     pub area: Option<AreaRef>,
     pub region: Option<RegionId>,
+    /// `wmWindowManagerRuntime::timers`.
+    pub timers: crate::timer::Timers,
 }
 
 impl Context {
@@ -199,6 +201,7 @@ impl Context {
             window: None,
             area: None,
             region: None,
+            timers: crate::timer::Timers::default(),
         }
     }
 

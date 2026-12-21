@@ -54,6 +54,8 @@ pub struct Event {
     pub prev_press_xy: [i32; 2],
     pub prev_press_modifier: u8,
     pub prev_press_keymodifier: EventType,
+    /// The timer a TIMER event comes from (`custom == EVT_DATA_TIMER`, `customdata`).
+    pub timer: Option<crate::timer::TimerId>,
 }
 
 /// What a window keeps between events (`wmWindow::eventstate` and the queue's flags).

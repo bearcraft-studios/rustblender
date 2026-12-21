@@ -23,7 +23,6 @@
 //!   mouse position, orbiting about the last centre when nothing is selected;
 //! - camera views (the camera frame's pan and zoom, camera lock, `RV3D_FLIP_X`), quad view sync,
 //!   the offset lock (`ofs_lock`);
-//! - the "Continue" zoom style (it runs on a timer);
 //! - auto-keying of a locked camera (`ED_view3d_camera_lock_autokey`).
 
 use super::view3d_navigate::{
@@ -32,6 +31,7 @@ use super::view3d_navigate::{
     View3dContext, dist_soft_min, lock_flags, orbit_apply_dyn_ofs, orbit_center, quat_from_axis_view,
     quat_to_axis_view, view_is_axis,
 };
+use super::view3d_navigate_smoothview::smooth_view_force_finish;
 use blenlib::Float3;
 use blenlib::eigen_inverse::invert_m4;
 use blenlib::math_rotation::{
@@ -45,6 +45,7 @@ use windowmanager::event_types::{
     EVT_ESCKEY, EVT_MODAL_MAP, EventType, KM_PRESS, KM_RELEASE, MOUSEMOVE, MOUSEPAN, MOUSEROTATE, MOUSEZOOM, TIMER,
 };
 use windowmanager::operator::status;
+use windowmanager::timer::TimerId;
 
 /// The modal key maps' values (`VIEW_MODAL_*`, `VIEWROT_MODAL_*`).
 pub const VIEW_MODAL_CANCEL: i16 = 0;
@@ -156,6 +157,10 @@ pub struct ViewOpsData {
     pub viewops_flag: u8,
     /// The operator's "use_cursor_init", kept when it switches to another navigation.
     use_cursor_init: bool,
+    /// The "Continue" zoom's timer (`ViewOpsData::timer`) and when it last applied
+    /// (`prev.time`).
+    timer: Option<TimerId>,
+    prev_time: f64,
 }
 
 /// `viewops_flag_from_prefs`.
@@ -317,6 +322,8 @@ impl ViewOpsData {
             dyn_ofs: [0.0; 3],
             viewops_flag: flag,
             use_cursor_init,
+            timer: None,
+            prev_time: 0.0,
         };
         if let Some(p) = pivot {
             vod.dyn_ofs = p.map(|x| -x);
@@ -358,6 +365,9 @@ impl ViewOpsData {
     pub fn end_navigation<C: View3dContext>(&self, ctx: &mut C) {
         if let Some(v) = ctx.view3d() {
             v.rv3d.rflag &= !RV3D_NAVIGATING;
+        }
+        if let Some(t) = self.timer {
+            ctx.timer_remove(t);
         }
         ctx.tag_redraw();
     }
@@ -420,8 +430,11 @@ pub fn navigate_event(vod: &mut ViewOpsData, rv3d: &mut RegionView3D, e: &Event)
             _ => {}
         }
     } else {
-        // Timers are only the "Continue" zoom's, which isn't ported.
-        if e.kind == MOUSEMOVE || e.kind == TIMER {
+        // The "Continue" zoom's timer.
+        if e.kind == TIMER && e.timer.is_some() && e.timer == vod.timer {
+            return OpEvent::Apply;
+        }
+        if e.kind == MOUSEMOVE {
             return OpEvent::Apply;
         }
         if e.kind == vod.init.event_type && e.val == KM_RELEASE {
@@ -615,7 +628,7 @@ fn viewzoom_scale_value(
         let len_old = 5.0 * scale + len(xy_init) / scale;
         val_orig * (len_old / len_new.max(1.0)) / val
     } else {
-        // `USER_ZOOM_DOLLY` (the "Continue" style is answered before this).
+        // `USER_ZOOM_DOLLY` (the "Continue" style is answered by the caller).
         let (mut len_new, mut len_old) = (5.0 * scale, 5.0 * scale);
         if uiflag & USER_ZOOM_HORIZ != 0 {
             len_new += (winrct[1] - xy_curr[0]) as f32 / scale;
@@ -632,15 +645,20 @@ fn viewzoom_scale_value(
 }
 
 /// `viewzoom_apply` (`viewzoom_apply_3d`): the distance scaled by how far the pointer moved.
-pub fn viewzoom_apply<C: View3dContext>(ctx: &mut C, vod: &ViewOpsData, xy: [i32; 2], viewzoom: u8, zoom_invert: bool) {
+pub fn viewzoom_apply<C: View3dContext>(
+    ctx: &mut C,
+    vod: &mut ViewOpsData,
+    xy: [i32; 2],
+    viewzoom: u8,
+    zoom_invert: bool,
+) {
+    let now = ctx.time_now();
     let user = ctx.userdef();
     let uiflag = user.uiflag;
     let scale = if user.scale_factor > 0.0 { user.scale_factor } else { 1.0 };
     let zoom_to_pos = vod.viewops_flag & ZOOM_TO_MOUSE != 0;
     let mut missing = Vec::new();
-    if viewzoom == USER_ZOOM_CONTINUE {
-        missing.push("the Continue zoom style (its timer)");
-    } else if let Some(v) = ctx.view3d() {
+    if let Some(v) = ctx.view3d() {
         let range = (dist_soft_min(&v, false), v.clip_end * 10.0);
         let (winrct, rv3d) = (v.winrct, v.rv3d);
         if rv3d.persp == RV3D_CAMOB && !(rv3d.is_persp != 0 && v.has_camera && v.lock_camera) {
@@ -649,17 +667,20 @@ pub fn viewzoom_apply<C: View3dContext>(ctx: &mut C, vod: &ViewOpsData, xy: [i32
             let o = vod.init.event_xy_offset;
             let curr = [xy[0] + o[0], xy[1] + o[1]];
             let init = [vod.init.event_xy[0] + o[0], vod.init.event_xy[1] + o[1]];
-            let mut zfac = viewzoom_scale_value(
-                winrct,
-                viewzoom,
-                uiflag,
-                scale,
-                zoom_invert,
-                curr,
-                init,
-                rv3d.dist,
-                vod.init.dist,
-            );
+            let mut zfac = if viewzoom == USER_ZOOM_CONTINUE {
+                // Zooms on while the pointer is away from where it began, faster the farther.
+                let time_step = (now - vod.prev_time) as f32;
+                let mut fac =
+                    if uiflag & USER_ZOOM_HORIZ != 0 { (init[0] - curr[0]) as f32 } else { (init[1] - curr[1]) as f32 };
+                fac /= scale;
+                if zoom_invert {
+                    fac = -fac;
+                }
+                vod.prev_time = now;
+                1.0 + (fac / 20.0) * time_step
+            } else {
+                viewzoom_scale_value(winrct, viewzoom, uiflag, scale, zoom_invert, curr, init, rv3d.dist, vod.init.dist)
+            };
             if zfac != 1.0 {
                 zfac = zfac.clamp(range.0 / rv3d.dist, range.1 / rv3d.dist);
                 if zoom_to_pos {
@@ -760,6 +781,14 @@ fn init_fn<C: View3dContext>(ctx: &mut C, vod: &mut ViewOpsData, e: &Event) -> i
             viewzoom_apply(ctx, vod, e.prev_xy, 2, invert);
             status::FINISHED
         }
+        NavType::Zoom => {
+            if ctx.userdef().viewzoom == USER_ZOOM_CONTINUE {
+                // Needs a timer to go on redrawing.
+                vod.timer = ctx.timer_add(TIMER, 0.01);
+                vod.prev_time = ctx.time_now();
+            }
+            status::RUNNING_MODAL
+        }
         _ => status::RUNNING_MODAL,
     }
 }
@@ -776,6 +805,7 @@ pub fn navigate_invoke<C: View3dContext>(
     let Some(mut vod) = ViewOpsData::init_navigation(ctx, Some(e), nav_type, use_cursor_init) else {
         return (status::CANCELLED, None);
     };
+    smooth_view_force_finish(ctx);
     if nav_type == NavType::Dolly {
         // `viewdolly_invoke`: dolly works in perspective.
         let uiflag = ctx.userdef().uiflag;
@@ -835,6 +865,7 @@ pub fn navigate_modal<C: View3dContext>(ctx: &mut C, vod: &mut ViewOpsData, e: &
         let Some(mut new) = ViewOpsData::init_navigation(ctx, Some(e), vod.nav_type, use_cursor_init) else {
             return status::CANCELLED;
         };
+        smooth_view_force_finish(ctx);
         let ret = init_fn(ctx, &mut new, e);
         *vod = new;
         if ret != status::RUNNING_MODAL {

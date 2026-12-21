@@ -12,22 +12,24 @@
 //! view3d_navigate_view_orbit.cc, view3d_navigate_view_roll.cc (exec),
 //! view3d_navigate_view_zoom.cc (exec), view3d_navigate_view_dolly.cc (exec),
 //! view3d_navigate_view_all.cc, view3d_navigate_view_center_cursor.cc, view3d_edit.cc
-//! (`viewpersportho_exec`), view3d_navigate_smoothview.cc (`ED_view3d_smooth_view_ex` when it
-//! applies at once) and view3d_utils.cc (axis quaternions, distances) (v5.3.1).
+//! (`viewpersportho_exec`) and view3d_utils.cc (axis quaternions, distances) (v5.3.1). The views
+//! change through smooth view ([`super::view3d_navigate_smoothview`]).
 //!
 //! Waiting for other parts, each logged "not ported: <name>" through the context:
-//! - animated smooth view (`smooth_viewtx` > 0 applies at once, as with the preference at 0);
 //! - camera views (`RV3D_CAMOB` with a camera, camera lock), quad view sync (`RV3D_BOXVIEW`);
 //! - "Align Active" takes the active object's rotation from the context
 //!   ([`View3dContext::active_rotation`]) until transform orientations are ported;
 //! - the bounds of objects (`BKE_object_minmax`) come from the context.
 
+use super::view3d_navigate_smoothview::{SmoothParams, SmoothView3DStore, smooth_view_ex, smooth_view_force_finish};
 use blenlib::Float3;
 use blenlib::math_rotation::{
     Quat, angle_signed_qtqt, axis_angle_normalized_to_quat, axis_angle_to_quat, conjugate_qt, focallength_to_fov,
     mul_qt, mul_qt_v3, normalize_qt,
 };
 use dna::{RegionView3D, UserDef};
+use windowmanager::event_types::EventType;
+use windowmanager::timer::TimerId;
 
 pub const RV3D_ORTHO: u8 = 0;
 pub const RV3D_PERSP: u8 = 1;
@@ -196,8 +198,11 @@ fn normalize_v3(v: Float3) -> Float3 {
 /// The 3D view an operator works in: the editor's settings it reads and its main region.
 pub struct View3dRefs<'a> {
     pub rv3d: &'a mut RegionView3D,
-    /// `View3D.lens`, `clip_start`, `clip_end`, `grid`.
-    pub lens: f32,
+    /// `RegionView3D::sms` and `smooth_timer`: a smooth view that runs.
+    pub sms: &'a mut Option<Box<SmoothView3DStore>>,
+    pub smooth_timer: &'a mut Option<TimerId>,
+    /// `View3D.lens` (smooth view animates it), `clip_start`, `clip_end`, `grid`.
+    pub lens: &'a mut f32,
     pub clip_start: f32,
     pub clip_end: f32,
     pub grid: f32,
@@ -241,15 +246,13 @@ pub trait View3dContext {
     fn nav_state(&mut self) -> &mut NavState;
     fn tag_redraw(&mut self);
     fn not_ported(&mut self, what: &str);
-}
-
-/// `V3D_SmoothParams`, for what applies at once.
-#[derive(Default)]
-struct SmoothParams {
-    ofs: Option<Float3>,
-    quat: Option<Quat>,
-    dist: Option<f32>,
-    dyn_ofs: Option<Float3>,
+    /// `WM_event_timer_add` for the context's window (`None` without a window),
+    /// `WM_event_timer_remove`, and a running timer's `time_duration`.
+    fn timer_add(&mut self, event_type: EventType, time_step: f64) -> Option<TimerId>;
+    fn timer_remove(&mut self, timer: TimerId);
+    fn timer_duration(&self, timer: TimerId) -> Option<f64>;
+    /// `BLI_time_now_seconds`, on the timers' clock.
+    fn time_now(&self) -> f64;
 }
 
 /// `view3d_orbit_apply_dyn_ofs`: the offset that keeps `dyn_ofs` in place as the view turns.
@@ -259,33 +262,6 @@ pub fn orbit_apply_dyn_ofs(ofs_old: Float3, viewquat_old: Quat, viewquat_new: Qu
     let d = [ofs_old[0] - dyn_ofs[0], ofs_old[1] - dyn_ofs[1], ofs_old[2] - dyn_ofs[2]];
     let r = mul_qt_v3(q, d);
     [r[0] + dyn_ofs[0], r[1] + dyn_ofs[1], r[2] + dyn_ofs[2]]
-}
-
-/// `ED_view3d_smooth_view` with the view applied at once.
-fn smooth_view<C: View3dContext>(ctx: &mut C, sview: &SmoothParams) {
-    let smooth = ctx.userdef().smooth_viewtx;
-    if smooth > 0 {
-        ctx.not_ported("smooth view (animated view changes)");
-    }
-    let Some(v) = ctx.view3d() else { return };
-    let rv3d = v.rv3d;
-    let mut ofs = sview.ofs.unwrap_or(rv3d.ofs);
-    let quat = sview.quat.unwrap_or(rv3d.viewquat);
-    let dist = sview.dist.unwrap_or(rv3d.dist);
-    if let Some(dyn_ofs) = sview.dyn_ofs {
-        ofs = orbit_apply_dyn_ofs(rv3d.ofs, rv3d.viewquat, quat, dyn_ofs);
-    }
-    if dist == rv3d.dist && ofs == rv3d.ofs && quat == rv3d.viewquat {
-        return;
-    }
-    let boxview = lock_flags(rv3d) & RV3D_BOXVIEW != 0;
-    rv3d.ofs = ofs;
-    rv3d.viewquat = quat;
-    rv3d.dist = dist;
-    if boxview {
-        ctx.not_ported("quad view sync (view3d_boxview_copy)");
-    }
-    ctx.tag_redraw();
 }
 
 /// `view3d_orbit_calc_center` when "Orbit Around Selection" is on: the selection's middle.
@@ -298,7 +274,16 @@ pub(crate) fn orbit_center<C: View3dContext>(ctx: &mut C) -> Option<Float3> {
 }
 
 /// `axis_set_view`.
-fn axis_set_view<C: View3dContext>(ctx: &mut C, quat: Quat, view: u8, roll: u8, perspo: u8, align: Option<Quat>) {
+#[allow(clippy::too_many_arguments)]
+fn axis_set_view<C: View3dContext>(
+    ctx: &mut C,
+    quat: Quat,
+    view: u8,
+    roll: u8,
+    perspo: u8,
+    align: Option<Quat>,
+    smooth_viewtx: i32,
+) {
     let autopersp = ctx.userdef().uiflag & USER_AUTOPERSP != 0;
     let Some(v) = ctx.view3d() else { return };
     let rv3d = v.rv3d;
@@ -329,11 +314,18 @@ fn axis_set_view<C: View3dContext>(ctx: &mut C, quat: Quat, view: u8, roll: u8, 
         ctx.not_ported("camera views (axis_set_view to or from a camera)");
     }
     let dyn_ofs = orbit_center(ctx).map(|c| c.map(|x| -x));
-    smooth_view(ctx, &SmoothParams { quat: Some(quat), dyn_ofs, ..SmoothParams::default() });
+    smooth_view_ex(ctx, smooth_viewtx, &SmoothParams { quat: Some(quat), dyn_ofs, ..SmoothParams::default() });
 }
 
 /// `view_axis_exec` (VIEW3D_OT_view_axis): `view` is the "type" (`RV3D_VIEW_*`).
-pub fn view_axis_exec<C: View3dContext>(ctx: &mut C, view: u8, align_active: bool, relative: bool) -> bool {
+pub fn view_axis_exec<C: View3dContext>(
+    ctx: &mut C,
+    view: u8,
+    align_active: bool,
+    relative: bool,
+    smooth_viewtx: i32,
+) -> bool {
+    smooth_view_force_finish(ctx);
     let align = if align_active {
         ctx.active_rotation().map(|m| conjugate_qt(blenlib::math_rotation::mat3_to_quat(&blenlib::Float3x3(m))))
     } else {
@@ -376,7 +368,7 @@ pub fn view_axis_exec<C: View3dContext>(ctx: &mut C, view: u8, align_active: boo
     }
     let nextperspo = if rv3d.persp == RV3D_CAMOB { rv3d.lpersp } else { perspo };
     let Some(quat) = quat_from_axis_view(viewnum, roll) else { return false };
-    axis_set_view(ctx, quat, viewnum, roll, nextperspo, align);
+    axis_set_view(ctx, quat, viewnum, roll, nextperspo, align, smooth_viewtx);
     if let Some(v) = ctx.view3d() {
         let persp = v.rv3d.persp;
         ctx.nav_state().view_axis_perspo = persp;
@@ -386,8 +378,9 @@ pub fn view_axis_exec<C: View3dContext>(ctx: &mut C, view: u8, align_active: boo
 
 /// `vieworbit_exec` (VIEW3D_OT_view_orbit): `angle` when the property is set, else the
 /// preference's step.
-pub fn view_orbit_exec<C: View3dContext>(ctx: &mut C, orbitdir: i32, angle: Option<f32>) -> bool {
+pub fn view_orbit_exec<C: View3dContext>(ctx: &mut C, orbitdir: i32, angle: Option<f32>, smooth_viewtx: i32) -> bool {
     let mut angle = angle.unwrap_or_else(|| ctx.userdef().pad_rot_angle.to_radians());
+    smooth_view_force_finish(ctx);
     let dyn_ofs = orbit_center(ctx).map(|c| c.map(|x| -x));
     let Some(v) = ctx.view3d() else { return false };
     let rv3d = v.rv3d;
@@ -421,7 +414,7 @@ pub fn view_orbit_exec<C: View3dContext>(ctx: &mut C, orbitdir: i32, angle: Opti
         rv3d.view = RV3D_VIEW_USER;
     }
     rv3d.rflag |= RV3D_NAVIGATING;
-    smooth_view(ctx, &SmoothParams { quat: Some(quat_new), dyn_ofs, ..SmoothParams::default() });
+    smooth_view_ex(ctx, smooth_viewtx, &SmoothParams { quat: Some(quat_new), dyn_ofs, ..SmoothParams::default() });
     if let Some(v) = ctx.view3d() {
         v.rv3d.rflag &= !RV3D_NAVIGATING;
     }
@@ -430,7 +423,8 @@ pub fn view_orbit_exec<C: View3dContext>(ctx: &mut C, orbitdir: i32, angle: Opti
 
 /// `viewroll_exec` (VIEW3D_OT_view_roll): `kind` 0 rolls by `angle`, else by the preference's
 /// step to the left or right.
-pub fn view_roll_exec<C: View3dContext>(ctx: &mut C, kind: i32, angle: f32) -> bool {
+pub fn view_roll_exec<C: View3dContext>(ctx: &mut C, kind: i32, angle: f32, smooth_viewtx: i32) -> bool {
+    smooth_view_force_finish(ctx);
     let mut angle = if kind == 0 { angle } else { ctx.userdef().pad_rot_angle.to_radians() };
     let dyn_ofs = orbit_center(ctx).map(|c| c.map(|x| -x));
     let Some(v) = ctx.view3d() else { return false };
@@ -453,12 +447,13 @@ pub fn view_roll_exec<C: View3dContext>(ctx: &mut C, kind: i32, angle: f32) -> b
     } else {
         rv3d.view = RV3D_VIEW_USER;
     }
-    smooth_view(ctx, &SmoothParams { quat: Some(quat), dyn_ofs, ..SmoothParams::default() });
+    smooth_view_ex(ctx, smooth_viewtx, &SmoothParams { quat: Some(quat), dyn_ofs, ..SmoothParams::default() });
     true
 }
 
 /// `viewpersportho_exec` (VIEW3D_OT_view_persportho).
 pub fn view_persportho_exec<C: View3dContext>(ctx: &mut C) -> bool {
+    smooth_view_force_finish(ctx);
     let Some(v) = ctx.view3d() else { return false };
     let rv3d = v.rv3d;
     if lock_flags(rv3d) & RV3D_LOCK_ANY_TRANSFORM == 0 {
@@ -470,9 +465,10 @@ pub fn view_persportho_exec<C: View3dContext>(ctx: &mut C) -> bool {
 }
 
 /// `viewcenter_cursor_exec` (VIEW3D_OT_view_center_cursor).
-pub fn view_center_cursor_exec<C: View3dContext>(ctx: &mut C) -> bool {
+pub fn view_center_cursor_exec<C: View3dContext>(ctx: &mut C, smooth_viewtx: i32) -> bool {
     let ofs = ctx.cursor_location().map(|x| -x);
-    smooth_view(ctx, &SmoothParams { ofs: Some(ofs), ..SmoothParams::default() });
+    smooth_view_force_finish(ctx);
+    smooth_view_ex(ctx, smooth_viewtx, &SmoothParams { ofs: Some(ofs), ..SmoothParams::default() });
     true
 }
 
@@ -484,9 +480,9 @@ pub(crate) fn dist_soft_min(v: &View3dRefs<'_>, use_persp_range: bool) -> f32 {
 /// `ED_view3d_radius_to_dist` outside camera views, with the region's aspect.
 fn radius_to_dist(v: &View3dRefs<'_>, persp: u8, radius: f32) -> f32 {
     let mut dist = if persp == RV3D_ORTHO {
-        radius / (DEFAULT_SENSOR_WIDTH / v.lens)
+        radius / (DEFAULT_SENSOR_WIDTH / *v.lens)
     } else {
-        let angle = focallength_to_fov(v.lens, DEFAULT_SENSOR_WIDTH);
+        let angle = focallength_to_fov(*v.lens, DEFAULT_SENSOR_WIDTH);
         let angle = ((angle / 2.0).tan() * CAMERA_PARAM_ZOOM_INIT_PERSP).atan() * 2.0;
         radius * (1.0 / (angle / 2.0).tan())
     };
@@ -501,7 +497,8 @@ fn radius_to_dist(v: &View3dRefs<'_>, persp: u8, radius: f32) -> f32 {
 }
 
 /// `view3d_from_minmax`.
-fn from_minmax<C: View3dContext>(ctx: &mut C, min: Float3, max: Float3, mut do_zoom: bool) {
+fn from_minmax<C: View3dContext>(ctx: &mut C, min: Float3, max: Float3, mut do_zoom: bool, smooth_viewtx: i32) {
+    smooth_view_force_finish(ctx);
     let Some(v) = ctx.view3d() else { return };
     let size = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]);
     let mut dist_new = None;
@@ -528,11 +525,11 @@ fn from_minmax<C: View3dContext>(ctx: &mut C, min: Float3, max: Float3, mut do_z
         }
     }
     let ofs = [-(min[0] + max[0]) * 0.5, -(min[1] + max[1]) * 0.5, -(min[2] + max[2]) * 0.5];
-    smooth_view(ctx, &SmoothParams { ofs: Some(ofs), dist: dist_new, ..SmoothParams::default() });
+    smooth_view_ex(ctx, smooth_viewtx, &SmoothParams { ofs: Some(ofs), dist: dist_new, ..SmoothParams::default() });
 }
 
 /// `view3d_all_exec` (VIEW3D_OT_view_all) for the region the operator runs in.
-pub fn view_all_exec<C: View3dContext>(ctx: &mut C, center: bool, use_all_regions: bool) -> bool {
+pub fn view_all_exec<C: View3dContext>(ctx: &mut C, center: bool, use_all_regions: bool, smooth_viewtx: i32) -> bool {
     if use_all_regions {
         ctx.not_ported("view_all use_all_regions (view3d_from_minmax_multi)");
     }
@@ -548,17 +545,17 @@ pub fn view_all_exec<C: View3dContext>(ctx: &mut C, center: bool, use_all_region
         min = min.map(|x| x.min(0.0));
         max = max.map(|x| x.max(0.0));
     }
-    from_minmax(ctx, min, max, true);
+    from_minmax(ctx, min, max, true, smooth_viewtx);
     true
 }
 
 /// `viewselected_exec` (VIEW3D_OT_view_selected), object mode.
-pub fn view_selected_exec<C: View3dContext>(ctx: &mut C, use_all_regions: bool) -> bool {
+pub fn view_selected_exec<C: View3dContext>(ctx: &mut C, use_all_regions: bool, smooth_viewtx: i32) -> bool {
     if use_all_regions {
         ctx.not_ported("view_selected use_all_regions (view3d_from_minmax_multi)");
     }
     if let Some((min, max)) = ctx.minmax_selected() {
-        from_minmax(ctx, min, max, true);
+        from_minmax(ctx, min, max, true, smooth_viewtx);
     }
     true
 }
@@ -628,13 +625,19 @@ mod tests {
         winy: i32,
         lens: f32,
         missing: Vec<String>,
+        sms: Option<Box<SmoothView3DStore>>,
+        smooth_timer: Option<TimerId>,
+        timers: windowmanager::timer::Timers,
+        now: f64,
     }
 
     impl View3dContext for Ctx {
         fn view3d(&mut self) -> Option<View3dRefs<'_>> {
             Some(View3dRefs {
                 rv3d: &mut self.rv3d,
-                lens: self.lens,
+                sms: &mut self.sms,
+                smooth_timer: &mut self.smooth_timer,
+                lens: &mut self.lens,
                 clip_start: 0.01,
                 clip_end: 1000.0,
                 grid: 1.0,
@@ -669,6 +672,18 @@ mod tests {
         }
         fn tag_redraw(&mut self) {}
         fn not_ported(&mut self, _: &str) {}
+        fn timer_add(&mut self, event_type: EventType, time_step: f64) -> Option<TimerId> {
+            Some(self.timers.add(None, event_type, time_step, self.now))
+        }
+        fn timer_remove(&mut self, timer: TimerId) {
+            self.timers.remove(timer);
+        }
+        fn timer_duration(&self, timer: TimerId) -> Option<f64> {
+            self.timers.get(timer).map(|t| t.time_duration)
+        }
+        fn time_now(&self) -> f64 {
+            self.now
+        }
     }
 
     fn fixture() -> serde_json::Value {
@@ -713,27 +728,31 @@ mod tests {
             winy: region[1] as i32,
             lens: views["lens"].as_f64().unwrap() as f32,
             missing: Vec::new(),
+            sms: None,
+            smooth_timer: None,
+            timers: Default::default(),
+            now: 0.0,
         };
         // The referee turns smooth view off.
         ctx.user.smooth_viewtx = 0;
         let calls: &[(&str, &Call)] = &[
-            ("view_axis FRONT", &|c| view_axis_exec(c, RV3D_VIEW_FRONT, false, false)),
-            ("view_axis BACK", &|c| view_axis_exec(c, RV3D_VIEW_BACK, false, false)),
-            ("view_axis RIGHT", &|c| view_axis_exec(c, RV3D_VIEW_RIGHT, false, false)),
-            ("view_axis LEFT", &|c| view_axis_exec(c, RV3D_VIEW_LEFT, false, false)),
-            ("view_axis TOP", &|c| view_axis_exec(c, RV3D_VIEW_TOP, false, false)),
-            ("view_axis BOTTOM", &|c| view_axis_exec(c, RV3D_VIEW_BOTTOM, false, false)),
-            ("view_axis TOP align_active", &|c| view_axis_exec(c, RV3D_VIEW_TOP, true, false)),
-            ("view_orbit ORBITDOWN", &|c| view_orbit_exec(c, V3D_VIEW_STEPDOWN, None)),
-            ("view_orbit ORBITUP", &|c| view_orbit_exec(c, V3D_VIEW_STEPUP, None)),
-            ("view_orbit ORBITLEFT", &|c| view_orbit_exec(c, V3D_VIEW_STEPLEFT, None)),
-            ("view_orbit ORBITRIGHT", &|c| view_orbit_exec(c, V3D_VIEW_STEPRIGHT, None)),
-            ("view_orbit ORBITRIGHT 180", &|c| view_orbit_exec(c, V3D_VIEW_STEPRIGHT, Some(std::f32::consts::PI))),
-            ("view_roll LEFT", &|c| view_roll_exec(c, V3D_VIEW_STEPLEFT, 0.0)),
+            ("view_axis FRONT", &|c| view_axis_exec(c, RV3D_VIEW_FRONT, false, false, 0)),
+            ("view_axis BACK", &|c| view_axis_exec(c, RV3D_VIEW_BACK, false, false, 0)),
+            ("view_axis RIGHT", &|c| view_axis_exec(c, RV3D_VIEW_RIGHT, false, false, 0)),
+            ("view_axis LEFT", &|c| view_axis_exec(c, RV3D_VIEW_LEFT, false, false, 0)),
+            ("view_axis TOP", &|c| view_axis_exec(c, RV3D_VIEW_TOP, false, false, 0)),
+            ("view_axis BOTTOM", &|c| view_axis_exec(c, RV3D_VIEW_BOTTOM, false, false, 0)),
+            ("view_axis TOP align_active", &|c| view_axis_exec(c, RV3D_VIEW_TOP, true, false, 0)),
+            ("view_orbit ORBITDOWN", &|c| view_orbit_exec(c, V3D_VIEW_STEPDOWN, None, 0)),
+            ("view_orbit ORBITUP", &|c| view_orbit_exec(c, V3D_VIEW_STEPUP, None, 0)),
+            ("view_orbit ORBITLEFT", &|c| view_orbit_exec(c, V3D_VIEW_STEPLEFT, None, 0)),
+            ("view_orbit ORBITRIGHT", &|c| view_orbit_exec(c, V3D_VIEW_STEPRIGHT, None, 0)),
+            ("view_orbit ORBITRIGHT 180", &|c| view_orbit_exec(c, V3D_VIEW_STEPRIGHT, Some(std::f32::consts::PI), 0)),
+            ("view_roll LEFT", &|c| view_roll_exec(c, V3D_VIEW_STEPLEFT, 0.0, 0)),
             ("view_persportho", &|c| view_persportho_exec(c)),
-            ("view_selected", &|c| view_selected_exec(c, false)),
-            ("view_all", &|c| view_all_exec(c, false, false)),
-            ("view_all center", &|c| view_all_exec(c, true, false)),
+            ("view_selected", &|c| view_selected_exec(c, false, 0)),
+            ("view_all", &|c| view_all_exec(c, false, false, 0)),
+            ("view_all center", &|c| view_all_exec(c, true, false, 0)),
             ("zoom in", &|c| view_zoom_exec(c, 1, false)),
             ("zoom out", &|c| view_zoom_exec(c, -1, false)),
             ("dolly in", &|c| view_dolly_exec(c, 1, false)),
@@ -782,5 +801,71 @@ mod tests {
             println!("{d}");
         }
         assert!(diffs.is_empty(), "{} of {checks} checks differ", diffs.len());
+    }
+
+    /// Smooth view over its timer: the view starts where it was, follows the eased time, and
+    /// ends where the step goes (Blender's own end state is the one `navigation_matches_blender`
+    /// checks with the animation off).
+    #[test]
+    fn navigation_smooth_view_runs_on_its_timer() {
+        use super::super::view3d_navigate_smoothview::smoothview_invoke;
+        use windowmanager::event::Event;
+        use windowmanager::event_types::TIMER1;
+        use windowmanager::operator::status;
+        let mut rv3d: RegionView3D = bytemuck::Zeroable::zeroed();
+        rv3d.viewquat = [1.0, 0.0, 0.0, 0.0];
+        rv3d.dist = 10.0;
+        rv3d.persp = RV3D_PERSP;
+        rv3d.is_persp = 1;
+        let mut ctx = Ctx {
+            rv3d,
+            user: UserDef::dna_default(),
+            nav: NavState::default(),
+            winx: 400,
+            winy: 300,
+            lens: 50.0,
+            missing: Vec::new(),
+            sms: None,
+            smooth_timer: None,
+            timers: Default::default(),
+            now: 0.0,
+        };
+        ctx.user.uiflag &= !(USER_AUTOPERSP | USER_ORBIT_SELECTION);
+        let start = ctx.rv3d.viewquat;
+        assert!(view_axis_exec(&mut ctx, RV3D_VIEW_FRONT, false, false, 200));
+        let timer = ctx.smooth_timer.unwrap();
+        let sms = **ctx.sms.as_ref().unwrap();
+        assert_eq!(ctx.rv3d.viewquat, start);
+        assert_eq!((ctx.rv3d.view, sms.org_view), (RV3D_VIEW_USER, RV3D_VIEW_FRONT));
+        assert!(ctx.rv3d.rflag & RV3D_NAVIGATING != 0);
+        // A quarter turn takes half of the 200 ms.
+        assert!((sms.time_allowed - 0.1).abs() < 1e-6, "{}", sms.time_allowed);
+        let step = |ctx: &mut Ctx, now: f64, timer: TimerId| {
+            ctx.now = now;
+            ctx.timers.process(now, &mut 0.0);
+            let e = Event { kind: TIMER1, timer: Some(timer), ..Event::default() };
+            smoothview_invoke(ctx, &e)
+        };
+        // Another timer's event isn't this view's.
+        let other = Event { kind: TIMER1, timer: None, ..Event::default() };
+        assert_eq!(smoothview_invoke(&mut ctx, &other), status::PASS_THROUGH);
+        assert_eq!(step(&mut ctx, 0.05, timer), status::FINISHED);
+        let half = blenlib::math_rotation::interp_qt(sms.src.quat, sms.dst.quat, 0.5);
+        assert!(ctx.rv3d.viewquat.iter().zip(half).all(|(a, b)| (a - b).abs() < 1e-6));
+        assert_eq!(step(&mut ctx, 0.2, timer), status::FINISHED);
+        assert_eq!(ctx.rv3d.viewquat, sms.dst.quat);
+        assert_eq!(ctx.rv3d.view, RV3D_VIEW_FRONT);
+        assert!(ctx.sms.is_none() && ctx.smooth_timer.is_none() && ctx.timers.get(timer).is_none());
+        assert_eq!(ctx.rv3d.rflag & RV3D_NAVIGATING, 0);
+        // A step while one runs finishes the first at once and animates from its end.
+        assert!(view_axis_exec(&mut ctx, RV3D_VIEW_TOP, false, false, 200));
+        let first = ctx.smooth_timer.unwrap();
+        let top = ctx.sms.as_ref().unwrap().dst.quat;
+        assert!(view_orbit_exec(&mut ctx, V3D_VIEW_STEPLEFT, None, 200));
+        assert!(ctx.timers.get(first).is_none());
+        assert_eq!(ctx.sms.as_ref().unwrap().src.quat, top);
+        // With the animation off it applies at once and leaves no timer.
+        assert!(view_axis_exec(&mut ctx, RV3D_VIEW_RIGHT, false, false, 0));
+        assert!(ctx.sms.is_none() && ctx.smooth_timer.is_none());
     }
 }

@@ -19,6 +19,7 @@ use windowmanager::event_types::*;
 use windowmanager::handlers::{self as wmh, HandlerContext, KeymapPoll, Target};
 use windowmanager::keymap::{KeyConfig, KeyMap};
 use windowmanager::operator::{Operator, OperatorType, OperatorTypes, PropDef, PropDefault, status};
+use windowmanager::timer::Fired;
 
 /// `HandleButtonState`, for the states that exist so far.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -62,24 +63,84 @@ impl Program {
         let mut events = std::mem::take(&mut self.events);
         let mut e = events.add(&user, kind, val, xy, utf8, time_ms);
         let done = if self.popups.is_empty() {
-            let target = editors::screen::query::event_target(&self.ctx, self.win, e.xy).map(|t| {
-                let spacetype = self.ctx.area(self.win, t.area).map_or(0, |a| a.spacetype);
-                let region = t.region.and_then(|r| {
-                    let regiontype = self.ctx.region(self.win, t.area, r)?.regiontype;
-                    Some((r, editors::screen::handlers::region_handlers(spacetype, regiontype)))
-                });
-                Target { area: t.area, area_handlers: editors::screen::handlers::area_handlers(spacetype), region }
-            });
-            let mut window = std::mem::take(&mut self.window_handlers);
-            let done = wmh::event_do_handlers(self, &mut events, &mut e, target, &mut window);
-            self.window_handlers = window;
-            done
+            self.do_handlers(&mut events, &mut e)
         } else {
             // Menus take every event while they are open (`wm_handler_ui_call` of a menu's block
             // among the window's modal handlers).
             events.handlers_do(&user, &mut e, |e| self.handle(e))
         };
         self.events = events;
+        done
+    }
+
+    /// `wm_window_timers_process` for the window at `now` (seconds on the timers' clock): each
+    /// timer that came due sends its TIMER event (`wm_event_init_from_window`: the window's last
+    /// event state with the timer's kind, `KM_NOTHING`), and what isn't ported says so. Returns
+    /// when the nearest timer comes due, for the loop to wake at.
+    pub fn timers_process(&mut self, now: f64) -> Option<f64> {
+        let fired = self.ctx.timers.process(now, &mut 0.0);
+        for f in fired {
+            match f {
+                Fired::Event { win, event_type, timer } if win == self.win => {
+                    let mut events = std::mem::take(&mut self.events);
+                    let mut e = Event {
+                        kind: event_type,
+                        val: KM_NOTHING,
+                        keymodifier: 0,
+                        flag: 0,
+                        utf8: String::new(),
+                        timer: Some(timer),
+                        ..events.state.clone()
+                    };
+                    // Timers pass through open menus to every area (`wm_event_always_pass`).
+                    if !self.popups.is_empty() {
+                        self.handle(&e);
+                    }
+                    self.do_handlers(&mut events, &mut e);
+                    self.events = events;
+                }
+                Fired::Event { .. } => {}
+                Fired::Jobs(_) => HandlerContext::not_ported(self, "wm_jobs_timer"),
+                Fired::Autosave(_) => HandlerContext::not_ported(self, "wm_autosave_timer"),
+                Fired::Notifier(_) => HandlerContext::not_ported(self, "notifiers from timers (WM_main_add_notifier)"),
+            }
+        }
+        self.ctx.timers.next_due()
+    }
+
+    /// `wm_event_do_handlers` past the menus: the window's modal handlers, the area under the
+    /// pointer (or every area, for events that always pass), the window's handlers.
+    fn do_handlers(&mut self, events: &mut windowmanager::event::EventState, e: &mut Event) -> u8 {
+        let all = wmh::event_always_pass(e);
+        let areas: Vec<(windowmanager::AreaRef, Vec<windowmanager::RegionId>)> = if all {
+            self.ctx
+                .area_refs(self.win)
+                .into_iter()
+                .filter_map(|a| Some((a, self.ctx.area(self.win, a)?.regionbase.ids())))
+                .collect()
+        } else {
+            editors::screen::query::event_target(&self.ctx, self.win, e.xy)
+                .map(|t| (t.area, t.region.into_iter().collect()))
+                .into_iter()
+                .collect()
+        };
+        let targets = areas
+            .into_iter()
+            .map(|(area, ids)| {
+                let spacetype = self.ctx.area(self.win, area).map_or(0, |a| a.spacetype);
+                let regions = ids
+                    .into_iter()
+                    .filter_map(|r| {
+                        let regiontype = self.ctx.region(self.win, area, r)?.regiontype;
+                        Some((r, editors::screen::handlers::region_handlers(spacetype, regiontype)))
+                    })
+                    .collect();
+                Target { area, area_handlers: editors::screen::handlers::area_handlers(spacetype), regions }
+            })
+            .collect();
+        let mut window = std::mem::take(&mut self.window_handlers);
+        let done = wmh::event_do_handlers(self, events, e, targets, &mut window);
+        self.window_handlers = window;
         done
     }
 

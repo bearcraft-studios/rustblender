@@ -20,6 +20,7 @@ pub mod rct;
 pub mod read;
 pub mod screen;
 pub mod space;
+pub mod timer;
 pub mod userdef;
 
 pub use context::{Context, Window, WindowId, WorkSpace};

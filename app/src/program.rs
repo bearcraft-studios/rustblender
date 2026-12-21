@@ -125,6 +125,17 @@ pub struct Program {
     cursor: [f32; 3],
     /// What the 3D view's navigation keeps between calls.
     nav: editors::space_view3d::view3d_navigate::NavState,
+    /// Each 3D view region's running smooth view and its timer (`RegionView3D::sms`,
+    /// `smooth_timer`).
+    smooth: std::collections::HashMap<
+        RegionKey,
+        (
+            Option<Box<editors::space_view3d::view3d_navigate_smoothview::SmoothView3DStore>>,
+            Option<windowmanager::timer::TimerId>,
+        ),
+    >,
+    /// The timers' clock (`BLI_time_now_seconds` counts from here).
+    pub clock: std::time::Instant,
 }
 
 /// What draws a program's window.
@@ -400,6 +411,8 @@ impl Program {
             animation_play: false,
             cursor: [0.0; 3],
             nav: Default::default(),
+            smooth: Default::default(),
+            clock: std::time::Instant::now(),
         })
     }
 

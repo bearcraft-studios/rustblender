@@ -23,7 +23,7 @@ use windowmanager::{AreaRef, read, userdef};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 
@@ -319,6 +319,20 @@ impl Viewer {
         self.window.request_redraw();
     }
 
+    /// `wm_window_timers_process` once a round of the loop (`wm_window_events_process`): the
+    /// timers due send their events, and the loop sleeps until the nearest one, or until the
+    /// system has an event when there are none.
+    fn timers(&mut self, event_loop: &ActiveEventLoop) {
+        let next = self.program.timers_process(self.program.clock.elapsed().as_secs_f64());
+        if self.program.is_tagged() {
+            self.window.request_redraw();
+        }
+        event_loop.set_control_flow(match next {
+            Some(t) => ControlFlow::WaitUntil(self.program.clock + Duration::from_secs_f64(t.max(0.0))),
+            None => ControlFlow::Wait,
+        });
+    }
+
     fn wheel(&mut self, steps: f32) {
         if steps != 0.0 {
             self.send(if steps > 0.0 { WHEELUPMOUSE } else { WHEELDOWNMOUSE }, KM_PRESS, "");
@@ -336,6 +350,12 @@ impl ApplicationHandler for App {
                     event_loop.exit();
                 }
             }
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(v) = self.viewer.as_mut() {
+            v.timers(event_loop);
         }
     }
 

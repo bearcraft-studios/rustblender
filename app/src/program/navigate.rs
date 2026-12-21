@@ -16,11 +16,19 @@ use super::Program;
 use blenlib::Float3;
 use editors::space_view3d::view3d_navigate::{self as nav, NavState, View3dContext, View3dRefs, lock_flags};
 use editors::space_view3d::view3d_navigate_modal::{NavType, ViewOpsData, navigate_invoke, navigate_modal, poll_lock};
+use editors::space_view3d::view3d_navigate_smoothview::smoothview_invoke;
 use windowmanager::event::Event;
+use windowmanager::event_types::EventType;
 use windowmanager::handlers::{self as wmh, HandlerContext};
-use windowmanager::operator::{Operator, OperatorType, OperatorTypes, PropDef, PropDefault, otype_flag, status};
+use windowmanager::operator::{
+    Operator, OperatorType, OperatorTypes, PropDef, PropDefault, op_flag, otype_flag, status,
+};
 use windowmanager::screen::RegionData;
 use windowmanager::space::SpaceData;
+use windowmanager::timer::TimerId;
+
+/// `USER_REDUCE_MOTION` of `UserDef.uiflag`.
+const USER_REDUCE_MOTION: u32 = 1 << 1;
 
 /// `V3D_LOCK_CAMERA` of `View3D.flag2`.
 const V3D_LOCK_CAMERA: i64 = 1 << 1;
@@ -29,13 +37,16 @@ impl View3dContext for Program {
     fn view3d(&mut self) -> Option<View3dRefs<'_>> {
         let (area, region) = (self.ctx.area?, self.ctx.region?);
         let a = self.ctx.area_mut(self.win, area)?;
-        let Some(SpaceData::View3D(v3d)) = a.spacedata.first().map(|s| &s.data) else { return None };
+        let Some(SpaceData::View3D(v3d)) = a.spacedata.first_mut().map(|s| &mut s.data) else { return None };
         let r = a.regionbase.get_mut(region)?;
         let (winx, winy, rc) = (i32::from(r.winx), i32::from(r.winy), r.winrct);
         let RegionData::View3D(rv3d) = &mut r.data else { return None };
+        let smooth = self.smooth.entry((area, region)).or_default();
         Some(View3dRefs {
             rv3d,
-            lens: v3d.lens,
+            sms: &mut smooth.0,
+            smooth_timer: &mut smooth.1,
+            lens: &mut v3d.lens,
             clip_start: v3d.clip_start,
             clip_end: v3d.clip_end,
             grid: v3d.grid,
@@ -87,6 +98,30 @@ impl View3dContext for Program {
     fn not_ported(&mut self, what: &str) {
         HandlerContext::not_ported(self, what);
     }
+
+    fn timer_add(&mut self, event_type: EventType, time_step: f64) -> Option<TimerId> {
+        let now = self.time_now();
+        Some(self.ctx.timers.add(Some(self.win), event_type, time_step, now))
+    }
+
+    fn timer_remove(&mut self, timer: TimerId) {
+        self.ctx.timers.remove(timer);
+    }
+
+    fn timer_duration(&self, timer: TimerId) -> Option<f64> {
+        self.ctx.timers.get(timer).map(|t| t.time_duration)
+    }
+
+    fn time_now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+}
+
+/// `WM_operator_smooth_viewtx_get`: smooth view only for operators started from an event, and
+/// not with "Reduce Motion".
+fn smooth_viewtx_get(p: &Program, op: &Operator) -> i32 {
+    let u = &p.ctx.user;
+    if op.flag & op_flag::IS_INVOKE != 0 && u.uiflag & USER_REDUCE_MOTION == 0 { i32::from(u.smooth_viewtx) } else { 0 }
 }
 
 /// `ED_operator_region_view3d_active` and the operator's locks (`view3d_navigation_poll_impl`).
@@ -234,7 +269,8 @@ pub fn register(ots: &mut OperatorTypes<Program>) {
     ot.poll = Some(|p: &Program| poll_view3d(p, 0));
     ot.exec = Some(|p: &mut Program, op: &mut Operator| {
         let view = axis_view(op.enum_id("type"));
-        finished(nav::view_axis_exec(p, view, op.boolean("align_active"), op.boolean("relative")))
+        let tx = smooth_viewtx_get(p, op);
+        finished(nav::view_axis_exec(p, view, op.boolean("align_active"), op.boolean("relative"), tx))
     });
     ot.props = AXIS_PROPS;
     ots.append(ot);
@@ -242,14 +278,15 @@ pub fn register(ots: &mut OperatorTypes<Program>) {
     ot.poll = Some(|p: &Program| poll_view3d(p, nav::RV3D_LOCK_ROTATION));
     ot.exec = Some(|p: &mut Program, op: &mut Operator| {
         let angle = op.is_set("angle").then(|| op.float("angle") as f32);
-        finished(nav::view_orbit_exec(p, step_dir(op.enum_id("type")), angle))
+        finished(nav::view_orbit_exec(p, step_dir(op.enum_id("type")), angle, smooth_viewtx_get(p, op)))
     });
     ot.props = ORBIT_PROPS;
     ots.append(ot);
     let mut ot = OperatorType::new("view3d.view_roll", "View Roll");
     ot.poll = Some(|p: &Program| poll_view3d(p, nav::RV3D_LOCK_ROTATION));
     ot.exec = Some(|p: &mut Program, op: &mut Operator| {
-        finished(nav::view_roll_exec(p, step_dir(op.enum_id("type")), op.float("angle") as f32))
+        let tx = smooth_viewtx_get(p, op);
+        finished(nav::view_roll_exec(p, step_dir(op.enum_id("type")), op.float("angle") as f32, tx))
     });
     ot.props = ROLL_PROPS;
     ots.append(ot);
@@ -259,20 +296,30 @@ pub fn register(ots: &mut OperatorTypes<Program>) {
     ots.append(ot);
     let mut ot = OperatorType::new("view3d.view_center_cursor", "Center View to Cursor");
     ot.poll = Some(|p: &Program| poll_view3d(p, 0));
-    ot.exec = Some(|p: &mut Program, _: &mut Operator| finished(nav::view_center_cursor_exec(p)));
+    ot.exec =
+        Some(|p: &mut Program, op: &mut Operator| finished(nav::view_center_cursor_exec(p, smooth_viewtx_get(p, op))));
     ots.append(ot);
     let mut ot = OperatorType::new("view3d.view_all", "Frame All");
     ot.poll = Some(|p: &Program| poll_view3d(p, 0));
     ot.exec = Some(|p: &mut Program, op: &mut Operator| {
-        finished(nav::view_all_exec(p, op.boolean("center"), op.boolean("use_all_regions")))
+        let tx = smooth_viewtx_get(p, op);
+        finished(nav::view_all_exec(p, op.boolean("center"), op.boolean("use_all_regions"), tx))
     });
     ot.props = ALL_PROPS;
     ots.append(ot);
     let mut ot = OperatorType::new("view3d.view_selected", "Frame Selected");
     ot.poll = Some(|p: &Program| poll_view3d(p, 0));
-    ot.exec =
-        Some(|p: &mut Program, op: &mut Operator| finished(nav::view_selected_exec(p, op.boolean("use_all_regions"))));
+    ot.exec = Some(|p: &mut Program, op: &mut Operator| {
+        let tx = smooth_viewtx_get(p, op);
+        finished(nav::view_selected_exec(p, op.boolean("use_all_regions"), tx))
+    });
     ot.props = SELECTED_PROPS;
+    ots.append(ot);
+    // `VIEW3D_OT_smoothview`: the steps of a smooth view, on its TIMER1 (the key map's).
+    let mut ot = OperatorType::new("view3d.smoothview", "Smooth View");
+    ot.poll = Some(|p: &Program| poll_view3d(p, 0));
+    ot.invoke = Some(|p: &mut Program, _: &mut Operator, e: &Event| smoothview_invoke(p, e));
+    ot.flag = otype_flag::INTERNAL;
     ots.append(ot);
 }
 
@@ -281,6 +328,7 @@ impl Program {
     #[must_use]
     pub fn is_navigating(&self) -> bool {
         self.modal.iter().any(|h| matches!(h, wmh::EventHandler::Op { op, .. } if op.idname.starts_with("view3d.")))
+            || self.smooth.values().any(|(sms, _)| sms.is_some())
     }
 
     /// `ED_view3d_update_viewmat` for each 3D view region before drawing: the projection of its

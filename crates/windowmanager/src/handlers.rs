@@ -348,21 +348,24 @@ pub fn handlers_do<C: HandlerContext>(
     events.handlers_do(u, e, |e| handlers_do_intern(c, handlers, e))
 }
 
-/// Where an event goes besides the window: the area under the pointer and its handlers, and the
-/// region under the pointer in it with its handlers.
+/// Where an event goes besides the window: an area and its handlers, and the regions of it the
+/// event is for with theirs.
 pub struct Target {
     pub area: AreaRef,
     pub area_handlers: Handlers,
-    pub region: Option<(RegionId, Handlers)>,
+    pub regions: Vec<(RegionId, Handlers)>,
 }
 
-/// `wm_event_do_handlers` for one event of a window: its modal handlers, then the region under
-/// the pointer (`wm_event_do_region_handlers`) and its area, then the window's own handlers.
+/// `wm_event_do_handlers` for one event of a window: its modal handlers, then each area the event
+/// is inside (`wm_event_do_handlers_area_regions`: the region under the pointer, or every region
+/// for timers and the like, `wm_event_always_pass`; then the area's own handlers), then the
+/// window's own handlers. The caller gives the areas: the one under the pointer, or all of them
+/// for events that always pass.
 pub fn event_do_handlers<C: HandlerContext>(
     c: &mut C,
     events: &mut EventState,
     e: &mut Event,
-    target: Option<Target>,
+    targets: Vec<Target>,
     window: &mut Handlers,
 ) -> u8 {
     let u = c.wm().user;
@@ -374,13 +377,14 @@ pub fn event_do_handlers<C: HandlerContext>(
         return a;
     }
     let (area_was, region_was) = (c.wm().area, c.wm().region);
-    if let Some(mut t) = target {
+    // Blender doesn't stop at a break here: a move must still reach the area it left.
+    for mut t in targets {
         c.wm_mut().area = Some(t.area);
-        if let Some((region, mut handlers)) = t.region.take() {
-            c.wm_mut().region = Some(region);
-            a |= handlers_do(c, events, &u, e, &mut handlers);
-            c.wm_mut().region = None;
+        for (region, handlers) in &mut t.regions {
+            c.wm_mut().region = Some(*region);
+            a |= handlers_do(c, events, &u, e, handlers);
         }
+        c.wm_mut().region = None;
         if a & action::BREAK == 0 {
             a |= handlers_do(c, events, &u, e, &mut t.area_handlers);
         }
@@ -497,7 +501,7 @@ mod tests {
         let mut e = events.add(&u, kind, val, [10, 10], "", 0);
         let mut window = Handlers::new();
         add_keymap_handler(&mut window, "Test");
-        event_do_handlers(c, events, &mut e, None, &mut window)
+        event_do_handlers(c, events, &mut e, Vec::new(), &mut window)
     }
 
     #[test]
