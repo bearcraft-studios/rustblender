@@ -27,11 +27,13 @@ use bmesh::MeshData;
 use bmesh::customdata::{CdType, DeformWeight, LayerData};
 use dna::{MDeformVert, MDeformWeight, ModifierData, Ptr, str_of};
 use modifiers::dna_modifier_types as types;
+use modifiers::modifier::{BoundCoords, ModifierCaches};
 use modifiers::{Modifier, ModifierEvalContext, mesh_calc_modifiers};
 use std::any::Any;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The name the drawn colour attribute's linear values go through the subdivision under (a name with a
 /// dot, which no file's attribute has).
@@ -129,7 +131,15 @@ pub struct EvaluatedMesh {
     /// Nothing but places of vertices was changed (`Mesh::runtime->deformed_only`).
     pub deformed_only: bool,
     /// What went wrong, by the modifier's name (`BKE_modifier_set_error`).
-    pub errors: Vec<(String, &'static str)>,
+    pub errors: Vec<(String, Cow<'static, str>)>,
+    /// What modifiers bound themselves to in this evaluation. The graph gives a Corrective Smooth modifier's to the
+    /// original object (`Depsgraph::write_back`); for Laplacian Deform that is the operator's work
+    /// (`laplaciandeform_bind_exec`).
+    pub bound: Vec<BoundCoords>,
+    /// What the modifiers keep for the next evaluation, and which copy of the object they belong to
+    /// (`EvalId::copied_at`): the original has it in the modifiers, which go when the object is copied again.
+    caches: Mutex<ModifierCaches>,
+    copied_at: u64,
     /// What the stack asks for and this port doesn't have yet. It was left out.
     pub not_ported: Vec<String>,
     /// The colour attribute as Blender draws it when it subdivides on the GPU ([`gpu_subdiv_color`]): its
@@ -317,6 +327,7 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         | Modifier::Smooth(_)
         | Modifier::LaplacianSmooth(_)
         | Modifier::CorrectiveSmooth(_)
+        | Modifier::LaplacianDeform(_)
         | Modifier::Bevel(_)
         | Modifier::Solidify(_)
         | Modifier::Triangulate(_)
@@ -429,10 +440,16 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         changed: None,
         deformed_only: true,
         errors: Vec::new(),
+        bound: Vec::new(),
+        caches: Mutex::default(),
+        copied_at: ob.copied_at,
         not_ported: Vec::new(),
         gpu_subdiv_color: None,
     };
     let (Some(d), Some(me)) = (ob.data.own::<dna::Object>(), data.own::<dna::Mesh>()) else { return out };
+    if let Some(before) = EvaluatedMesh::of(ob.object.data_eval.as_ref()).filter(|m| m.copied_at == ob.copied_at) {
+        out.caches = Mutex::new(std::mem::take(&mut *before.caches.lock().unwrap_or_else(PoisonError::into_inner)));
+    }
     let use_render = cx.graph.mode == EvalMode::Render;
     // An object in edit mode has an edit mesh (`mesh->runtime->edit_mesh`), and shows the modifiers that are on in
     // edit mode: `BKE_subsurf_modifier_eval_required_mode`.
@@ -515,17 +532,38 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         ctx.edit_mode = is_editmode;
         ctx.ctime = cx.graph.ctime;
         ctx.collections = collections;
-        // Corrective Smooth reads the mesh as stored (`ob->data`) and the points it was bound to.
-        for (_, md) in &stack {
-            if let Modifier::CorrectiveSmooth(md) = md {
-                ctx.original_positions.get_or_insert_with(|| crate::geometry::positions(data, me).to_vec());
-                if !md.bind_coords.is_null() {
-                    let bound =
-                        ob.data.array::<[f32; 3]>(md.bind_coords, i32::try_from(md.bind_coords_num).unwrap_or(0));
-                    if bound.len() == md.bind_coords_num as usize {
-                        ctx.bind_coords.insert(md.bind_coords, bound.to_vec());
+        ctx.graph_is_active = cx.graph.is_active;
+        ctx.caches = RefCell::new(std::mem::take(out.caches.get_mut().unwrap_or_else(PoisonError::into_inner)));
+        // The points modifiers were bound to. A file whose array is shorter than its count has none
+        // (`BLO_read_array_and_validate_size` in the modifiers' `blend_read`).
+        let mut bind_coords = |ptr: &mut Ptr, num: i32| {
+            let coords = ob.data.array::<[f32; 3]>(*ptr, num);
+            let is_whole = usize::try_from(num).is_ok_and(|num| num == coords.len());
+            if !ptr.is_null() && is_whole {
+                ctx.bind_coords.insert(*ptr, coords.to_vec());
+            } else {
+                *ptr = Ptr::NULL;
+            }
+            is_whole
+        };
+        for (_, md) in &mut stack {
+            match md {
+                Modifier::CorrectiveSmooth(md) => {
+                    // It may read the mesh as stored (`ob->data`).
+                    ctx.original_positions.get_or_insert_with(|| crate::geometry::positions(data, me).to_vec());
+                    // `uint(-1)` asks for a bind.
+                    if md.bind_coords_num != u32::MAX
+                        && !bind_coords(&mut md.bind_coords, i32::try_from(md.bind_coords_num).unwrap_or(-1))
+                    {
+                        md.bind_coords_num = 0;
                     }
                 }
+                Modifier::LaplacianDeform(md) => {
+                    if !bind_coords(&mut md.vertexco, md.verts_num) {
+                        md.verts_num = 0;
+                    }
+                }
+                _ => {}
             }
         }
         // Those whose settings do nothing don't cost a copy of the mesh.
@@ -594,6 +632,8 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                 }
                 _ => mesh_calc_modifiers(&stack, &ctx, mesh),
             };
+            out.caches = Mutex::new(ctx.caches.take());
+            out.bound = ctx.take_bound_coords();
             out.errors = names.into_iter().zip(errors).filter_map(|(n, e)| Some((n, e?))).collect();
             out.changed = Some(Arc::new(mesh));
         }

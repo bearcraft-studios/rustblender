@@ -333,12 +333,18 @@ fn correctivesmooth_modifier_do(
 
     // If rest bind_coords are not defined, set them (only run during bind). The original keeps them in the
     // modifier and copies them to the one of the original object; here the caller gets them from the context.
+    // A modifier that isn't copied again keeps them for its next evaluations.
+    let uid = csmd.modifier.persistent_uid;
     let mut bound: Option<Vec<Float3>> = None;
     if from_bind && csmd.bind_coords_num == u32::MAX {
+        bound = ctx.caches.borrow().corrective_smooth.get(&uid).cloned();
+    }
+    if from_bind && csmd.bind_coords_num == u32::MAX && bound.is_none() {
         // `DEG_is_active(depsgraph)`.
         if ctx.graph_is_active {
             bound = Some(vertex_cos.to_vec());
-            ctx.set_bound_coords(vertex_cos.to_vec());
+            ctx.caches.borrow_mut().corrective_smooth.insert(uid, vertex_cos.to_vec());
+            ctx.set_bound_coords(uid, vertex_cos.to_vec());
         } else {
             ctx.set_error("Attempt to bind from inactive dependency graph");
         }
@@ -360,11 +366,11 @@ fn correctivesmooth_modifier_do(
             }
             return;
         };
-        // If the number of verts has changed, the bind is invalid, so we do nothing. A fresh bind has the
+        // If the number of verts has changed, the bind is invalid, so we do nothing. One made here has its
         // points' count (`csmd->bind_coords_num = vertexCos.size()`), a stored one its own.
-        let count = if bound.is_some() { vertex_cos.len() } else { csmd.bind_coords_num as usize };
+        let count = bound.as_ref().map_or(csmd.bind_coords_num as usize, Vec::len);
         if count != vertex_cos.len() {
-            ctx.set_error("Bind vertex count mismatch");
+            ctx.set_error(format!("Bind vertex count mismatch: {count} to {}", vertex_cos.len()));
             return;
         }
         let Some(rest) = rest.get(..count) else {
@@ -379,7 +385,7 @@ fn correctivesmooth_modifier_do(
             return;
         };
         if original.len() != vertex_cos.len() {
-            ctx.set_error("Original vertex count mismatch");
+            ctx.set_error(format!("Original vertex count mismatch: {} to {}", original.len(), vertex_cos.len()));
             return;
         }
         original

@@ -170,8 +170,19 @@ fn run(
         });
         ctx.bind_coords.insert(dna::Ptr(number.parse().unwrap()), coords.collect());
     }
+    // The frame before: what the modifiers keep is still there for this one.
+    if let Some(before) = case.get("before") {
+        let before: Vec<Modifier> = before.as_array().unwrap().iter().map(of).collect::<Option<_>>()?;
+        let _ = mesh_calc_modifiers(&before, &ctx, mesh.clone());
+    }
     let (ours, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
     let mut d = Diff::default();
+    for (want, ours) in case.get("errors").and_then(Value::as_array).into_iter().flatten().zip(&errors) {
+        d.checks += 1;
+        if want.as_str() != ours.as_deref() {
+            d.wrong.push(format!("error {ours:?} instead of {want}"));
+        }
+    }
     if has_float_boolean(case) {
         let mut exact = Diff::default();
         compare_mesh(&mut exact, &ours, &case["mesh"]);
@@ -189,7 +200,7 @@ fn run(
     // What is left out answers "not ported" at the modifier, and counts as a difference.
     for e in errors.iter().flatten().filter(|e| e.starts_with("not ported")) {
         d.checks += 1;
-        d.wrong.push((*e).to_owned());
+        d.wrong.push(e.clone().into_owned());
     }
     if let Some(mats) = case["mesh"].get("mats") {
         let want: Vec<Option<u32>> = mats.as_array().unwrap().iter().map(|n| material(ids, n)).collect();

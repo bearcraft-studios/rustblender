@@ -12,7 +12,8 @@ Run inside Blender, in the background:
 
 `all`: {"meshes": {name: mesh}, "objects": {number: {"mat": 16 numbers, "mesh": name}}, "cases": [case, ...]},
 the meshes as in `bmesh_reference.py`. A case is {"op": the modifier's type, "in": mesh, "args": what was set,
-"md": [[type, the settings as they are in memory], ...], "ctime": frame, "mesh": the result}. In the settings
+"md": [[type, the settings as they are in memory], ...], "ctime": frame, "mesh": the result, "errors": the message
+at each modifier}, and with "before" the settings at the frame that was evaluated before this one. In the settings
 pointers to objects are the object's number, all others are zero. `some`: every third case without the
 largest and without those of `needs_patches`, which is what the repository has. The original works on several
 threads: the last digit of a few places (up to 1e-6) is another one at each run. `times`: seconds the dependency graph needs for each modifier on a
@@ -80,6 +81,7 @@ STRUCTS = {
     "SCREW": "ScrewModifierData",
     "LAPLACIANSMOOTH": "LaplacianSmoothModifierData",
     "CORRECTIVE_SMOOTH": "CorrectiveSmoothModifierData",
+    "LAPLACIANDEFORM": "LaplacianDeformModifierData",
     "SUBSURF": "SubsurfModifierData",
     "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
@@ -119,6 +121,12 @@ def settings_of(md, props):
             getattr(md, name[:-1])[int(name[-1])] = value
         else:
             setattr(md, name, value)
+
+
+def error_of(md):
+    """`ModifierData.error`, at 104: what the user reads at the modifier."""
+    ptr = int.from_bytes(ctypes.string_at(md.as_pointer() + 104, 8), "little")
+    return ctypes.string_at(ptr).decode() if ptr else None
 
 
 def cases():
@@ -357,32 +365,71 @@ def cases():
     yield [("MIRROR", {}), ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True})], None, few
 
 
+    # Values no case above has, two of them bound in one stack, and bound to the points as the stack makes them.
+    yield "CORRECTIVE_SMOOTH", {"iterations": 0, "scale": 2.0}, few
+    yield "CORRECTIVE_SMOOTH", {"factor": 0.0}, few
+    yield "CORRECTIVE_SMOOTH", {"factor": -0.4, "scale": -1.0}, few
+    yield "CORRECTIVE_SMOOTH", {"factor": 1.6, "smooth_type": "LENGTH_WEIGHTED"}, few
+    yield [twist, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True}), bend,
+           ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": "HERE", "iterations": 8})], None, few
+    turned = ("SIMPLE_DEFORM", {"deform_method": "TWIST", "keys": {"angle": (0.2, 1.1)}})
+    yield [turned, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": "HERE"})], None, few
+    yield [("ARRAY", {"keys": {"count": (1, 2)}}), ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True})], None, few
+
+    # Laplacian Deform: unbound, bound and not moved, moved by its anchors.
+    lap = lambda group="Group", **props: ("LAPLACIANDEFORM", {"vertex_group": group, "bind": True, **props})
+    yield "LAPLACIANDEFORM", {}, few
+    yield "LAPLACIANDEFORM", {"vertex_group": "Group"}, few
+    yield "LAPLACIANDEFORM", lap()[1], many
+    yield "LAPLACIANDEFORM", lap("Missing")[1], few
+    yield [twist, lap()], None, many
+    yield [bend, lap("Side.L", iterations=5)], None, many
+    yield [twist, lap(invert_vertex_group=True, iterations=3)], None, many
+    yield [bend, lap("Side.L", invert_vertex_group=True, iterations=20)], None, few
+    yield [twist, lap(bind="HERE"), bend, lap("Side.L", iterations=2)], None, few
+    yield [("MIRROR", {}), lap()], None, few
+    yield [("MIRROR", {}), lap(bind="HERE")], None, few
+    # Evaluated twice, the second time with the system of the first.
+    yield [turned, lap()], None, many
+    yield [turned, lap("Side.L", keys={"iterations": (1, 4)})], None, few
+    yield [("ARRAY", {"keys": {"count": (1, 2)}}), lap()], None, few
+    yield [("TRIANGULATE", {"keys": {"show_viewport": (False, True)}}), lap()], None, few
+
+
 def bind_stack(main, stack):
-    """Binds the Corrective Smooth modifiers of the stack that ask for it, as the operator does it: with the
-    modifiers before it off, so that its rest shape is the mesh as stored. Returns ({pointer: number},
+    """Binds the Corrective Smooth and Laplacian Deform modifiers of the stack that ask for it, as the operator does
+    it: with the modifiers before it off, so that its rest shape is the mesh as stored, or on ("HERE"). Returns ({pointer: number},
     {number: the points it was bound to}); the pointers are the bound arrays', which the settings name by number."""
     numbers, coords = {}, {}
     for n, (kind, props) in enumerate(stack):
-        if kind != "CORRECTIVE_SMOOTH" or not props.get("bind"):
+        if kind not in ("CORRECTIVE_SMOOTH", "LAPLACIANDEFORM") or not props.get("bind"):
             continue
         md = main.modifiers[n]
         before = list(main.modifiers[:n])
         shown = [m.show_viewport for m in before]
-        for m in before:
+        for m in before if props["bind"] != "HERE" else []:
             m.show_viewport = False
         bpy.context.view_layer.objects.active = main
         with bpy.context.temp_override(object=main, active_object=main):
-            result = bpy.ops.object.correctivesmooth_bind(modifier=md.name)
+            if kind == "LAPLACIANDEFORM":
+                result = bpy.ops.object.laplaciandeform_bind(modifier=md.name)
+            else:
+                result = bpy.ops.object.correctivesmooth_bind(modifier=md.name)
         for m, was in zip(before, shown):
             m.show_viewport = was
         bpy.context.evaluated_depsgraph_get().update()
-        # `bind_coords` and `bind_coords_num` of CorrectiveSmoothModifierData (offsets 128 and 144).
-        size, _ = LAYOUTS["CorrectiveSmoothModifierData"]
+        # `bind_coords` and `bind_coords_num` of CorrectiveSmoothModifierData (offsets 128 and 144), `vertexco` and
+        # `verts_num` of LaplacianDeformModifierData (200 and 192).
+        size, _ = LAYOUTS[STRUCTS[kind]]
         raw = ctypes.string_at(md.as_pointer(), size)
         ptr, num = int.from_bytes(raw[128:136], "little"), int.from_bytes(raw[144:148], "little")
+        if kind == "LAPLACIANDEFORM":
+            ptr, num = int.from_bytes(raw[200:208], "little"), int.from_bytes(raw[192:196], "little")
+            if not ptr:
+                # Without its group it isn't bound.
+                continue
         assert ptr, "the bind did not happen"
-        # The array holds one point per vertex, whatever `bind_coords_num` says in memory.
-        count = len(main.data.vertices)
+        count = num
         print("bound", md.name, "num in memory", num, "vertices", count)
         floats = (ctypes.c_float * (3 * count)).from_address(ptr)
         numbers[ptr] = 200 + n
@@ -516,14 +563,26 @@ def reference_all(path, only=None, step=1, largest=None):
                 continue
             main.data = meshes[name]
             main.modifiers.clear()
+            if any("keys" in props for _, props in stack):
+                scene.frame_set(4)
             for kind, props in stack:
-                props = {k: v for k, v in props.items() if k != "bind"}
+                keys = props.get("keys", {})
+                props = {k: v for k, v in props.items() if k not in ("bind", "keys")}
                 md = main.modifiers.new(kind, kind)
                 link = {k: [others[x - 1][0] for x in v] if k == "projectors" else bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
+                for prop, values in keys.items():
+                    for frame, value in zip((5, 4), reversed(values)):
+                        setattr(md, prop, value)
+                        md.keyframe_insert(prop, frame=frame)
             count = len(main.modifiers)
             bind = bind_stack(main, stack)
+            before = None
+            if any("keys" in props for _, props in stack):
+                bpy.context.evaluated_depsgraph_get().update()
+                before = [settings(md, {**numbers, **bind[0]}) for md in main.modifiers[:count]]
+                scene.frame_set(5)
             if stack[-1][0] == "SUBSURF":
                 # One that comes last is left to the drawing code. This one gives back what it gets.
                 settings_of(main.modifiers.new("After", "EDGE_SPLIT"), {"use_edge_angle": False, "use_edge_sharp": False})
@@ -539,7 +598,11 @@ def reference_all(path, only=None, step=1, largest=None):
                 "md": [settings(md, {**numbers, **bind[0]}) for md in main.modifiers[:count]],
                 "ctime": scene.frame_current_final,
                 "mesh": got,
+                "errors": [error_of(md) for md in main.evaluated_get(graph).modifiers[:count]],
             }
+            if before:
+                case["before"] = before
+                main.animation_data_clear()
             if bind[1]:
                 case["bind"] = bind[1]
             if largest and len(json.dumps(case)) > largest:

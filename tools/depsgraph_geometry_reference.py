@@ -7,7 +7,7 @@
 
 Writes v503_geometry.blend and v503_geometry.json.gz: {"frames": [...], "objects": {name: [{"world": 16 numbers,
 "mesh": mesh}, a frame each]}}, the meshes as in `bmesh_reference.py`. The file is read again before it is evaluated,
-so that both sides start from the same bytes.
+so that both sides start from the same bytes; the names of folders are blanked in it afterwards.
 """
 
 import gzip
@@ -16,11 +16,26 @@ import os
 import sys
 
 import bpy
+import zstandard
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import bmesh_reference as ref  # noqa: E402
 
 FRAMES = [1, 7, 20]
+
+
+def blank(path):
+    """Takes the names of the user's folders out of the file, as `updates_reference.py` does."""
+    with open(path, "rb") as f:
+        data = f.read()
+    home = os.path.expanduser("~")
+    for folder in (os.path.dirname(os.path.abspath(path)), home):
+        for name in {folder, folder.replace("\\", "/")}:
+            data = data.replace(name.encode(), b"x" * len(name.encode()))
+    if os.path.basename(home).lower().encode() in data.lower():
+        raise SystemExit("the user's folder is still named in the file")
+    with open(path, "wb") as f:
+        f.write(zstandard.ZstdCompressor(level=19).compress(data))
 
 
 def mesh_object(name, kind, **args):
@@ -123,6 +138,16 @@ def build():
     ob = mesh_object("Rest", "cube")
     ob.add_rest_position_attribute = True
     add(ob, "DISPLACE", strength=0.5)
+    # Bound in the file, to the points the first modifier makes at the first frame.
+    for name, kind, operator, props in (
+        ("BoundSmooth", "CORRECTIVE_SMOOTH", "correctivesmooth_bind", {"rest_source": "BIND", "iterations": 6}),
+        ("BoundLaplacian", "LAPLACIANDEFORM", "laplaciandeform_bind", {"vertex_group": "Group", "iterations": 2}),
+    ):
+        ob = mesh_object(name, "cylinder", vertices=9, depth=3)
+        keyed(add(ob, "SIMPLE_DEFORM", deform_method="TWIST"), "angle", 0.2, 1.4)
+        md = add(ob, kind, **props)
+        scene.frame_set(1)
+        assert getattr(bpy.ops.object, operator)(modifier=md.name) == {"FINISHED"} and md.is_bind
     child = empty("VertexChild", (0.1, 0.2, 0.3))
     child.parent, child.parent_type = bpy.data.objects["WaveDisplace"], "VERTEX"
     child.parent_vertices[0] = 17
@@ -136,7 +161,8 @@ def main():
     out = sys.argv[sys.argv.index("--") + 1]
     build()
     path = os.path.join(out, "v503_geometry.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=path, compress=True)
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=False)
     bpy.ops.wm.open_mainfile(filepath=path)
     # A last Subdivision Surface is left to the drawing code otherwise.
     bpy.context.preferences.system.use_gpu_subdivision = False
@@ -154,6 +180,7 @@ def main():
     doc = {"blender": bpy.app.version_string, "frames": FRAMES, "objects": objects}
     with gzip.GzipFile(os.path.join(out, "v503_geometry.json.gz"), "wb", 9, mtime=0) as f:
         f.write(json.dumps(doc, separators=(",", ":")).encode())
+    blank(path)
     print("GEOMETRY", len(objects), "objects", len(FRAMES), "frames")
 
 

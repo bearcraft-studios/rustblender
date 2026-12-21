@@ -14,6 +14,7 @@
 
 use super::copy_on_eval::SceneRuntime;
 use crate::depsgraph::{Depsgraph, EvalMode};
+use crate::mesh_data_update::EvaluatedMesh;
 use crate::node::*;
 use crate::parts::EvalContext;
 use blenkernel::bmain::{IdRef, Main, Place};
@@ -22,7 +23,9 @@ use blenkernel::layer::base_eval_flags;
 use blenkernel::object_update::{
     object_eval_parent, object_eval_transform_final, object_sync_to_original, object_to_mat4,
 };
-use dna::{ModifierData, Object};
+use dna::{CorrectiveSmoothModifierData, ModifierData, Object};
+use modifiers::dna_modifier_types::eModifierType_CorrectiveSmooth;
+use modifiers::modifier::BoundCoords;
 use rayon::prelude::*;
 
 impl Depsgraph {
@@ -204,6 +207,7 @@ impl Depsgraph {
         let mut objects: Vec<(usize, u32)> = Vec::new();
         let mut animated: Vec<u32> = Vec::new();
         let mut based: Vec<u32> = Vec::new();
+        let mut bound: Vec<(IdRef, BoundCoords)> = Vec::new();
         for op in ran.iter().filter(|op| self.op_flag(**op) & op_flag::NEEDS_UPDATE == 0) {
             let (Some(o), Some(node)) = (self.operation(*op), self.id_node_of(*op)) else { continue };
             match o.evaluate {
@@ -215,8 +219,18 @@ impl Depsgraph {
                 // Objects that others brought into the graph have no base there to say anything of.
                 EvalOp::ObjectBaseFlags { scene, .. } if scene == self.scene => based.push(node),
                 EvalOp::Animdata | EvalOp::Driver(_) => animated.push(node),
+                EvalOp::ObjectGeometry => {
+                    if let (Some(n), Some(e)) = (self.id_nodes.get(node as usize), self.eval(node))
+                        && let Some(mesh) = EvaluatedMesh::of(e.object.data_eval.as_ref())
+                    {
+                        bound.extend(mesh.bound.iter().map(|b| (n.id, b.clone())));
+                    }
+                }
                 _ => {}
             }
+        }
+        for (id, bound) in bound {
+            corrective_smooth_bind_to_original(main, id, &bound);
         }
         objects.sort_unstable();
         // `base_orig->flag = base->flag`: what can't be selected isn't any more.
@@ -275,4 +289,23 @@ impl Depsgraph {
             }
         });
     }
+}
+
+/// `correctivesmooth_modifier_do`: copies bound data to the original modifier, if it still asks for a bind.
+fn corrective_smooth_bind_to_original(main: &mut Main, id: IdRef, (uid, coords): &BoundCoords) {
+    let wanted = main.id(id).and_then(|i| {
+        let modifiers = i.data.own::<Object>()?.modifiers;
+        let mut all = i.data.list::<ModifierData>(modifiers);
+        let (at, _) = all.find(|(_, md)| md.persistent_uid == *uid && md.r#type == eModifierType_CorrectiveSmooth)?;
+        i.data.one::<CorrectiveSmoothModifierData>(at).filter(|md| md.bind_coords_num == u32::MAX).map(|_| at)
+    });
+    let Some(at) = wanted else { return };
+    // Plain floats, as `BLO_write_float3_array` has them.
+    let bind_coords = main.alloc_bytes(id, 0, bytemuck::cast_slice(coords));
+    main.edit(id, |data| {
+        data.modify::<CorrectiveSmoothModifierData>(at, |md| {
+            md.bind_coords = bind_coords;
+            md.bind_coords_num = u32::try_from(coords.len()).unwrap_or(0);
+        })
+    });
 }
