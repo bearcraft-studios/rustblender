@@ -16,11 +16,14 @@
 pub mod attribute_math;
 pub mod deform;
 pub mod dna_modifier_types;
+pub mod mesh_boolean;
 pub mod mesh_build;
 pub mod mesh_merge_verts;
 pub mod mesh_mirror;
+pub mod mod_armature;
 pub mod mod_array;
 pub mod mod_bevel;
+pub mod mod_boolean;
 pub mod mod_build;
 pub mod mod_cast;
 pub mod mod_decimate;
@@ -43,4 +46,4 @@ pub mod modifier;
 pub mod runs;
 pub mod subdiv;
 
-pub use modifier::{Modifier, ModifierEvalContext, Object, mesh_calc_modifiers};
+pub use modifier::{Modifier, ModifierEvalContext, Object, PosedArmature, mesh_calc_modifiers};

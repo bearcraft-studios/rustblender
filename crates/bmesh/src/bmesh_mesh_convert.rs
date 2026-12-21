@@ -60,6 +60,8 @@ pub struct MeshData {
     pub uv_select_sync_valid: bool,
     /// The names of the vertex groups, in order. A BMesh doesn't keep them.
     pub vertex_group_names: Vec<String>,
+    /// The material ID block of each slot (`Mesh::mat`), `None` for an empty slot. A BMesh doesn't keep them.
+    pub materials: Vec<Option<u32>>,
 }
 
 impl MeshData {

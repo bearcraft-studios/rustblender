@@ -12,10 +12,11 @@
 
 use crate::dna_modifier_types::*;
 use crate::{
-    mod_array, mod_bevel, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit, mod_hook, mod_mask,
-    mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_triangulate, mod_uvwarp, mod_warp,
-    mod_wave, mod_weld, mod_wireframe,
+    mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit,
+    mod_hook, mod_mask, mod_mirror, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf, mod_triangulate,
+    mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
 };
+use blenkernel::armature::{Armature, Pose};
 use blenlib::math_matrix::Float4x4;
 use bmesh::bmesh_mesh_convert::MeshData;
 use std::cell::Cell;
@@ -30,11 +31,34 @@ pub struct Object {
     pub totcol: i32,
     /// Its mesh, evaluated; `None` for objects that are no mesh.
     pub mesh: Option<Arc<MeshData>>,
+    /// The material ID block of each of its `totcol` slots, as `BKE_object_material_get` gives it (the
+    /// object's own where the slot is linked to the object, else the data's); `None` for an empty slot.
+    pub materials: Vec<Option<u32>>,
+    /// The armature and its pose, for objects that are one.
+    pub armature: Option<Arc<PosedArmature>>,
+}
+
+/// An armature with the pose it is in (`Object::data` and `Object::pose`).
+pub struct PosedArmature {
+    pub armature: Arc<Armature>,
+    pub pose: Pose,
+}
+
+impl std::fmt::Debug for PosedArmature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PosedArmature({} bones)", self.armature.bones.len())
+    }
 }
 
 impl Default for Object {
     fn default() -> Self {
-        Self { object_to_world: Float4x4::from_scale([1.0; 3]), totcol: 0, mesh: None }
+        Self {
+            object_to_world: Float4x4::from_scale([1.0; 3]),
+            totcol: 0,
+            mesh: None,
+            materials: Vec::new(),
+            armature: None,
+        }
     }
 }
 
@@ -49,13 +73,16 @@ pub struct ModifierEvalContext<'a> {
     pub use_render: bool,
     /// The frame (`DEG_get_ctime`).
     pub ctime: f32,
+    /// For the objects of each collection, and of those inside it, in the order
+    /// `FOREACH_COLLECTION_OBJECT_RECURSIVE` visits them: their pointers in `objects`.
+    pub collections: HashMap<dna::Ptr, Vec<dna::Ptr>>,
     error: Cell<Option<&'static str>>,
 }
 
 impl<'a> ModifierEvalContext<'a> {
     #[must_use]
     pub fn new(object: &'a Object, objects: &'a HashMap<dna::Ptr, Object>) -> Self {
-        Self { object, objects, use_render: false, ctime: 1.0, error: Cell::new(None) }
+        Self { object, objects, use_render: false, ctime: 1.0, collections: HashMap::new(), error: Cell::new(None) }
     }
 
     #[must_use]
@@ -140,6 +167,8 @@ modifiers! {
     Triangulate(TriangulateModifierData) = eModifierType_Triangulate;
     Wireframe(WireframeModifierData) = eModifierType_Wireframe;
     Weld(WeldModifierData) = eModifierType_Weld;
+    Armature(ArmatureModifierData) = eModifierType_Armature;
+    Boolean(BooleanModifierData) = eModifierType_Boolean;
 }
 
 /// Moves the vertices only.
@@ -163,6 +192,7 @@ impl Modifier {
                 | Self::Cast(_)
                 | Self::SimpleDeform(_)
                 | Self::Warp(_)
+                | Self::Armature(_)
         )
     }
 
@@ -170,7 +200,9 @@ impl Modifier {
     #[must_use]
     pub fn is_disabled(&self, ctx: &ModifierEvalContext<'_>) -> bool {
         match self {
+            Self::Armature(md) => mod_armature::is_disabled(md, ctx),
             Self::Array(md) => mod_array::is_disabled(md, ctx),
+            Self::Boolean(md) => mod_boolean::is_disabled(md, ctx),
             Self::Bevel(md) => mod_bevel::is_disabled(md),
             Self::Cast(md) => mod_cast::is_disabled(md),
             Self::Displace(md) => mod_displace::is_disabled(md),
@@ -186,6 +218,8 @@ impl Modifier {
     #[must_use]
     pub fn apply(&self, ctx: &ModifierEvalContext<'_>, mesh: MeshData) -> MeshData {
         match self {
+            Self::Boolean(md) => mod_boolean::modify_mesh(md, ctx, mesh),
+            Self::Armature(md) => deform(mesh, |mesh, co| mod_armature::deform_verts(md, ctx, mesh, co, None)),
             Self::Mirror(md) => mod_mirror::modify_mesh(md, ctx, mesh),
             Self::Decimate(md) => mod_decimate::modify_mesh(md, ctx, mesh),
             Self::Array(md) => mod_array::modify_mesh(md, ctx, mesh),
@@ -226,10 +260,26 @@ pub fn mesh_calc_modifiers(
 ) -> (MeshData, Vec<Option<&'static str>>) {
     let required_mode = if ctx.use_render { eModifierMode_Render } else { eModifierMode_Realtime };
     let mut errors = Vec::with_capacity(stack.len());
-    for md in stack {
+    let mut prev_coords: Vec<Option<Vec<[f32; 3]>>> = vec![None; stack.len()];
+    for (n, md) in stack.iter().enumerate() {
         ctx.error.set(None);
         if md.is_enabled(ctx, required_mode) {
-            mesh = md.apply(ctx, mesh);
+            if let Modifier::Armature(amd) = md {
+                // `MOD_previous_vcos_store`: the Armature modifiers after this one that mix with the
+                // points as they were before it.
+                let prev = prev_coords.get_mut(n).and_then(Option::take);
+                let mut next = n + 1;
+                while let Some(Modifier::Armature(after)) = stack.get(next) {
+                    match prev_coords.get_mut(next) {
+                        Some(slot @ None) if after.multi != 0 => *slot = Some(mesh.positions.clone()),
+                        _ => break,
+                    }
+                    next += 1;
+                }
+                mesh = deform(mesh, |mesh, co| mod_armature::deform_verts(amd, ctx, mesh, co, prev.as_deref()));
+            } else {
+                mesh = md.apply(ctx, mesh);
+            }
         }
         errors.push(ctx.error.take());
     }

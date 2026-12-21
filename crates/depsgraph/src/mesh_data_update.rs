@@ -15,6 +15,7 @@
 use crate::depsgraph::{EvalId, EvalMode};
 use crate::geometry::mesh;
 use crate::parts::{EvalContext, OriginalGeometry};
+use crate::rig::EvalPose;
 use blenkernel::attribute_storage::{AttrData, AttrDomain, AttrValues, Attribute, AttributeStorage};
 use blenkernel::bmain::IdData;
 use blenkernel::id_read::IdReader;
@@ -221,6 +222,9 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         Modifier::Wave(md) => [md.objectcenter, md.map_object].into_iter().for_each(f),
         Modifier::Displace(md) => f(md.map_object),
         Modifier::Mask(md) => f(md.ob_arm),
+        Modifier::Armature(md) => f(md.object),
+        // The objects of its collection are in `boolean_collections`.
+        Modifier::Boolean(md) => f(md.object),
         Modifier::Subsurf(_)
         | Modifier::Build(_)
         | Modifier::Decimate(_)
@@ -234,13 +238,75 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
     }
 }
 
-/// An evaluated object as modifiers see it. Its mesh only `with_mesh`: the caps of Array are all that read one.
+/// The objects whose evaluated mesh a modifier reads: the caps of Array and the operand of Boolean.
+fn meshes_read(md: &Modifier) -> Vec<Ptr> {
+    match md {
+        Modifier::Array(md) => vec![md.start_cap, md.end_cap],
+        Modifier::Boolean(md) => vec![md.object],
+        _ => Vec::new(),
+    }
+}
+
+/// The objects of the collections Boolean modifiers take (`FOREACH_COLLECTION_OBJECT_RECURSIVE`), by the
+/// collection's address.
+fn boolean_collections(cx: &EvalContext<'_>, stack: &[(String, Modifier)]) -> HashMap<Ptr, Vec<Ptr>> {
+    let mut out = HashMap::new();
+    for (_, md) in stack {
+        let Modifier::Boolean(md) = md else { continue };
+        if md.flag & types::eBooleanModifierFlag_Collection == 0 || out.contains_key(&md.collection) {
+            continue;
+        }
+        let Some(collection) = cx.main.find(md.collection) else { continue };
+        let objects = blenkernel::collection::collection_object_cache(cx.main, collection);
+        let addrs = objects.iter().filter_map(|b| cx.main.id(b.object).map(|id| id.data.addr)).collect();
+        out.insert(md.collection, addrs);
+    }
+    out
+}
+
+/// The material of each slot of object data (`BKE_object_material_array_p`), by the material's `IdRef`.
+/// **Waits for** other data than meshes.
+fn data_materials(cx: &EvalContext<'_>, data: &IdData) -> Vec<Option<u32>> {
+    let Some(me) = data.own::<dna::Mesh>() else { return Vec::new() };
+    data.array::<Ptr>(me.mat, i32::from(me.totcol)).iter().map(|&m| cx.main.find(m).map(|r| r.0)).collect()
+}
+
+/// `BKE_object_material_get` for each slot of an object: the object's own material where the slot is linked
+/// to it, else its data's; out of the data's slots the last of them, none when the data has no slot.
+fn object_materials(cx: &EvalContext<'_>, ob: &IdData, d: &dna::Object, data: &[Option<u32>]) -> Vec<Option<u32>> {
+    let Some(last) = data.len().checked_sub(1) else { return Vec::new() };
+    let own = ob.array::<Ptr>(d.mat, d.totcol);
+    let bits = ob.array::<u8>(d.matbits, d.totcol);
+    let slots = usize::try_from(d.totcol).unwrap_or(0);
+    (0..slots)
+        .map(|i| {
+            let i = i.min(last);
+            if i < slots.min(data.len()) && bits.get(i).is_some_and(|&b| b != 0) {
+                own.get(i).and_then(|&m| cx.main.find(m)).map(|r| r.0)
+            } else {
+                data.get(i).copied().flatten()
+            }
+        })
+        .collect()
+}
+
+/// An evaluated object as modifiers see it. Its mesh only `with_mesh` (see `meshes_read`); its pose when it is
+/// an armature.
 fn target(cx: &EvalContext<'_>, ob: Ptr, with_mesh: bool) -> Option<modifiers::Object> {
     let e = cx.graph.evaluated(cx.main.find(ob)?)?;
     let d = e.data.own::<dna::Object>()?;
-    let mesh =
+    let data = cx.main.find(d.data).and_then(|r| cx.main.id(r)).map(|id| data_materials(cx, &id.data));
+    let data = data.unwrap_or_default();
+    let mut mesh =
         if with_mesh { EvaluatedMesh::of(e.object.data_eval.as_ref()).map(EvaluatedMesh::mesh_data) } else { None };
-    Some(modifiers::Object { object_to_world: e.object.object_to_world, totcol: d.totcol, mesh })
+    // An unchanged mesh is read anew from the original, without the materials only the graph knows.
+    if let Some(mesh) = mesh.as_mut().filter(|m| m.materials.is_empty() && !data.is_empty()) {
+        Arc::make_mut(mesh).materials.clone_from(&data);
+    }
+    let armature = EvalPose::of(e.object.data_eval.as_ref())
+        .map(|p| Arc::new(modifiers::PosedArmature { armature: p.pose.armature.clone(), pose: p.pose.view() }));
+    let materials = object_materials(cx, &e.data, d, &data);
+    Some(modifiers::Object { object_to_world: e.object.object_to_world, totcol: d.totcol, mesh, materials, armature })
 }
 
 /// The shape keys of a mesh as the graph has them now.
@@ -288,16 +354,15 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         }
     }
 
-    // The modifiers that are on, with their names.
+    // The modifiers with their names, also those that are off: an Armature modifier looks past them for the
+    // ones it is mixed with (`MOD_previous_vcos_store`), and `mesh_calc_modifiers` skips them.
     let mut stack: Vec<(String, Modifier)> = Vec::new();
     for (at, md) in ob.data.list::<ModifierData>(d.modifiers) {
         let is_on = md.mode & required_mode == required_mode && md.mode & types::eModifierMode_DisableTemporary == 0;
-        if !is_on {
-            continue;
-        }
         match ob.data.bytes_at(at).and_then(|bytes| Modifier::from_bytes(md.r#type, bytes)) {
             Some(m) => stack.push((str_of(&md.name).into_owned(), m)),
-            None => out.not_ported.push(kind_name(md.r#type)),
+            None if is_on => out.not_ported.push(kind_name(md.r#type)),
+            None => {}
         }
     }
     let add_rest_position = d.modifier_flag & ADD_REST_POSITION != 0;
@@ -309,38 +374,50 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
             let limit = if use_render { r.simplify_subsurf_render } else { r.simplify_subsurf };
             (r.mode & R_SIMPLIFY != 0).then_some(limit)
         });
-        let own = modifiers::Object { object_to_world: ob.object.object_to_world, totcol: d.totcol, mesh: None };
+        let data_slots = data_materials(cx, data);
+        let materials = object_materials(cx, &ob.data, d, &data_slots);
+        let own = modifiers::Object {
+            object_to_world: ob.object.object_to_world,
+            totcol: d.totcol,
+            mesh: None,
+            materials,
+            armature: None,
+        };
+        let collections = boolean_collections(cx, &stack);
         let mut objects: HashMap<Ptr, modifiers::Object> = HashMap::new();
+        let mut add = |ptr: Ptr, with_mesh: bool| {
+            if ptr.is_null() || objects.get(&ptr).is_some_and(|o| o.mesh.is_some() || !with_mesh) {
+                return;
+            }
+            // The object itself is being read already.
+            let found = if ptr == ob.data.addr { Some(own.clone()) } else { target(cx, ptr, with_mesh) };
+            if let Some(found) = found {
+                objects.insert(ptr, found);
+            }
+        };
         for (_, md) in &mut stack {
             if let (Modifier::Subsurf(md), Some(limit)) = (&mut *md, simplify) {
                 let levels = if use_render { &mut md.renderLevels } else { &mut md.levels };
                 *levels = (*levels).min(limit);
             }
-            let caps = if let Modifier::Array(md) = &*md { [md.start_cap, md.end_cap] } else { [Ptr::default(); 2] };
-            foreach_object(md, |ptr| {
-                if ptr.is_null() {
-                    return;
-                }
-                let with_mesh = caps.contains(&ptr);
-                if objects.get(&ptr).is_some_and(|o| o.mesh.is_some() || !with_mesh) {
-                    return;
-                }
-                // The object itself is being read already.
-                let found = if ptr == ob.data.addr { Some(own.clone()) } else { target(cx, ptr, with_mesh) };
-                if let Some(found) = found {
-                    objects.insert(ptr, found);
-                }
-            });
+            let with_mesh = meshes_read(md);
+            foreach_object(md, |ptr| add(ptr, with_mesh.contains(&ptr)));
+        }
+        for &ptr in collections.values().flatten() {
+            add(ptr, true);
         }
         let mut ctx = ModifierEvalContext::new(&own, &objects);
         ctx.use_render = use_render;
         ctx.ctime = cx.graph.ctime;
+        ctx.collections = collections;
         // Those whose settings do nothing don't cost a copy of the mesh.
-        stack.retain(|(_, md)| md.is_enabled(&ctx, required_mode));
+        let enabled = |md: &Modifier| md.is_enabled(&ctx, required_mode);
+        let any_enabled = stack.iter().any(|(_, md)| enabled(md));
 
-        if key.is_some() || add_rest_position || !stack.is_empty() {
+        if key.is_some() || add_rest_position || any_enabled {
             out.not_ported.extend(layers_left_out(data));
             let mut mesh = mesh_data_of(data);
+            mesh.materials = data_slots;
             if add_rest_position {
                 // `set_rest_position`.
                 mesh.attributes.remove("rest_position");
@@ -368,7 +445,7 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                 }
             }
             let (names, stack): (Vec<String>, Vec<Modifier>) = stack.into_iter().unzip();
-            out.deformed_only = stack.iter().all(Modifier::only_deforms);
+            out.deformed_only = stack.iter().filter(|md| enabled(md)).all(Modifier::only_deforms);
             let (mesh, errors) = mesh_calc_modifiers(&stack, &ctx, mesh);
             out.errors = names.into_iter().zip(errors).filter_map(|(n, e)| Some((n, e?))).collect();
             out.changed = Some(Arc::new(mesh));

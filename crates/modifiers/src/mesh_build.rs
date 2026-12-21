@@ -32,6 +32,7 @@ pub fn new_for_eval(template: &MeshData) -> MeshData {
         active_uv_map: template.active_uv_map.clone(),
         default_uv_map: template.default_uv_map.clone(),
         vertex_group_names: template.vertex_group_names.clone(),
+        materials: template.materials.clone(),
         uv_select_sync_valid: template.uv_select_sync_valid,
         ..MeshData::default()
     }
@@ -247,11 +248,20 @@ pub fn mesh_to_bmesh(mesh: &MeshData, calc_face_normal: bool, calc_vert_normal: 
     bm
 }
 
-/// `BKE_mesh_from_bmesh_for_eval_nomain`.
+/// `BKE_mesh_from_bmesh_for_eval_nomain`. Then `BKE_mesh_copy_parameters_for_eval`: the template's vertex groups,
+/// material slots and flags, and the names of its UV maps where it has them (`copy_attribute_names`).
 #[must_use]
 pub fn mesh_from_bmesh_for_eval(bm: &mut BMesh, template: &MeshData) -> MeshData {
     let mut mesh = bm.to_mesh();
     mesh.vertex_group_names.clone_from(&template.vertex_group_names);
+    mesh.materials.clone_from(&template.materials);
+    mesh.uv_select_sync_valid = template.uv_select_sync_valid;
+    if template.active_uv_map.is_some() {
+        mesh.active_uv_map.clone_from(&template.active_uv_map);
+    }
+    if template.default_uv_map.is_some() {
+        mesh.default_uv_map.clone_from(&template.default_uv_map);
+    }
     mesh.mselect.clear();
     mesh
 }

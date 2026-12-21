@@ -19,7 +19,9 @@ dna.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+blenloader.workspace = true
 flate2.workspace = true
+makesrna.workspace = true
 serde_json = "1"
 
 [lints]

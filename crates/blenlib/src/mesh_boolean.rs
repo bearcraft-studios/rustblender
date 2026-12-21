@@ -1229,7 +1229,7 @@ impl FaceMergeState {
     fn dissolve(&mut self) {
         let of = |(i, e): (usize, &MergeEdge)| e.dissolvable.then_some((i, e.len_squared));
         let mut edges: Vec<(usize, f64)> = self.edges.iter().enumerate().filter_map(of).collect();
-        edges.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
+        crate::sort::std_sort(&mut edges, |a, b| a.1 > b.1);
         for (i, _) in edges {
             if let Some((left, right)) = self.edges.get(i).and_then(|e| e.left_face.zip(e.right_face))
                 && self.can_dissolve(i, left, right)

@@ -3,36 +3,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Sorting that leaves equal values where the original's does on Windows, whose results the tests
-//! compare with: short lists, which is what tools sort around a vertex or a face, go through a simple
-//! sort there. Longer lists with equal values can come out in another order than the original's.
+//! compare with.
 
 use std::cmp::Ordering;
 
-/// `std::sort` with `less`: insertion up to 32 values, which keeps the order of equal ones.
-pub fn std_sort<T>(values: &mut [T], mut less: impl FnMut(&T, &T) -> bool) {
-    if values.len() > 32 {
-        values.sort_by(|a, b| {
-            if less(a, b) {
-                Ordering::Less
-            } else if less(b, a) {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        });
-        return;
-    }
-    for i in 1..values.len() {
-        let Some((sorted, [value, ..])) = values.split_at_mut_checked(i) else { return };
-        let at = if sorted.first().is_some_and(|first| less(value, first)) {
-            0
-        } else {
-            sorted.iter().rposition(|v| !less(value, v)).map_or(0, |k| k + 1)
-        };
-        if let Some(moved) = values.get_mut(at..=i) {
-            moved.rotate_right(1);
-        }
-    }
+/// `std::sort` with `less`, as the C++ library of Windows has it (`blenlib::sort::std_sort`): up to 32 values
+/// the order of equal ones is kept, past that they end where its quick sort leaves them.
+pub fn std_sort<T>(values: &mut [T], less: impl FnMut(&T, &T) -> bool) {
+    blenlib::sort::std_sort(values, less);
 }
 
 /// `qsort`: up to 8 values by moving the greatest to the end again and again, which doesn't keep the

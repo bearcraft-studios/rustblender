@@ -52,9 +52,7 @@ fn run(threads: usize) -> usize {
             d.floats("world", &e.object.object_to_world.0.concat(), &want);
             if !row["mesh"].is_null() {
                 let mesh = EvaluatedMesh::of(e.object.data_eval.as_ref()).unwrap();
-                // **Waits for** the Armature modifier: named, and nothing else is.
-                let missing: &[&str] = if name == "Skinned" { &["Armature"] } else { &[] };
-                assert_eq!(mesh.not_ported, missing, "{name}");
+                assert!(mesh.not_ported.is_empty(), "{name}: {:?}", mesh.not_ported);
                 assert!(mesh.errors.is_empty(), "{name}: {:?}", mesh.errors);
                 compare_mesh(&mut d, &mesh.mesh_data(), &row["mesh"]);
             }

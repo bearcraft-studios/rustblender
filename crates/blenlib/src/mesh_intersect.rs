@@ -269,9 +269,9 @@ impl IMesh {
         IMesh { faces, ..Self::default() }
     }
 
-    /// `IMesh::populate_vert`: those of the input first, in their order, then the new ones. (Where several
-    /// have one `orig`, as they do from several meshes, they stay in the order the faces have them; what
-    /// the original does there hangs on its library's sorting.)
+    /// `IMesh::populate_vert`: those of the input first, by `orig`, then the new ones in the order they were made.
+    /// Several meshes number their vertices from 0 each, so several can have one `orig`: they are sorted from the
+    /// order the faces first use them, and end where the original's sort leaves them.
     pub fn populate_vert(&mut self, arena: &IMeshArena) {
         if !self.verts.is_empty() {
             return;
@@ -279,9 +279,12 @@ impl IMesh {
         let faces = self.faces.iter().filter_map(|&f| arena.face(f));
         let mut known = FxHashSet::default();
         let mut verts: Vec<usize> = faces.flat_map(|f| f.verts.iter().copied()).filter(|&v| known.insert(v)).collect();
-        verts.sort_by_key(|&v| match arena.vert(v).map_or(NO_INDEX, |v| v.orig) {
-            NO_INDEX => (true, 0, v),
-            orig => (false, orig, 0),
+        let orig = |v: usize| arena.vert(v).map_or(NO_INDEX, |v| v.orig);
+        crate::sort::parallel_sort_by(&mut verts, |&a, &b| match (orig(a), orig(b)) {
+            (NO_INDEX, NO_INDEX) => a < b,
+            (_, NO_INDEX) => true,
+            (NO_INDEX, _) => false,
+            (x, y) => x < y,
         });
         self.vert_to_index = verts.iter().enumerate().map(|(i, &v)| (v, i)).collect();
         self.verts = verts;

@@ -79,6 +79,8 @@ STRUCTS = {
     "SUBSURF": "SubsurfModifierData",
     "UV_WARP": "UVWarpModifierData",
     "LATTICE": "LatticeModifierData",
+    "BOOLEAN": "BooleanModifierData",
+    "ARMATURE": "ArmatureModifierData",
 }
 
 
@@ -235,6 +237,34 @@ def cases():
                "PRESERVE_BOUNDARIES", "SMOOTH_ALL"):
         yield "SUBSURF", {"levels": 2, "uv_smooth": uv}, [*few, "odd", "holed", "tube", "flat", "rings"]
         yield "SUBSURF", {"levels": 1, "uv_smooth": uv, "use_limit_surface": False}, [*few, "flat", "ico"]
+    # Exact booleans with the cube that sticks out of the main object (the fourth one), a flat sheet, a
+    # collection, an object without a mesh, and the float solver, which isn't ported.
+    for op in ("UNION", "INTERSECT", "DIFFERENCE"):
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "object": 4}, many
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "object": 4, "use_hole_tolerant": True, "use_self": True,
+                          "material_mode": "TRANSFER"}, few
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "object": 2, "material_mode": "TRANSFER"}, few
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "object": 3, "use_hole_tolerant": True}, few
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "operand_type": "COLLECTION", "collection": "Col"}, few
+        yield "BOOLEAN", {"operation": op, "solver": "EXACT", "object": 1}, few
+        yield "BOOLEAN", {"operation": op, "solver": "FLOAT", "object": 4}, few
+    # The rig (object 5): bones with the names of the vertex groups, one far away and one that doesn't deform.
+    yield "ARMATURE", {"object": 5}, many
+    yield "ARMATURE", {"object": 5, "use_vertex_groups": False, "use_bone_envelopes": True}, few
+    yield "ARMATURE", {"object": 5, "use_bone_envelopes": True}, few
+    yield "ARMATURE", {"object": 5, "use_deform_preserve_volume": True}, few
+    yield "ARMATURE", {"object": 5, "use_deform_preserve_volume": True, "use_bone_envelopes": True}, few
+    yield "ARMATURE", {"object": 5, "vertex_group": "Side.L"}, few
+    yield "ARMATURE", {"object": 5, "vertex_group": "Side.L", "invert_vertex_group": True, "use_bone_envelopes": True}, few
+    yield "ARMATURE", {"use_bone_envelopes": True}, ["cube"]
+    # Two mixed: the second starts from where the points were before the first, by the weights of its group.
+    yield [("ARMATURE", {"object": 5}), ("ARMATURE", {"object": 5, "use_multi_modifier": True,
+           "use_vertex_groups": False, "use_bone_envelopes": True, "vertex_group": "Side.R"})], None, few
+    yield [("ARMATURE", {"object": 5, "use_deform_preserve_volume": True}),
+           ("ARMATURE", {"object": 5, "use_multi_modifier": True, "vertex_group": "Group", "invert_vertex_group": True}),
+           ("ARMATURE", {"object": 5, "use_multi_modifier": True, "use_bone_envelopes": True})], None, few
+    yield [("ARMATURE", {"object": 5}), ("SMOOTH", {}), ("ARMATURE", {"object": 5, "use_multi_modifier": True,
+           "vertex_group": "Side.L"})], None, few
     # Several one after another.
     yield [("MIRROR", {}), ("BEVEL", {"segments": 2, "width": 0.05}), ("SMOOTH", {})], None, few
     yield [("ARRAY", {"count": 3}), ("SIMPLE_DEFORM", {"angle": 2.0}), ("WELD", {"merge_threshold": 0.1}),
@@ -272,13 +302,49 @@ def scene_objects(meshes):
         ("Empty", None, Matrix.Translation((0.6, 0.3, 0.2)) @ Matrix.Rotation(0.5, 4, "Y")),
         ("Cap", "quad", Matrix.Translation((-0.4, 0.8, 0.1)) @ Matrix.Rotation(0.7, 4, "X") @ Matrix.Scale(1.1, 4)),
         ("Other", "sheet", Matrix.Translation((1.5, 0.0, -0.5)) @ turn),
+        ("Cube2", "cube", Matrix.Translation((0.5, 0.35, 0.2)) @ Matrix.Rotation(0.5, 4, "Y") @ Matrix.Scale(0.8, 4)),
     ):
         ob = bpy.data.objects.new(name, meshes[mesh] if mesh else None)
         ob.matrix_world = mat
         collection.objects.link(ob)
         object_props.append((ob, mesh))
+    object_props.append((rig_object(collection), None))
     bpy.context.view_layer.update()
     return object_props
+
+
+def rig_object(collection):
+    """An armature with bones named as the vertex groups, posed. Saved beside the reference for the test."""
+    arm = bpy.data.armatures.new("Rig")
+    rig = bpy.data.objects.new("Rig", arm)
+    rig.matrix_world = Matrix.Translation((0.1, 0.2, -0.1)) @ Matrix.Rotation(0.3, 4, "Z")
+    collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, head, tail, parent, radii, segments, deform in (
+        ("Group", (0.0, 0.0, -0.6), (0.0, 0.1, 0.3), None, (0.3, 0.2, 0.4, 1.0), 1, True),
+        ("Side.L", (0.3, 0.0, 0.0), (1.0, 0.2, 0.3), "Group", (0.2, 0.15, 0.3, 0.8), 3, True),
+        ("Side.R", (-0.3, 0.0, 0.1), (-1.0, -0.1, 0.2), "Group", (0.25, 0.1, 0.25, 1.5), 1, True),
+        ("far", (3.0, 3.0, 3.0), (3.5, 3.0, 3.0), None, (0.1, 0.1, 0.2, 1.0), 1, True),
+        ("nodef", (0.0, -0.4, 0.0), (0.0, -0.9, 0.0), "Group", (0.4, 0.4, 0.5, 1.0), 1, False),
+    ):
+        b = arm.edit_bones.new(name)
+        b.head, b.tail = head, tail
+        b.head_radius, b.tail_radius, b.envelope_distance, b.envelope_weight = radii
+        b.bbone_segments, b.use_deform = segments, deform
+        if parent:
+            b.parent = arm.edit_bones[parent]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for name, rotation, location, scale in (
+        ("Group", (0.3, 0.0, 0.2), (0.0, 0.1, 0.05), (1.0, 1.0, 1.0)),
+        ("Side.L", (0.0, 0.0, 0.5), (0.0, 0.0, 0.0), (1.2, 1.0, 1.0)),
+        ("Side.R", (0.0, -0.4, 0.0), (0.05, 0.0, 0.0), (1.0, 0.9, 1.0)),
+        ("nodef", (0.6, 0.0, 0.0), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)),
+    ):
+        pb = rig.pose.bones[name]
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler, pb.location, pb.scale = rotation, location, scale
+    return rig
 
 
 def reference_all(path, only=None, step=1, largest=None):
@@ -287,14 +353,21 @@ def reference_all(path, only=None, step=1, largest=None):
         for i in range(3):
             me.materials.append(bpy.data.materials.new(f"{name}{i}"))
     (main, _), *others = scene_objects(meshes)
+    rig = others[-1][0]
+    bpy.data.libraries.write(os.path.abspath(path[: -len(".json.gz")] + "_rig.blend"), {rig}, compress=True)
     for me in meshes.values():
         main.data = me
         for group in GROUPS:
             main.vertex_groups.new(name=group)
     numbers = {ob.as_pointer(): i + 1 for i, (ob, _) in enumerate(others)}
+    col = bpy.data.collections.new("Col")
+    col.objects.link(others[1][0])
+    col.objects.link(others[3][0])
+    numbers[col.as_pointer()] = 100
     matrix = lambda ob: [x for col in ob.matrix_world.transposed() for x in col]
     objects = {"0": {"mat": matrix(main), "mesh": None}}
     objects.update({str(i + 1): {"mat": matrix(ob), "mesh": mesh} for i, (ob, mesh) in enumerate(others)})
+    objects[str(len(others))]["rig"] = rig.name
     scene = bpy.context.scene
     scene.frame_set(5)
     out, used, n = [], set(), 0
@@ -312,11 +385,14 @@ def reference_all(path, only=None, step=1, largest=None):
                 continue
             if step > 1 and needs_patches(stack, meshes[name]):
                 continue
+            # The float solver isn't ported: the full reference counts it, the sample leaves it out.
+            if step > 1 and any(kind == "BOOLEAN" and p.get("solver") == "FLOAT" for kind, p in stack):
+                continue
             main.data = meshes[name]
             main.modifiers.clear()
             for kind, props in stack:
                 md = main.modifiers.new(kind, kind)
-                link = {k: others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
+                link = {k: bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
             count = len(main.modifiers)
@@ -325,7 +401,9 @@ def reference_all(path, only=None, step=1, largest=None):
                 settings_of(main.modifiers.new("After", "EDGE_SPLIT"), {"use_edge_angle": False, "use_edge_sharp": False})
             graph = bpy.context.evaluated_depsgraph_get()
             graph.update()
-            got = ref.dump(main.evaluated_get(graph).data)
+            evaluated = main.evaluated_get(graph).data
+            got = ref.dump(evaluated)
+            got["mats"] = [m.name if m else None for m in evaluated.materials]
             case = {
                 "op": label,
                 "in": name,
@@ -343,7 +421,9 @@ def reference_all(path, only=None, step=1, largest=None):
     doc = {
         "blender": bpy.app.version_string,
         "groups": GROUPS,
-        "meshes": {name: ref.dump(meshes[name]) for name in sorted(used)},
+        "meshes": {name: {**ref.dump(meshes[name]), "mats": [m.name if m else None for m in meshes[name].materials]}
+                   for name in sorted(used)},
+        "collections": {"100": [2, 4]},
         "objects": objects,
         "cases": out,
     }
