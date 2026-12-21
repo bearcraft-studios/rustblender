@@ -70,7 +70,6 @@ struct Inside {
 struct Line {
     /// Its place in the tree.
     element: usize,
-    store: usize,
     x: i32,
     y: i32,
     name: String,
@@ -345,7 +344,6 @@ impl Making<'_, '_, '_> {
         Some((
             Line {
                 element: at,
-                store: e.store,
                 x,
                 y,
                 name: e.name.clone(),
