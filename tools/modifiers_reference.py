@@ -8,6 +8,7 @@ Run inside Blender, in the background:
     blender -b --factory-startup --python-exit-code 1 --python modifiers_reference.py -- all OUT.json.gz [TYPES]
     blender -b --factory-startup --python-exit-code 1 --python modifiers_reference.py -- some OUT.json.gz
     blender -b --factory-startup --python-exit-code 1 --python modifiers_reference.py -- times OUT.json [VERTS...]
+    blender -b --factory-startup --python-exit-code 1 --python modifiers_reference.py -- rig OUT_rig.blend
 
 `all`: {"meshes": {name: mesh}, "objects": {number: {"mat": 16 numbers, "mesh": name}}, "cases": [case, ...]},
 the meshes as in `bmesh_reference.py`. A case is {"op": the modifier's type, "in": mesh, "args": what was set,
@@ -347,6 +348,20 @@ def rig_object(collection):
     return rig
 
 
+def write_rig(path, rig):
+    """The rig in a scene of its own, which the dependency graph poses in the test."""
+    scene = bpy.data.scenes.new("RigScene")
+    scene.collection.objects.link(rig)
+    bpy.data.libraries.write(os.path.abspath(path), {scene}, compress=True)
+
+
+def reference_rig(path):
+    """Only the rig's file, as `reference_all` writes it beside its reference."""
+    meshes = ref.test_meshes()
+    *_, (rig, _) = scene_objects(meshes)
+    write_rig(path, rig)
+
+
 def reference_all(path, only=None, step=1, largest=None):
     meshes = ref.test_meshes()
     for name, me in meshes.items():
@@ -354,7 +369,7 @@ def reference_all(path, only=None, step=1, largest=None):
             me.materials.append(bpy.data.materials.new(f"{name}{i}"))
     (main, _), *others = scene_objects(meshes)
     rig = others[-1][0]
-    bpy.data.libraries.write(os.path.abspath(path[: -len(".json.gz")] + "_rig.blend"), {rig}, compress=True)
+    write_rig(path[: -len(".json.gz")] + "_rig.blend", rig)
     for me in meshes.values():
         main.data = me
         for group in GROUPS:
@@ -517,6 +532,8 @@ def main():
         reference_all(args[1], set(args[2].split(",")) if len(args) > 2 else None)
     elif args[0] == "some":
         reference_all(args[1], None, 3, 60_000)
+    elif args[0] == "rig":
+        reference_rig(args[1])
     elif args[0] == "times":
         reference_times(args[1], [int(a) for a in args[2:]] or [100_000])
     else:
