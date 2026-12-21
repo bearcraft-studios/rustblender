@@ -161,7 +161,8 @@ mod tests {
         let upgrade = Options { upgrade: true, ..Options::default() };
         let file = data.join("v293_gpencil.blend");
         let missed = save_file(&file, &out, upgrade).unwrap().missed;
-        assert!(missed.iter().any(|m| m.contains("grease pencil layers")), "{missed:?}");
+        // Layer tint and thickness and the thickness factor are modifiers now.
+        assert!(!missed.iter().any(|m| m.contains("modifiers now") || m.contains("a modifier now")), "{missed:?}");
         assert!(save_file(&file, &out, Options::default()).unwrap().missed.is_empty());
         assert!(save_file(&data.join("v293_rig.blend"), &out, upgrade).is_ok());
         std::fs::remove_file(&out).unwrap();

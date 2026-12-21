@@ -17,8 +17,9 @@
 use super::anim::{all_fcurves, all_nla_strips, animdata, escape, path_block, set_string};
 use super::attributes::unique_name_with;
 use super::common::modifiers;
-use super::nodes::{hash_string, random_id};
+use super::nodes::{Tree, add_group, hash_string, interface_sockets, random_id};
 use super::strips::{head, modify_head};
+use super::{enums as e, idprop};
 use crate::bmain::{ListAt, Main};
 use core::mem::offset_of;
 use dna::{DnaDefault, DnaStruct, GpencilModifierData, GreasePencilModifierInfluenceData, ModifierData, Ptr};
@@ -1432,4 +1433,133 @@ fn scale_fcurve_values(main: &mut Main<'_>, owner: usize, f: usize, factor: f32)
     }
     main.modify::<dna::FCurve>(f, 0, |c| c.flag &= !FCURVE_INT_VALUES);
     keys_changed
+}
+
+/// `BKE_modifier_new`'s header for a kind enabled in edit mode, named `wanted` (cut to a name's
+/// length) made unique (`BKE_modifier_unique_name`), at the end of the list, its id made from
+/// that name (`BKE_modifiers_persistent_uid_init` after `BLI_addtail`): how the layer adjustments
+/// and the thickness factor add their modifiers.
+fn add_named<T: DnaStruct>(main: &mut Main<'_>, ob: usize, md: &T, kind: i32, wanted: &str) -> usize {
+    let others: Vec<ModifierData> = modifiers(main, ob).into_iter().filter_map(|m| head(main, m)).collect();
+    let mut cut = [0u8; 64];
+    dna::set_str(&mut cut, wanted);
+    let name = unique_name_with('.', &dna::str_of(&cut), |n| others.iter().any(|o| dna::str_of(&o.name) == n));
+    let uid = random_id(hash_string(&name) as u32, |id| others.iter().any(|o| o.persistent_uid == id));
+    let b = main.add_struct(ob, md);
+    main.addtail(ListAt { block: ob, offset: offset_of!(dna::Object, modifiers) }, b);
+    modify_head::<ModifierData>(main, b, |m| {
+        m.r#type = kind;
+        m.persistent_uid = uid;
+        dna::set_str(&mut m.name, &name);
+        m.mode = (e::eModifierMode_Realtime | e::eModifierMode_Render | e::eModifierMode_Editmode) as u32;
+        m.flag = MODIFIER_FLAG_OVERRIDE_LIBRARY_LOCAL;
+        m.ui_expand_flag = 1;
+    });
+    b
+}
+
+/// `OFFSET_RADIUS_NODETREE_NAME`.
+const OFFSET_RADIUS: &str = "Offset Radius GPv3 Conversion";
+
+/// `offset_radius_ntree_ensure` for a local object: the group of that name if the file has one,
+/// else a new one (`offset_radius_node_tree_add`, made by Blender into `nodes.blend`) with no
+/// users (`id_us_min`; the modifiers' uses are not counted).
+fn offset_radius_tree(main: &mut Main<'_>) -> Option<usize> {
+    let named = |main: &Main<'_>, nt: usize| {
+        main.get::<dna::bNodeTree>(nt, 0)
+            .is_some_and(|t| t.id.lib.is_null() && dna::str_of(&t.id.name).get(2..) == Some(OFFSET_RADIUS))
+    };
+    if let Some(nt) = main.ids(*b"NT").into_iter().find(|&nt| named(main, nt)) {
+        return Some(nt);
+    }
+    let nt = add_group(main, OFFSET_RADIUS)?;
+    main.modify::<dna::bNodeTree>(nt, 0, |t| t.id.us = 0);
+    // The original sets the offset's subtype in its data only, so its type stays
+    // "NodeSocketFloat"; set from Python, as in the template, it is in the type's name.
+    for (b, s) in interface_sockets(main, Tree { owner: nt, block: nt }) {
+        let idname = main.string(nt, s.socket_type).unwrap_or_default();
+        let ptr = main.add_str(nt, super::v401::base_socket_idname(&idname));
+        main.modify::<dna::bNodeTreeInterfaceSocket>(b, 0, |s| s.socket_type = ptr);
+    }
+    Some(nt)
+}
+
+/// Whether `source_has_animation_to_convert` of an `AnimDataConvertor` from the old data to the
+/// object answers yes: it does whenever the data has animation data at all, the two IDs being
+/// of different kinds, so every layer then gets both modifiers.
+fn data_animated(main: &Main<'_>, gd: usize) -> bool {
+    animdata(main, (gd, gd)).is_some()
+}
+
+/// `layer_adjustments_to_modifiers`: each layer's tint becomes a Tint modifier of that layer and
+/// its thickness change a "Thickness <layer>" modifier of the Offset Radius group, after all the
+/// others. Moving their animation from the data to the object is not ported (said once).
+pub(super) fn layer_adjustments(main: &mut Main<'_>, gd: usize, ob: usize) {
+    let Some(g) = main.get::<dna::bGPdata>(gd, 0) else { return };
+    let animated = data_animated(main, gd);
+    let scale = main.get::<dna::Object>(ob, 0).map_or([1.0; 3], |o| o.scale);
+    for l in main.list(gd, g.layers.first_) {
+        let Some(gpl) = main.get::<dna::bGPDlayer>(l, 0) else { continue };
+        let info = dna::str_of(&gpl.info).into_owned();
+        let tint_factor = gpl.tintcolor[3];
+        if tint_factor > 0.0 || animated {
+            let mut md = dna::GreasePencilTintModifierData::dna_default();
+            // `init_data`: the influence curve and a ramp from white to black.
+            md.influence.custom_curve = super::common::line_curve(main, ob, true, |_| {});
+            let mut ramp = super::v503::colorband_init(true);
+            let [first, second, ..] = &mut ramp.data;
+            (first.r, first.g, first.b, first.a, first.pos) = (1.0, 1.0, 1.0, 1.0, 0.0);
+            (second.r, second.g, second.b, second.a, second.pos) = (0.0, 0.0, 0.0, 1.0, 1.0);
+            ramp.tot = 2;
+            md.color_ramp = main.add_data(ob, &[ramp]);
+            md.color = [gpl.tintcolor[0], gpl.tintcolor[1], gpl.tintcolor[2]];
+            md.factor = tint_factor;
+            dna::set_str(&mut md.influence.layer_name, &info);
+            add_named(main, ob, &md, MOD_TINT, &format!("Tint {info}"));
+        }
+        if gpl.line_change != 0 || animated {
+            // One old "pixel" as a radius, through the object's mean scale; it may be negative.
+            let uniform_object_scale = (scale[0] + scale[1] + scale[2]) / 3.0;
+            let px = f32::from(gpl.line_change) * LEGACY_RADIUS_CONVERSION_FACTOR;
+            let radius_offset = if uniform_object_scale == 0.0 { 0.0 } else { px / uniform_object_scale };
+            let Some(group) = offset_radius_tree(main) else {
+                main.miss(
+                    "4.3.3 thickness of grease pencil layers: not ported: the Offset Radius group (not in nodes.blend)",
+                );
+                continue;
+            };
+            let mut cut = [0u8; 64];
+            dna::set_str(&mut cut, &format!("Thickness {info}"));
+            let mut md = super::auto_smooth::nodes_modifier(main, ob, &dna::str_of(&cut), Some(group));
+            md.modifier.layout_panel_open_flag |= 1 << e::NODES_MODIFIER_PANEL_WARNINGS;
+            let props = idprop::new_group(main, ob, "Nodes Modifier Settings");
+            let offset = idprop::new_float(main, ob, "Socket_2", radius_offset);
+            let mut ui = dna::IDPropertyUIDataFloat::dna_default();
+            let most = f64::from(f32::MAX);
+            (ui.min, ui.max, ui.soft_min, ui.soft_max, ui.step, ui.precision) = (-most, most, 0.0, most, 1.0, 3);
+            ui.base.rna_subtype = e::PROP_TRANSLATION;
+            let ui = main.add_data(ob, &[ui]);
+            main.modify::<dna::IDProperty>(offset, 0, |p| p.ui_data = ui);
+            idprop::add(main, props, offset);
+            let layer = idprop::new_string(main, ob, "Socket_3", &info);
+            idprop::add(main, props, layer);
+            md.settings_legacy.properties = main.address(props);
+            let b = main.add_struct(ob, &md);
+            main.addtail(ListAt { block: ob, offset: offset_of!(dna::Object, modifiers) }, b);
+        }
+    }
+}
+
+/// `thickness_factor_to_modifier`: the data's thickness factor becomes a Thickness modifier
+/// after all the others. Moving its animation (`pixel_factor`) to the object is not ported.
+pub(super) fn thickness_factor(main: &mut Main<'_>, gd: usize, ob: usize) {
+    let Some(g) = main.get::<dna::bGPdata>(gd, 0) else { return };
+    if g.pixfactor == 1.0 && !data_animated(main, gd) {
+        return;
+    }
+    let mut md = dna::GreasePencilThickModifierData::dna_default();
+    // `init_data`'s influence curve.
+    md.influence.custom_curve = super::common::line_curve(main, ob, true, |_| {});
+    md.thickness_fac = g.pixfactor;
+    add_named(main, ob, &md, MOD_THICKNESS, "Thickness");
 }

@@ -156,19 +156,22 @@ pub(super) fn convert(main: &mut Main<'_>) {
     let mut pencils = Vec::new();
     for (name, gd) in &named {
         let users = objects.iter().filter(|(_, used)| used == gd).count() as i32;
-        note_what_is_not_ported(main, *gd, users > 0);
+        note_what_is_not_ported(main, *gd);
         if let Some(gp) = legacy_to_grease_pencil(main, *gd, name, users) {
             moved.insert(main.address(*gd).0, main.address(gp));
             pencils.push(gp);
         }
     }
 
-    for &(ob, _) in &objects {
+    for &(ob, gd) in &objects {
         main.modify::<dna::Object>(ob, 0, |o| o.r#type = e::OB_GREASE_PENCIL as i16);
         // `legacy_object_modifiers`, while the old data is still there.
         super::grease_pencil_modifiers::convert(main, ob);
         // `legacy_object_thickness_modifier_thickness_anim`.
         super::grease_pencil_modifiers::thickness_animation(main, ob);
+        // After all other modifiers; the thickness factor after all other changes to the radii.
+        super::grease_pencil_modifiers::layer_adjustments(main, gd, ob);
+        super::grease_pencil_modifiers::thickness_factor(main, gd, ob);
     }
 
     // `BKE_libblock_remap_multiple`: every use of the old IDs. Those are in structs only, and raw
@@ -197,20 +200,14 @@ fn id_name(main: &Main<'_>, id: usize) -> String {
     name.get(2..).unwrap_or_default().to_owned()
 }
 
-/// Says which parts of the conversion this data needs that are not ported.
-fn note_what_is_not_ported(main: &mut Main<'_>, gd: usize, used_by_object: bool) {
-    let Some(g) = main.get::<bGPdata>(gd, 0) else { return };
-    let adjusted = |l: usize| main.get::<bGPDlayer>(l, 0).is_some_and(|l| l.tintcolor[3] > 0.0 || l.line_change != 0);
-    if used_by_object && main.list(gd, g.layers.first_).into_iter().any(adjusted) {
-        main.miss("4.3.3 tint and thickness of grease pencil layers, which are modifiers now");
-    }
-    if used_by_object && g.pixfactor != 1.0 {
-        main.miss("4.3.3 thickness factor of grease pencil, which is a modifier now");
-    }
+/// Says which parts of the conversion this data needs that are not ported: `AnimDataConvertor`
+/// between IDs, which renames the layers' paths and moves the animation of their tint and
+/// thickness and of the thickness factor from the data to the object's new modifiers.
+fn note_what_is_not_ported(main: &mut Main<'_>, gd: usize) {
     if let Some(a) = animdata(main, (gd, gd)).and_then(|b| main.get::<dna::AnimData>(b, 0))
         && !(a.action.is_null() && a.tmpact.is_null() && a.drivers.first_.is_null() && a.nla_tracks.first_.is_null())
     {
-        main.miss("4.3.3 animation of grease pencil layers, whose paths changed");
+        main.miss("4.3.3 animation of grease pencil layers, whose paths changed, and of their tint and thickness, which moves to the object");
     }
 }
 
