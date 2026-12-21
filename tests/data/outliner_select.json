@@ -1,0 +1,2711 @@
+{
+"blender": "5.3.1",
+"window": [
+1920,
+1080,
+1.0
+],
+"files": [
+{
+"file": "assets/startup.blend",
+"lines": [
+"Scene Collection",
+"Scene Collection/Collection",
+"Scene Collection/Collection/Camera",
+"Scene Collection/Collection/Camera/Camera",
+"Scene Collection/Collection/Cube",
+"Scene Collection/Collection/Cube/Cube",
+"Scene Collection/Collection/Cube/Cube/Material",
+"Scene Collection/Collection/Light",
+"Scene Collection/Collection/Light/Light"
+],
+"steps": [
+{
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "name",
+"mods": "",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "name",
+"mods": "",
+"xy": [
+1667,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light"
+],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera",
+"Light"
+],
+"active": "Camera",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+3
+],
+[
+"Scene Collection/Collection/Light",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera",
+"Cube"
+],
+"active": "Camera",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+3
+],
+[
+"Scene Collection/Collection/Cube",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Camera",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+2
+],
+[
+"Scene Collection/Collection/Cube",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube",
+"Light"
+],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "name",
+"mods": "",
+"xy": [
+1647,
+996
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera",
+"Cube",
+"Light"
+],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+3
+],
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Light",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "",
+"part": "below",
+"mods": "",
+"xy": [
+1639,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "arrow",
+"mods": "",
+"xy": [
+1629,
+956
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Light",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube/Cube",
+"part": "name",
+"mods": "",
+"xy": [
+1687,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Cube/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube/Cube",
+"part": "arrow",
+"mods": "",
+"xy": [
+1649,
+936
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Cube/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube/Cube/Material",
+"part": "name",
+"mods": "",
+"xy": [
+1707,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Cube/Cube/Material",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera",
+"part": "name",
+"mods": "ctrl shift",
+"xy": [
+1667,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera",
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Cube",
+1
+],
+[
+"Scene Collection/Collection/Cube/Cube",
+1
+],
+[
+"Scene Collection/Collection/Cube/Cube/Material",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Scene Collection",
+"part": "name",
+"mods": "",
+"xy": [
+1627,
+1016
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Cube",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "icon",
+"mods": "",
+"xy": [
+1649,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "icon",
+"mods": "ctrl",
+"xy": [
+1649,
+896
+],
+"ret": {
+"item_activate": [
+"CANCELLED"
+]
+},
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "right",
+"mods": "",
+"xy": [
+1799,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light"
+],
+"active": "Light",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera",
+"part": "columns",
+"mods": "",
+"xy": [
+1908,
+976
+],
+"ret": {
+"item_activate": [
+"CANCELLED"
+]
+},
+"state": {
+"selected": [
+"Light"
+],
+"active": "Light",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "arrow",
+"mods": "shift",
+"xy": [
+1609,
+996
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light"
+],
+"active": "Light",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera/Camera",
+"part": "name",
+"mods": "",
+"xy": [
+1687,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera"
+],
+"active": "Camera",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Camera/Camera",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "arrow",
+"mods": "shift",
+"xy": [
+1609,
+996
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera"
+],
+"active": "Camera",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Camera/Camera",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "arrow",
+"mods": "",
+"xy": [
+1609,
+996
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera"
+],
+"active": "Camera",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Camera/Camera",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "name",
+"mods": "",
+"xy": [
+1667,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light"
+],
+"active": "Light",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "",
+"part": "below",
+"mods": "ctrl",
+"xy": [
+1639,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Light",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Camera",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera"
+],
+"active": "Camera",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera",
+"Cube"
+],
+"active": "Cube",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Cube",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Camera"
+],
+"active": "Cube",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/Collection/Camera",
+1
+],
+[
+"Scene Collection/Collection/Cube",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+}
+]
+},
+{
+"file": "tests/data/v503_scene.blend",
+"lines": [
+"Scene Collection",
+"Scene Collection/Collection",
+"Scene Collection/Collection/Camera",
+"Scene Collection/Collection/Camera/Camera",
+"Scene Collection/Collection/Cube",
+"Scene Collection/Collection/Cube/Cube",
+"Scene Collection/Collection/Cube/Cube/Material",
+"Scene Collection/Collection/Light",
+"Scene Collection/Collection/Light/Light",
+"Scene Collection/Collection/NgonDisc",
+"Scene Collection/Collection/NgonDisc/Circle",
+"Scene Collection/Collection/Sphere",
+"Scene Collection/Collection/Sphere/SphereMesh",
+"Scene Collection/Collection/Sphere/SphereMesh/Red",
+"Scene Collection/Collection/Sphere/SphereMesh/Gold",
+"Scene Collection/Collection/Sphere/ConeChild",
+"Scene Collection/Collection/Sphere/ConeChild/Cone",
+"Scene Collection/Extra",
+"Scene Collection/Extra/Monkey",
+"Scene Collection/Extra/Monkey/Suzanne",
+"Scene Collection/CubeTwin",
+"Scene Collection/CubeTwin/Cube",
+"Scene Collection/CubeTwin/Cube/Material",
+"Scene Collection/Hidden",
+"Scene Collection/Hidden/Cube",
+"Scene Collection/Hidden/Cube/Material"
+],
+"steps": [
+{
+"state": {
+"selected": [
+"Cube"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Sphere",
+"part": "name",
+"mods": "",
+"xy": [
+1667,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Sphere"
+],
+"active": "Sphere",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Sphere",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Light",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light",
+"NgonDisc",
+"Sphere"
+],
+"active": "Sphere",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+1
+],
+[
+"Scene Collection/Collection/NgonDisc",
+1
+],
+[
+"Scene Collection/Collection/Sphere",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1647,
+876
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light",
+"NgonDisc",
+"Sphere"
+],
+"active": "Sphere",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+1
+],
+[
+"Scene Collection/Collection/NgonDisc",
+1
+],
+[
+"Scene Collection/Collection/Sphere",
+1
+],
+[
+"Scene Collection/Extra",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "arrow",
+"mods": "",
+"xy": [
+1609,
+996
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Light",
+"NgonDisc",
+"Sphere"
+],
+"active": "Sphere",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Collection/Light",
+1
+],
+[
+"Scene Collection/Collection/NgonDisc",
+1
+],
+[
+"Scene Collection/Collection/Sphere",
+1
+],
+[
+"Scene Collection/Extra",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra/Monkey",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Monkey"
+],
+"active": "Sphere",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Extra",
+3
+],
+[
+"Scene Collection/Extra/Monkey",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "CubeTwin",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1647,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin",
+"Monkey"
+],
+"active": "CubeTwin",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Extra",
+1
+],
+[
+"Scene Collection/Extra/Monkey",
+1
+],
+[
+"Scene Collection/CubeTwin",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra",
+"part": "name",
+"mods": "",
+"xy": [
+1647,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "CubeTwin",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Extra",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "CubeTwin",
+"part": "name",
+"mods": "ctrl shift",
+"xy": [
+1647,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin",
+"Monkey"
+],
+"active": "CubeTwin",
+"collection": "Extra",
+"marks": [
+[
+"Scene Collection/Extra",
+3
+],
+[
+"Scene Collection/Extra/Monkey",
+1
+],
+[
+"Scene Collection/CubeTwin",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1647,
+996
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin",
+"Monkey"
+],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+3
+],
+[
+"Scene Collection/Extra",
+1
+],
+[
+"Scene Collection/Extra/Monkey",
+1
+],
+[
+"Scene Collection/CubeTwin",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Scene Collection",
+"part": "name",
+"mods": "shift",
+"xy": [
+1627,
+1016
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection",
+1
+],
+[
+"Scene Collection/Collection",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "",
+"part": "below",
+"mods": "",
+"xy": [
+1639,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra/Monkey",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Monkey"
+],
+"active": "Monkey",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Extra/Monkey",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra/Monkey",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "Monkey",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Extra/Monkey",
+2
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "CubeTwin",
+"part": "right",
+"mods": "",
+"xy": [
+1779,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin"
+],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/CubeTwin",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Extra",
+"part": "arrow",
+"mods": "",
+"xy": [
+1609,
+976
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin"
+],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/CubeTwin",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "CubeTwin",
+"part": "name",
+"mods": "shift",
+"xy": [
+1647,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin"
+],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/CubeTwin",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection",
+"part": "arrow",
+"mods": "",
+"xy": [
+1609,
+996
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"CubeTwin"
+],
+"active": "CubeTwin",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/CubeTwin",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/Cube",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"Cube",
+"CubeTwin"
+],
+"active": "Cube",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/Cube",
+3
+],
+[
+"Scene Collection/CubeTwin",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Collection/NgonDisc",
+"part": "icon",
+"mods": "",
+"xy": [
+1649,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"NgonDisc"
+],
+"active": "NgonDisc",
+"collection": "Collection",
+"marks": [
+[
+"Scene Collection/Collection/NgonDisc",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+}
+]
+},
+{
+"file": "tests/data/v503_depsgraph.blend",
+"lines": [
+"Scene Collection",
+"Scene Collection/A",
+"Scene Collection/A/B",
+"Scene Collection/A/B/C",
+"Scene Collection/A/B/C/InC.0",
+"Scene Collection/A/B/C/InC.0/InC.0",
+"Scene Collection/A/B/C/InC.child",
+"Scene Collection/A/B/C/InC.child/InC.child",
+"Scene Collection/A/B/C/InTwo",
+"Scene Collection/A/B/C/InTwo/InTwo",
+"Scene Collection/A/B/InB.0",
+"Scene Collection/A/B/InB.0/InB.0",
+"Scene Collection/A/B/InB.1",
+"Scene Collection/A/B/InB.1/InB.1",
+"Scene Collection/A/NoRender",
+"Scene Collection/A/NoRender/InNoRender.0",
+"Scene Collection/A/NoRender/InNoRender.0/InNoRender.0",
+"Scene Collection/A/InA.0",
+"Scene Collection/A/InA.0/InA.0",
+"Scene Collection/A/InA.1",
+"Scene Collection/A/InA.1/InA.1",
+"Scene Collection/A/InTwo",
+"Scene Collection/A/InTwo/InTwo",
+"Scene Collection/Hidden",
+"Scene Collection/Hidden/InHidden.0",
+"Scene Collection/Hidden/InHidden.0/InHidden.0",
+"Scene Collection/Hidden/InHidden.0/InC.child",
+"Scene Collection/Hidden/InHidden.1",
+"Scene Collection/Hidden/InHidden.1/InHidden.1",
+"Scene Collection/Excluded",
+"Scene Collection/Holdout",
+"Scene Collection/Holdout/InHoldout.0",
+"Scene Collection/Holdout/InHoldout.0/InHoldout.0",
+"Scene Collection/Indirect",
+"Scene Collection/Indirect/InIndirect.0",
+"Scene Collection/Indirect/InIndirect.0/InIndirect.0",
+"Scene Collection/Local",
+"Scene Collection/Local/InLocal.0",
+"Scene Collection/Local/InLocal.0/InLocal.0",
+"Scene Collection/Camera",
+"Scene Collection/Camera/Camera",
+"Scene Collection/Camera/Camera/Animation",
+"Scene Collection/Camera/Camera/Animation/CameraAction",
+"Scene Collection/Camera/Camera/Animation/CameraAction/Camera",
+"Scene Collection/Curve",
+"Scene Collection/Curve/Curve",
+"Scene Collection/Curve/ByCurveVert",
+"Scene Collection/Driven.0",
+"Scene Collection/Driven.0/Animation",
+"Scene Collection/Driven.0/Animation/Drivers",
+"Scene Collection/Driven.0/Animation/Drivers/Root",
+"Scene Collection/Driven.0/Driven.0",
+"Scene Collection/Driven.1",
+"Scene Collection/Driven.1/Animation",
+"Scene Collection/Driven.1/Animation/Drivers",
+"Scene Collection/Driven.1/Animation/Drivers/Root",
+"Scene Collection/Driven.1/Animation/Drivers/Root",
+"Scene Collection/Driven.1/Animation/Drivers/Root",
+"Scene Collection/Driven.1/Animation/Drivers/Driven.0",
+"Scene Collection/Driven.1/Animation/Drivers/Driven.0",
+"Scene Collection/Driven.1/Animation/Drivers/Driven.0",
+"Scene Collection/Driven.1/Animation/Drivers/Driven.1",
+"Scene Collection/Driven.1/Driven.1",
+"Scene Collection/Driven.1/Driven.2",
+"Scene Collection/Driven.1/Driven.2/Animation",
+"Scene Collection/Driven.1/Driven.2/Animation/Drivers",
+"Scene Collection/Driven.1/Driven.2/Driven.2",
+"Scene Collection/Driven.1/Driven.2/Driven.3",
+"Scene Collection/Driven.1/Driven.2/Driven.3/Driven.3",
+"Scene Collection/Grid",
+"Scene Collection/Grid/Grid",
+"Scene Collection/Grid/Grid/Surface",
+"Scene Collection/Grid/ByVert",
+"Scene Collection/Grid/ByVert3",
+"Scene Collection/Grid/ByVertOff",
+"Scene Collection/HideEye",
+"Scene Collection/HideEye/HideEye",
+"Scene Collection/HideRender",
+"Scene Collection/HideRender/Animation",
+"Scene Collection/HideRender/Animation/HideRenderAction",
+"Scene Collection/HideRender/Animation/HideRenderAction/HideRender",
+"Scene Collection/HideRender/HideRender",
+"Scene Collection/HideViewport",
+"Scene Collection/HideViewport/HideViewport",
+"Scene Collection/HideViewport/UnderHidden",
+"Scene Collection/Instance.A",
+"Scene Collection/Instance.A/A",
+"Scene Collection/Instance.Hidden",
+"Scene Collection/Instance.Hidden/Hidden",
+"Scene Collection/Instance.Off",
+"Scene Collection/Instance.Off/OnlyInstanced",
+"Scene Collection/Instance.OnlyInstanced",
+"Scene Collection/Instance.OnlyInstanced/OnlyInstanced",
+"Scene Collection/Lattice",
+"Scene Collection/Lattice/Lattice",
+"Scene Collection/Lattice/ByLattice",
+"Scene Collection/Lattice/ByLattice/ByLattice",
+"Scene Collection/OnFaces",
+"Scene Collection/OnFaces/OnFaces",
+"Scene Collection/OnFaces/OnFaces.child",
+"Scene Collection/OnFaces/OnFaces.child/OnFaces.child",
+"Scene Collection/OnFaces/OnFaces.deep",
+"Scene Collection/OnFaces/OnFaces.deep/C",
+"Scene Collection/OnFaces/OnFaces.tri",
+"Scene Collection/OnFaces/OnFaces.tri/OnFaces.tri",
+"Scene Collection/OnFaces/OnFaces.tri/OnFaces.tri.child",
+"Scene Collection/OnFaces/OnFaces.tri/OnFaces.tri.child/OnFaces.tri.child",
+"Scene Collection/OnVerts",
+"Scene Collection/OnVerts/OnVerts",
+"Scene Collection/OnVerts/OnVerts.child",
+"Scene Collection/OnVerts/OnVerts.child/OnVerts.child",
+"Scene Collection/OnVerts/OnVerts.deep",
+"Scene Collection/OnVerts/OnVerts.deep/C",
+"Scene Collection/OnVerts/OnVerts.tri",
+"Scene Collection/OnVerts/OnVerts.tri/OnVerts.tri",
+"Scene Collection/OnVerts/OnVerts.tri/OnVerts.tri.child",
+"Scene Collection/OnVerts/OnVerts.tri/OnVerts.tri.child/OnVerts.tri.child",
+"Scene Collection/Root",
+"Scene Collection/Root/Animation",
+"Scene Collection/Root/Animation/RootAction",
+"Scene Collection/Root/Animation/RootAction/Root",
+"Scene Collection/Root/Lamp",
+"Scene Collection/Root/Lamp/Lamp",
+"Scene Collection/Root/Lamp/Lamp/Animation",
+"Scene Collection/Root/Lamp/Lamp/Animation/Drivers",
+"Scene Collection/Root/Lamp/Lamp/Animation/Drivers/Root",
+"Scene Collection/Root/Rot.AXIS_ANGLE",
+"Scene Collection/Root/Rot.AXIS_ANGLE/Rot.AXIS_ANGLE",
+"Scene Collection/Root/Rot.XYZ",
+"Scene Collection/Root/Rot.XYZ/Rot.XYZ",
+"Scene Collection/Root/Rot.XZY",
+"Scene Collection/Root/Rot.XZY/Rot.XZY",
+"Scene Collection/Root/Rot.XZY/Rot.YXZ",
+"Scene Collection/Root/Rot.XZY/Rot.YXZ/Rot.YXZ",
+"Scene Collection/Root/Rot.XZY/Rot.YXZ/Rot.YZX",
+"Scene Collection/Root/Rot.XZY/Rot.YXZ/Rot.YZX/Rot.YZX",
+"Scene Collection/Root/Rot.ZXY",
+"Scene Collection/Root/Rot.ZXY/Rot.ZXY",
+"Scene Collection/Root/Rot.ZXY/Rot.ZYX",
+"Scene Collection/Root/Rot.ZXY/Rot.ZYX/Rot.ZYX",
+"Scene Collection/Root/Rot.ZXY/Rot.ZYX/Rot.QUATERNION",
+"Scene Collection/Root/Rot.ZXY/Rot.ZYX/Rot.QUATERNION/Rot.QUATERNION",
+"Scene Collection/Root/Tracked",
+"Scene Collection/Root/Tracked/Tracked",
+"Scene Collection/Root/Tracked/Shared",
+"Scene Collection/Root/Tracked/Shared/Grid",
+"Scene Collection/Root/Tracked/Shared/Grid/Surface",
+"Scene Collection/Shaped",
+"Scene Collection/Shaped/Shaped",
+"Scene Collection/Shaped/Shaped/Key",
+"Scene Collection/Shaped/Shaped/Key/Basis",
+"Scene Collection/Shaped/Shaped/Key/Up",
+"Scene Collection/Shaped/Shaped/Key/Side"
+],
+"steps": [
+{
+"state": {
+"selected": [],
+"active": null,
+"collection": "Scene Collection",
+"marks": [],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InC.0",
+"part": "name",
+"mods": "",
+"xy": [
+1707,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.0"
+],
+"active": "InC.0",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/A/B/C/InC.0",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/InB.0",
+"part": "name",
+"mods": "shift",
+"xy": [
+1687,
+876
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.0",
+"InC.0",
+"InC.child",
+"InTwo"
+],
+"active": "InC.0",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/A/B/C/InC.0",
+3
+],
+[
+"Scene Collection/A/B/C/InC.child",
+1
+],
+[
+"Scene Collection/A/B/C/InTwo",
+1
+],
+[
+"Scene Collection/A/B/InB.0",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InTwo",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1707,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.0",
+"InC.0",
+"InC.child",
+"InTwo"
+],
+"active": "InTwo",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/C/InC.child",
+1
+],
+[
+"Scene Collection/A/B/C/InTwo",
+3
+],
+[
+"Scene Collection/A/B/InB.0",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B",
+"part": "name",
+"mods": "",
+"xy": [
+1667,
+976
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "InTwo",
+"collection": "B",
+"marks": [
+[
+"Scene Collection/A/B",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InTwo",
+"part": "name",
+"mods": "ctrl shift",
+"xy": [
+1707,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.0",
+"InC.child",
+"InTwo"
+],
+"active": "InTwo",
+"collection": "B",
+"marks": [
+[
+"Scene Collection/A/B",
+3
+],
+[
+"Scene Collection/A/B/C",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/C/InC.child",
+1
+],
+[
+"Scene Collection/A/B/C/InTwo",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InC.child",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1707,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.0",
+"InC.child",
+"InTwo"
+],
+"active": "InC.child",
+"collection": "B",
+"marks": [
+[
+"Scene Collection/A/B",
+1
+],
+[
+"Scene Collection/A/B/C",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/C/InC.child",
+3
+],
+[
+"Scene Collection/A/B/C/InTwo",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C",
+"part": "arrow",
+"mods": "",
+"xy": [
+1649,
+956
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.0",
+"InC.child",
+"InTwo"
+],
+"active": "InC.child",
+"collection": "B",
+"marks": [
+[
+"Scene Collection/A/B",
+1
+],
+[
+"Scene Collection/A/B/C",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/C/InC.child",
+3
+],
+[
+"Scene Collection/A/B/C/InTwo",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/InB.1",
+"part": "name",
+"mods": "shift",
+"xy": [
+1687,
+916
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1"
+],
+"active": "InB.1",
+"collection": "B",
+"marks": [
+[
+"Scene Collection/A/B/InB.1",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/NoRender",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1667,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1"
+],
+"active": "InB.1",
+"collection": "NoRender",
+"marks": [
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1647,
+996
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1"
+],
+"active": "InB.1",
+"collection": "A",
+"marks": [
+[
+"Scene Collection/A",
+3
+],
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C",
+"part": "arrow",
+"mods": "shift",
+"xy": [
+1649,
+956
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1"
+],
+"active": "InB.1",
+"collection": "A",
+"marks": [
+[
+"Scene Collection/A",
+3
+],
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InC.0",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1707,
+936
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1",
+"InC.0"
+],
+"active": "InC.0",
+"collection": "A",
+"marks": [
+[
+"Scene Collection/A",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+3
+],
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "Scene Collection",
+"part": "name",
+"mods": "ctrl",
+"xy": [
+1627,
+1016
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InB.1",
+"InC.0"
+],
+"active": "InC.0",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection",
+3
+],
+[
+"Scene Collection/A",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InC.child",
+"part": "icon",
+"mods": "shift",
+"xy": [
+1689,
+896
+],
+"ret": {
+"item_activate": [
+"CANCELLED"
+]
+},
+"state": {
+"selected": [
+"InB.1",
+"InC.0"
+],
+"active": "InC.0",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection",
+3
+],
+[
+"Scene Collection/A",
+1
+],
+[
+"Scene Collection/A/B/C/InC.0",
+1
+],
+[
+"Scene Collection/A/B/InB.1",
+1
+],
+[
+"Scene Collection/A/NoRender",
+1
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B/C/InC.child",
+"part": "icon",
+"mods": "",
+"xy": [
+1689,
+896
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.child"
+],
+"active": "InC.child",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/A/B/C/InC.child",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/B",
+"part": "arrow",
+"mods": "",
+"xy": [
+1629,
+976
+],
+"ret": {
+"item_activate": [
+"CANCELLED",
+"PASS_THROUGH"
+],
+"item_openclose": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [
+"InC.child"
+],
+"active": "InC.child",
+"collection": "Scene Collection",
+"marks": [
+[
+"Scene Collection/A/B/C/InC.child",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+},
+{
+"line": "A/NoRender",
+"part": "name",
+"mods": "shift",
+"xy": [
+1667,
+956
+],
+"ret": {
+"item_activate": [
+"FINISHED"
+]
+},
+"state": {
+"selected": [],
+"active": "InC.child",
+"collection": "NoRender",
+"marks": [
+[
+"Scene Collection/A/NoRender",
+3
+]
+],
+"cur": [
+0.0,
+339.0,
+-163.0,
+0.0
+]
+}
+}
+]
+}
+]
+}
