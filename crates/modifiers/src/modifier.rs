@@ -12,14 +12,15 @@
 
 use crate::dna_modifier_types::*;
 use crate::{
-    mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit,
-    mod_hook, mod_laplaciansmooth, mod_mask, mod_mirror, mod_screw, mod_simpledeform, mod_smooth, mod_solidify,
-    mod_subsurf, mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
+    mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_correctivesmooth, mod_decimate,
+    mod_displace, mod_edgesplit, mod_hook, mod_laplaciansmooth, mod_mask, mod_mirror, mod_screw, mod_simpledeform,
+    mod_smooth, mod_solidify, mod_subsurf, mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp, mod_wave, mod_weld,
+    mod_wireframe,
 };
 use blenkernel::armature::{Armature, Pose};
 use blenlib::math_matrix::Float4x4;
 use bmesh::bmesh_mesh_convert::MeshData;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,6 +84,16 @@ pub struct ModifierEvalContext<'a> {
     /// `FOREACH_COLLECTION_OBJECT_RECURSIVE` visits them: their pointers in `objects`.
     pub collections: HashMap<dna::Ptr, Vec<dna::Ptr>>,
     error: Cell<Option<&'static str>>,
+    /// `DEG_is_active(depsgraph)`: the graph of the window, the only one that may bind.
+    pub graph_is_active: bool,
+    /// The positions of `ob->data` (the mesh as stored, before the modifiers); `None` for objects that are no
+    /// mesh. Read by the modifiers whose rest shape is the original (Corrective Smooth).
+    pub original_positions: Option<Vec<[f32; 3]>>,
+    /// The bound points of Corrective Smooth modifiers, by the address of their `bind_coords`.
+    pub bind_coords: HashMap<dna::Ptr, Vec<[f32; 3]>>,
+    /// What a Corrective Smooth modifier bound in this evaluation, which the original copies to the modifier of
+    /// the original object (`BKE_modifier_get_original`); [`Self::take_bound_coords`] gives it to whoever does that.
+    bound_coords: RefCell<Option<Vec<[f32; 3]>>>,
 }
 
 impl<'a> ModifierEvalContext<'a> {
@@ -96,6 +107,10 @@ impl<'a> ModifierEvalContext<'a> {
             ctime: 1.0,
             collections: HashMap::new(),
             error: Cell::new(None),
+            graph_is_active: true,
+            original_positions: None,
+            bind_coords: HashMap::new(),
+            bound_coords: RefCell::new(None),
         }
     }
 
@@ -107,6 +122,17 @@ impl<'a> ModifierEvalContext<'a> {
     /// `BKE_modifier_set_error`: what the user reads at the modifier that runs.
     pub fn set_error(&self, message: &'static str) {
         self.error.set(Some(message));
+    }
+
+    /// What a Corrective Smooth modifier binds at this evaluation.
+    pub fn set_bound_coords(&self, coords: Vec<[f32; 3]>) {
+        *self.bound_coords.borrow_mut() = Some(coords);
+    }
+
+    /// The points [`Self::set_bound_coords`] left, if any.
+    #[must_use]
+    pub fn take_bound_coords(&self) -> Option<Vec<[f32; 3]>> {
+        self.bound_coords.borrow_mut().take()
     }
 
     /// The message [`Self::set_error`] left, if any.
@@ -178,6 +204,7 @@ modifiers! {
     Displace(DisplaceModifierData) = eModifierType_Displace;
     Smooth(SmoothModifierData) = eModifierType_Smooth;
     LaplacianSmooth(LaplacianSmoothModifierData) = eModifierType_LaplacianSmooth;
+    CorrectiveSmooth(CorrectiveSmoothModifierData) = eModifierType_CorrectiveSmooth;
     Cast(CastModifierData) = eModifierType_Cast;
     Bevel(BevelModifierData) = eModifierType_Bevel;
     SimpleDeform(SimpleDeformModifierData) = eModifierType_SimpleDeform;
@@ -213,6 +240,7 @@ impl Modifier {
                 | Self::Displace(_)
                 | Self::Smooth(_)
                 | Self::LaplacianSmooth(_)
+                | Self::CorrectiveSmooth(_)
                 | Self::Cast(_)
                 | Self::SimpleDeform(_)
                 | Self::Warp(_)
@@ -265,6 +293,9 @@ impl Modifier {
             Self::Displace(md) => deform(mesh, |mesh, co| mod_displace::deform_verts(md, ctx, mesh, co)),
             Self::Smooth(md) => deform(mesh, |mesh, co| mod_smooth::deform_verts(md, mesh, co)),
             Self::LaplacianSmooth(md) => deform(mesh, |mesh, co| mod_laplaciansmooth::deform_verts(md, mesh, co)),
+            Self::CorrectiveSmooth(md) => {
+                deform(mesh, |mesh, co| mod_correctivesmooth::deform_verts(md, ctx, mesh, co))
+            }
             Self::Cast(md) => deform(mesh, |mesh, co| mod_cast::deform_verts(md, ctx, mesh, co)),
             Self::SimpleDeform(md) => deform(mesh, |mesh, co| mod_simpledeform::deform_verts(md, ctx, mesh, co)),
             Self::Warp(md) => deform(mesh, |mesh, co| mod_warp::deform_verts(md, ctx, mesh, co)),

@@ -316,6 +316,7 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         | Modifier::EdgeSplit(_)
         | Modifier::Smooth(_)
         | Modifier::LaplacianSmooth(_)
+        | Modifier::CorrectiveSmooth(_)
         | Modifier::Bevel(_)
         | Modifier::Solidify(_)
         | Modifier::Triangulate(_)
@@ -514,6 +515,19 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         ctx.edit_mode = is_editmode;
         ctx.ctime = cx.graph.ctime;
         ctx.collections = collections;
+        // Corrective Smooth reads the mesh as stored (`ob->data`) and the points it was bound to.
+        for (_, md) in &stack {
+            if let Modifier::CorrectiveSmooth(md) = md {
+                ctx.original_positions.get_or_insert_with(|| crate::geometry::positions(data, me).to_vec());
+                if !md.bind_coords.is_null() {
+                    let bound =
+                        ob.data.array::<[f32; 3]>(md.bind_coords, i32::try_from(md.bind_coords_num).unwrap_or(0));
+                    if bound.len() == md.bind_coords_num as usize {
+                        ctx.bind_coords.insert(md.bind_coords, bound.to_vec());
+                    }
+                }
+            }
+        }
         // Those whose settings do nothing don't cost a copy of the mesh.
         let enabled = |md: &Modifier| md.is_enabled(&ctx, required_mode);
         let any_enabled = stack.iter().any(|(_, md)| enabled(md));

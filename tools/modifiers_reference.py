@@ -79,6 +79,7 @@ STRUCTS = {
     "SOLIDIFY": "SolidifyModifierData",
     "SCREW": "ScrewModifierData",
     "LAPLACIANSMOOTH": "LaplacianSmoothModifierData",
+    "CORRECTIVE_SMOOTH": "CorrectiveSmoothModifierData",
     "SUBSURF": "SubsurfModifierData",
     "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
@@ -98,6 +99,9 @@ def settings(md, numbers):
     for at in pointers:
         number = numbers.get(int.from_bytes(data[at : at + 8], "little"), 0)
         data[at : at + 8] = number.to_bytes(8, "little")
+    if md.type == "CORRECTIVE_SMOOTH":
+        # `delta_cache` is runtime only (the last 32 bytes).
+        data[size - 32 : size] = bytes(32)
     # The time it took and its number are never the same.
     data[24:28] = bytes(4)
     data[40:44] = bytes(4)
@@ -323,6 +327,67 @@ def cases():
                               "use_normalized": True}, few
     yield "LAPLACIANSMOOTH", {"lambda_factor": 4.0, "lambda_border": 4.0}, few
     yield "LAPLACIANSMOOTH", {"use_x": False, "use_y": False, "use_z": False}, few
+    # Corrective Smooth. "bind": bound (with the modifiers before it off) before the stack is evaluated.
+    yield "CORRECTIVE_SMOOTH", {}, many
+    yield "CORRECTIVE_SMOOTH", {"smooth_type": "LENGTH_WEIGHTED"}, many
+    yield "CORRECTIVE_SMOOTH", {"factor": 1.0, "iterations": 10, "scale": 1.5}, many
+    yield "CORRECTIVE_SMOOTH", {"factor": 0.2, "iterations": 3, "scale": 0.4, "smooth_type": "LENGTH_WEIGHTED"}, few
+    yield "CORRECTIVE_SMOOTH", {"use_only_smooth": True}, many
+    yield "CORRECTIVE_SMOOTH", {"use_only_smooth": True, "smooth_type": "LENGTH_WEIGHTED", "factor": 0.8}, few
+    yield "CORRECTIVE_SMOOTH", {"use_pin_boundary": True}, many
+    yield "CORRECTIVE_SMOOTH", {"use_pin_boundary": True, "smooth_type": "LENGTH_WEIGHTED", "iterations": 8}, many
+    yield "CORRECTIVE_SMOOTH", {"vertex_group": "Group"}, few
+    yield "CORRECTIVE_SMOOTH", {"vertex_group": "Side.L", "invert_vertex_group": True, "use_pin_boundary": True}, few
+    yield "CORRECTIVE_SMOOTH", {"vertex_group": "Group", "smooth_type": "LENGTH_WEIGHTED", "use_only_smooth": True}, few
+    yield "CORRECTIVE_SMOOTH", {"rest_source": "BIND"}, few
+    yield "CORRECTIVE_SMOOTH", {"rest_source": "BIND", "use_only_smooth": True}, few
+    twist = ("SIMPLE_DEFORM", {"deform_method": "TWIST", "angle": 0.8})
+    bend = ("SIMPLE_DEFORM", {"deform_method": "BEND", "angle": 1.0, "deform_axis": "X"})
+    yield [twist, ("CORRECTIVE_SMOOTH", {})], None, many
+    yield [bend, ("CORRECTIVE_SMOOTH", {"smooth_type": "LENGTH_WEIGHTED", "scale": 0.7})], None, many
+    yield [twist, ("CORRECTIVE_SMOOTH", {"use_pin_boundary": True, "vertex_group": "Group"})], None, few
+    yield [twist, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True})], None, many
+    yield [bend, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True, "smooth_type": "LENGTH_WEIGHTED",
+                                        "iterations": 7, "scale": 1.3})], None, many
+    yield [twist, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True, "use_pin_boundary": True,
+                                        "vertex_group": "Side.R", "invert_vertex_group": True})], None, few
+    yield [bend, ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True, "use_only_smooth": True})], None, few
+    # The vertex count changes: the rest shape no longer fits.
+    yield [("MIRROR", {}), ("CORRECTIVE_SMOOTH", {})], None, few
+    yield [("MIRROR", {}), ("CORRECTIVE_SMOOTH", {"rest_source": "BIND", "bind": True})], None, few
+
+
+def bind_stack(main, stack):
+    """Binds the Corrective Smooth modifiers of the stack that ask for it, as the operator does it: with the
+    modifiers before it off, so that its rest shape is the mesh as stored. Returns ({pointer: number},
+    {number: the points it was bound to}); the pointers are the bound arrays', which the settings name by number."""
+    numbers, coords = {}, {}
+    for n, (kind, props) in enumerate(stack):
+        if kind != "CORRECTIVE_SMOOTH" or not props.get("bind"):
+            continue
+        md = main.modifiers[n]
+        before = list(main.modifiers[:n])
+        shown = [m.show_viewport for m in before]
+        for m in before:
+            m.show_viewport = False
+        bpy.context.view_layer.objects.active = main
+        with bpy.context.temp_override(object=main, active_object=main):
+            result = bpy.ops.object.correctivesmooth_bind(modifier=md.name)
+        for m, was in zip(before, shown):
+            m.show_viewport = was
+        bpy.context.evaluated_depsgraph_get().update()
+        # `bind_coords` and `bind_coords_num` of CorrectiveSmoothModifierData (offsets 128 and 144).
+        size, _ = LAYOUTS["CorrectiveSmoothModifierData"]
+        raw = ctypes.string_at(md.as_pointer(), size)
+        ptr, num = int.from_bytes(raw[128:136], "little"), int.from_bytes(raw[144:148], "little")
+        assert ptr, "the bind did not happen"
+        # The array holds one point per vertex, whatever `bind_coords_num` says in memory.
+        count = len(main.data.vertices)
+        print("bound", md.name, "num in memory", num, "vertices", count)
+        floats = (ctypes.c_float * (3 * count)).from_address(ptr)
+        numbers[ptr] = 200 + n
+        coords[str(200 + n)] = [[floats[3 * i], floats[3 * i + 1], floats[3 * i + 2]] for i in range(count)]
+    return numbers, coords
 
 
 def needs_patches(stack, me):
@@ -452,11 +517,13 @@ def reference_all(path, only=None, step=1, largest=None):
             main.data = meshes[name]
             main.modifiers.clear()
             for kind, props in stack:
+                props = {k: v for k, v in props.items() if k != "bind"}
                 md = main.modifiers.new(kind, kind)
                 link = {k: [others[x - 1][0] for x in v] if k == "projectors" else bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
             count = len(main.modifiers)
+            bind = bind_stack(main, stack)
             if stack[-1][0] == "SUBSURF":
                 # One that comes last is left to the drawing code. This one gives back what it gets.
                 settings_of(main.modifiers.new("After", "EDGE_SPLIT"), {"use_edge_angle": False, "use_edge_sharp": False})
@@ -469,10 +536,12 @@ def reference_all(path, only=None, step=1, largest=None):
                 "op": label,
                 "in": name,
                 "args": {k: plain(v) for _, p in stack for k, v in p.items()},
-                "md": [settings(md, numbers) for md in main.modifiers[:count]],
+                "md": [settings(md, {**numbers, **bind[0]}) for md in main.modifiers[:count]],
                 "ctime": scene.frame_current_final,
                 "mesh": got,
             }
+            if bind[1]:
+                case["bind"] = bind[1]
             if largest and len(json.dumps(case)) > largest:
                 continue
             out.append(case)

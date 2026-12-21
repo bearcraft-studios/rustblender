@@ -26,6 +26,7 @@ pub mod mod_bevel;
 pub mod mod_boolean;
 pub mod mod_build;
 pub mod mod_cast;
+pub mod mod_correctivesmooth;
 pub mod mod_decimate;
 pub mod mod_displace;
 pub mod mod_edgesplit;

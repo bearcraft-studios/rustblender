@@ -161,6 +161,15 @@ fn run(
     let mut ctx = ModifierEvalContext::new(object, objects);
     ctx.collections.clone_from(collections);
     ctx.ctime = case["ctime"].as_f64().unwrap() as f32;
+    // The mesh as stored, which Corrective Smooth takes as its rest shape, and the points it was bound to.
+    ctx.original_positions = Some(mesh.positions.clone());
+    for (number, coords) in case.get("bind").and_then(Value::as_object).into_iter().flatten() {
+        let coords = coords.as_array().unwrap().iter().map(|c| {
+            let c = c.as_array().unwrap();
+            [0, 1, 2].map(|i| c[i].as_f64().unwrap() as f32)
+        });
+        ctx.bind_coords.insert(dna::Ptr(number.parse().unwrap()), coords.collect());
+    }
     let (ours, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
     let mut d = Diff::default();
     if has_float_boolean(case) {
