@@ -10,9 +10,10 @@
 
 //! Grease pencil of before 4.3 (`bGPdata`) becoming the new kind (`GreasePencil`).
 //!
-//! Not ported yet, and told to the user by [`Main::miss`] when a file has data for it: the 22
-//! legacy modifiers of objects, the tint and thickness of layers and the thickness factor (they
-//! become modifiers), and the changed paths of animated layers.
+//! Not ported yet, and told to the user by [`Main::miss`] when a file has data for it: the kinds
+//! of legacy modifiers `grease_pencil_modifiers` does not convert yet, the tint and thickness of
+//! layers and the thickness factor (they become modifiers), and the changed paths of animated
+//! layers.
 
 use super::anim::{add_pointer_array, animdata};
 use super::attributes::{add_attribute, set_single, unique_name_with, update_typemap};
@@ -164,9 +165,8 @@ pub(super) fn convert(main: &mut Main<'_>) {
 
     for &(ob, _) in &objects {
         main.modify::<dna::Object>(ob, 0, |o| o.r#type = e::OB_GREASE_PENCIL as i16);
-        if main.get::<dna::Object>(ob, 0).is_some_and(|o| !o.greasepencil_modifiers.first_.is_null()) {
-            main.miss("4.3.3 modifiers of grease pencil objects of before 4.3");
-        }
+        // `legacy_object_modifiers`, while the old data is still there.
+        super::grease_pencil_modifiers::convert(main, ob);
     }
 
     // `BKE_libblock_remap_multiple`: every use of the old IDs. Those are in structs only, and raw
