@@ -117,6 +117,9 @@ pub struct PoseBone {
     /// Where the limits of its rotation are drawn (without the armature's place).
     pub limit_space: Float4x4,
     pub custom: Option<CustomShape>,
+    /// With any custom shape object (`pchan->custom`): `custom_tx`'s pose, else its own, which the
+    /// axes are drawn in without the shape's scale (`draw_axes`).
+    pub custom_axes: Option<Float4x4>,
     pub ik_lines: Vec<IkLine>,
     /// It or its parent is selected, so the line between them is shown.
     pub show_relation: bool,
@@ -345,7 +348,18 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
             bone.color = own;
         }
 
-        let custom = c.deref("custom").and_then(|b| b.first()).and_then(|shape| {
+        // `bone_mat = pchan->custom_tx ? pchan->custom_tx->pose_mat : pchan->pose_mat`: the other
+        // channel's pose is the evaluated one when the depsgraph gave one (`mats`), by its name.
+        let shape = c.deref("custom").and_then(|b| b.first());
+        let custom_axes = shape.as_ref().map(|_| match c.deref("custom_tx").and_then(|b| b.first()) {
+            Some(other) => {
+                let name = other.string("name");
+                let at = found.iter().position(|f| f.is_some_and(|f| f.string("name") == name));
+                at.and_then(|i| mats.get(i).copied()).unwrap_or_else(|| mat4(&other, "pose_mat"))
+            }
+            None => bone.mat,
+        });
+        let custom = shape.and_then(|shape| {
             const OB_EMPTY: i64 = 0;
             const OB_MESH: i64 = 1;
             let kind = match i(&shape, "type") {
@@ -359,16 +373,7 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
             // `draw_bone_update_disp_matrix_custom_shape`
             let length = if drawflag & DRAW_NO_CUSTOM_BONE_SIZE != 0 { 1.0 } else { bone.length };
             let scale = c.floats::<3>("custom_scale_xyz").unwrap_or([1.0; 3]);
-            // `bone_mat = pchan->custom_tx ? pchan->custom_tx->pose_mat : pchan->pose_mat`: the other
-            // channel's pose is the evaluated one when the depsgraph gave one (`mats`), by its name.
-            let base = match c.deref("custom_tx").and_then(|b| b.first()) {
-                Some(other) => {
-                    let name = other.string("name");
-                    let at = found.iter().position(|f| f.is_some_and(|f| f.string("name") == name));
-                    at.and_then(|i| mats.get(i).copied()).unwrap_or_else(|| mat4(&other, "pose_mat"))
-                }
-                None => bone.mat,
-            };
+            let base = custom_axes.unwrap_or(bone.mat);
             let euler = c.floats::<3>("custom_rotation_euler").unwrap_or_default();
             const ROT_MODE_XYZ: i32 = 1;
             let turn = blenlib::math_rotation::eulo_to_mat3(euler, ROT_MODE_XYZ).to_4x4();
@@ -396,6 +401,7 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
             limitmax: c.floats::<3>("limitmax").unwrap_or_default(),
             limit_space,
             custom,
+            custom_axes,
             ik_lines: ik_lines(c, index, &parents, &ends),
             show_relation: is_selected(index) || bone.parent.is_some_and(is_selected),
         });

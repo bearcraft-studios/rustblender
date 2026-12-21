@@ -586,14 +586,20 @@ impl DrawContext<'_> {
     }
 
     /// `draw_axes`
-    fn axes(&mut self, bone: &Bone, flag: i64, mat: &Float4x4, has_custom_shape: bool) {
+    fn axes(&mut self, bone: &Bone, flag: i64, mat: &Float4x4) {
         // How much of the colour the axes have instead of their own is in its opacity.
         let color = match self.const_color {
             Some(c) => with_alpha(c, 1.0),
             None if flag & bone_flag::SELECTED != 0 => with_alpha(self.theme.text_hi, 0.1),
             None => with_alpha(self.theme.text, 0.65),
         };
-        let space = if has_custom_shape { bone.mat.rescaled([bone.length; 3]) } else { *mat };
+        // A custom shape's axes are in `custom_tx`'s pose (or its own) scaled by the bone's length, not
+        // by the shape's scale (#65640).
+        let custom_axes = bone.pose.as_ref().and_then(|p| p.custom_axes);
+        let space = match custom_axes.filter(|_| self.armature.flag & armature_flag::NO_CUSTOM == 0) {
+            Some(m) => m.rescaled([bone.length; 3]),
+            None => *mat,
+        };
         // Their middle is at the bone's end, or as far from it as the armature says.
         let m = self.ob.mul(&space.translated([0.0, self.armature.axes_position - 1.0, 0.0]));
         self.buf.arrows.append(ExtraInstanceData::new(&m.translated([0.0, 1.0, 0.0]), color, 0.25));
@@ -697,7 +703,7 @@ impl DrawContext<'_> {
                 self.degrees_of_freedom(pose);
             }
             if armature.flag & armature_flag::DRAWAXES != 0 {
-                self.axes(bone, flag, &mat, custom.is_some());
+                self.axes(bone, flag, &mat);
             }
         }
     }
