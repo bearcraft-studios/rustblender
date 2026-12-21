@@ -8,16 +8,15 @@
 //! dragging over them (`outliner.item_openclose`), and the line under the pointer lights up
 //! (`outliner.highlight_update`). Their work is in `editors::outliner::select`.
 //!
-//! The selection reaches the 3D view by `sync_display_selection`, until the depsgraph takes
-//! `ID_RECALC_SELECT` from the file's data: the drawn objects take their marks by name, so
-//! instances of the active object are drawn active too.
+//! The selection reaches the 3D view through the depsgraph (`updates`).
 
 use super::{Content, Program, RegionKey, Shown};
+use blenkernel::dna_enums::ID_RECALC_SELECT;
 use editors::outliner::Pick;
 use editors::outliner::select::{self, Activate, Places, Select};
 use editors::outliner::tree::store_flag;
-use rna::RnaData;
-use std::collections::HashMap;
+use makesrna::consts::NC_SCENE;
+use rna::{RnaData, UpdateEvent};
 use windowmanager::event::Event;
 use windowmanager::event_types::{KM_RELEASE, LEFTMOUSE, MOUSEMOVE};
 use windowmanager::handlers::HandlerContext;
@@ -36,6 +35,9 @@ fn region_outliner_active(p: &Program) -> bool {
     outliner_active(p) && p.ctx.region(p.win, a, r).is_some_and(|r| r.regiontype == rgn::WINDOW)
 }
 
+/// `ND_OB_SELECT`.
+const ND_OB_SELECT: i32 = 8 << 16;
+
 impl Program {
     /// The Outliner in context and a place of the window in its view (`view2d_region_to_view`).
     fn outliner_view(&self, xy: [i32; 2]) -> Option<(RegionKey, [f32; 2])> {
@@ -51,34 +53,15 @@ impl Program {
         t.pick(at, unit)
     }
 
-    /// The 3D view draws the view layer's selection and active object as they are now.
-    fn sync_display_selection(&mut self, layer: rna::DataPtr) {
-        let data = self.data.borrow();
-        let main: &dyn RnaData = &*data;
-        let name = |ob: rna::DataPtr| {
-            main.dna::<dna::ID>(ob).map(|id| dna::str_of(id.name.get(2..).unwrap_or_default()).into_owned())
-        };
-        let Ok(vl) = main.dna::<dna::ViewLayer>(layer) else { return };
-        let basact = main.find(layer, vl.basact).filter(|_| !vl.basact.is_null());
-        let ob = basact.and_then(|b| main.dna::<dna::Base>(b).ok().map(|d| (b, d.object)));
-        let active = ob.and_then(|(b, o)| main.find(b, o).filter(|_| !o.is_null()));
-        let mut selected = HashMap::new();
-        for base in editors::context::list_items(main, layer, &vl.object_bases) {
-            let Ok(b) = main.dna::<dna::Base>(base) else { continue };
-            let Some(ob) = main.find(base, b.object).filter(|_| !b.object.is_null()) else { continue };
-            if let Ok(n) = name(ob) {
-                selected.insert(n, b.flag & 1 != 0);
-            }
+    /// What follows a new selection or active object: `DEG_id_tag_update(&scene->id, ID_RECALC_SELECT)`
+    /// and the notifier.
+    fn selection_changed(&mut self, layer: rna::DataPtr) {
+        let scene = self.data.borrow().owner(layer);
+        if let Some(id) = scene {
+            self.scripts.s.send(UpdateEvent::IdTagUpdate { id, flags: ID_RECALC_SELECT as i32 });
         }
-        let active = active.and_then(|a| name(a).ok());
-        for o in &mut self.display.objects {
-            if let Some(s) = selected.get(&o.name) {
-                o.selected = *s;
-            }
-            o.active = active.as_deref() == Some(o.name.as_str());
-        }
-        drop(data);
-        self.display_changed = true;
+        self.scripts.s.send(UpdateEvent::Notifier { type_: NC_SCENE | ND_OB_SELECT, id: scene });
+        self.do_notifiers();
     }
 
     /// The names of the selected objects, the active one and the active collection, for the log.
@@ -124,7 +107,7 @@ fn activate_invoke(p: &mut Program, op: &mut Operator, e: &Event) -> i32 {
         p.redraw_region(key, true);
     }
     if objects && let Some(layer) = layer {
-        p.sync_display_selection(layer);
+        p.selection_changed(layer);
         log::info!("outliner.item_activate: {}", p.selection_text());
     }
     if objects || rest {
@@ -257,6 +240,7 @@ pub(super) mod tests {
     use blenloader::BlendFile;
     use editors::context::list_items;
     use serde_json::Value;
+    use std::collections::HashMap;
     use std::path::Path;
     use windowmanager::event_types::{EVT_LEFTCTRLKEY, EVT_LEFTSHIFTKEY, KM_NOTHING, KM_PRESS};
     use windowmanager::{AreaRef, read, userdef};

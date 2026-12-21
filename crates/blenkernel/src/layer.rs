@@ -139,6 +139,19 @@ impl Main {
         bases
     }
 
+    /// `BKE_view_layer_need_resync_tag`: the bases of one view layer are made again when they are
+    /// next asked for.
+    pub fn view_layer_need_resync(&self, view_layer: Ptr) {
+        let mut synced = self.layers.synced.lock().unwrap_or_else(PoisonError::into_inner);
+        synced.retain(|v| *v != view_layer.0);
+    }
+
+    /// The bases of the view layer in the scene's data were written: they are read again.
+    pub fn view_layer_bases_written(&self, view_layer: Ptr) {
+        self.view_layer_need_resync(view_layer);
+        self.layers.by_addr.lock().unwrap_or_else(PoisonError::into_inner).remove(&view_layer.0);
+    }
+
     /// Changes the bases of a view layer: selecting, hiding.
     pub fn modify_layer_bases<R>(
         &self,

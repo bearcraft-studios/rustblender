@@ -11,6 +11,7 @@ mod navigate;
 mod outliner_ops;
 mod popups;
 mod screen_ops;
+mod updates;
 mod view2d_ops;
 
 use crate::scene_view::frame_settings;
@@ -377,9 +378,15 @@ impl Program {
         let startup =
             if own_window { None } else { Some(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?) };
         let file = Arc::new(file);
-        let (evaluated, display) = crate::scene_view::evaluated_scene(&file, false, None)?;
+        let (mut evaluated, display) = crate::scene_view::evaluated_scene(&file, false, None)?;
         let mut data = visible_data(&file, startup.as_ref())?;
         let preferences = editors::context::after_reading(&mut data, &ctx.user);
+        if let Some(e) = &mut evaluated {
+            // Reading ends with `BKE_main_collection_sync_remap`.
+            data.keep_changes(e.main.highest_address());
+            updates::write_layers(&mut data, &e.main);
+            updates::carry(&mut e.main, &data.take_changes());
+        }
         let data = Rc::new(RefCell::new(data));
         let shared: Shared = data.clone();
         let mut scripts = Scripts::new(makesrna::blender_rna(), shared, bpy::bundled::find)?;
@@ -910,6 +917,7 @@ impl Painter {
     /// drawn.
     pub fn draw(&mut self, p: &mut Program, view: &wgpu::TextureView, size: (u32, u32), all: bool) -> usize {
         p.layout_time = Duration::ZERO;
+        p.do_notifiers();
         if std::mem::take(&mut p.display_changed)
             && let Err(e) = self.frame_changed(p)
         {

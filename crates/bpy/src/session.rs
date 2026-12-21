@@ -50,6 +50,8 @@ pub struct Session {
     registered: RefCell<Vec<Registered>>,
     /// What went wrong while drawing, with how often.
     pub problems: RefCell<Vec<(String, usize)>>,
+    /// What the changes ask of the program, until it takes them.
+    events: RefCell<Vec<rna::UpdateEvent>>,
     /// Which panels inside panels were opened or closed.
     pub open: RefCell<FxHashMap<String, bool>>,
 }
@@ -126,6 +128,7 @@ impl Session {
             root: root_class(),
             registered: RefCell::default(),
             problems: RefCell::default(),
+            events: RefCell::default(),
             open: RefCell::default(),
         })
     }
@@ -146,13 +149,27 @@ impl Session {
         f(&r)
     }
 
-    /// Changes data. What has to follow a change is for the program to take from the data's events.
+    /// Changes data. What has to follow a change is for the program to take ([`Session::take_events`]).
     pub fn write<T>(&self, f: impl FnOnce(&mut Rna<'_>) -> rna::Res<T>) -> rna::Res<T> {
         let context = self.read(|r| Ok(r.context))?;
         let mut data = self.data.borrow_mut();
         let mut r = Rna::new_mut(self.brna, &mut *data);
         r.context = context;
-        f(&mut r)
+        let done = f(&mut r);
+        // Also of a change that failed half way.
+        self.events.borrow_mut().append(&mut r.events);
+        done
+    }
+
+    /// What the changes since the last time ask for, in their order (the notifiers of
+    /// `wmWindowManagerRuntime::notifier_queue`, and what Blender does within the update itself).
+    pub fn take_events(&self) -> Vec<rna::UpdateEvent> {
+        self.events.take()
+    }
+
+    /// Asks for what has to follow a change the program made itself.
+    pub fn send(&self, event: rna::UpdateEvent) {
+        self.events.borrow_mut().push(event);
     }
 
     /// Notes something that didn't work, without stopping the rest.

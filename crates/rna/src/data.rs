@@ -16,6 +16,7 @@ use crate::callbacks::{Res, RnaError};
 use blenloader::writefile::BlockOut;
 use dna::{DnaStruct, Ptr};
 use rustc_hash::FxHashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where some data is: its address and the block holding it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -141,6 +142,36 @@ pub struct FileData {
     /// The IDs by address.
     ids: Vec<(u64, u32)>,
     next_address: u64,
+    /// What was written, for [`FileData::take_changes`]; `None` while nobody asks for it.
+    changes: Option<Written>,
+}
+
+/// The blocks written to since the changes were taken.
+#[derive(Default)]
+struct Written {
+    /// The bytes each had before, by its place.
+    before: BTreeMap<u32, Box<[u8]>>,
+    added: BTreeSet<u32>,
+    freed: Vec<Change>,
+}
+
+/// Something written to a [`FileData`], for another copy of the same file's data.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Change {
+    /// The addresses of the ID the block is in, and of the block.
+    pub id: Ptr,
+    pub block: Ptr,
+    pub sdna_index: u32,
+    pub what: ChangeKind,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ChangeKind {
+    /// Bytes at an offset.
+    Bytes(usize, Vec<u8>),
+    /// A new block.
+    Added(Vec<u8>),
+    Freed,
 }
 
 fn is_id_code(code: [u8; 4]) -> bool {
@@ -180,6 +211,54 @@ impl FileData {
         out
     }
 
+    /// Has [`FileData::take_changes`] tell what is written from now on. New blocks get addresses
+    /// above `highest`, the last one another copy of the data uses.
+    pub fn keep_changes(&mut self, highest: u64) {
+        self.changes = Some(Written::default());
+        self.next_address = self.next_address.max((highest | 0xFFF) + 1);
+    }
+
+    /// What was written to the IDs since the last time, in words of 4 bytes. Not that of windows,
+    /// workspaces and screens, which only the interface reads.
+    pub fn take_changes(&mut self) -> Vec<Change> {
+        let Some(written) = self.changes.as_mut().map(std::mem::take) else { return Vec::new() };
+        let mut out = Vec::new();
+        let change = |i: u32, what| {
+            let b = self.blocks.get(i as usize)?;
+            let id = Ptr(self.blocks.get(b.owner as usize)?.base);
+            Some(Change { id, block: Ptr(b.base), sdna_index: b.sdna_index, what })
+        };
+        for i in written.added {
+            let bytes = self.blocks.get(i as usize).map(|b| b.data.get().to_vec());
+            out.extend(bytes.and_then(|b| change(i, ChangeKind::Added(b))));
+        }
+        for (i, before) in written.before {
+            let Some(now) = self.blocks.get(i as usize).map(|b| b.data.get()) else { continue };
+            let mut run: Option<(usize, Vec<u8>)> = None;
+            for (n, (old, new)) in before.chunks(4).zip(now.chunks(4)).enumerate() {
+                if old != new {
+                    run.get_or_insert_with(|| (n * 4, Vec::new())).1.extend(new);
+                } else if let Some((at, bytes)) = run.take() {
+                    out.extend(change(i, ChangeKind::Bytes(at, bytes)));
+                }
+            }
+            if let Some((at, bytes)) = run {
+                out.extend(change(i, ChangeKind::Bytes(at, bytes)));
+            }
+        }
+        out.extend(written.freed);
+        out
+    }
+
+    /// Whether what is written to a block is kept for [`FileData::take_changes`].
+    fn is_followed(&self, block: u32) -> bool {
+        let owner = self.blocks.get(block as usize).and_then(|b| self.blocks.get(b.owner as usize));
+        self.changes.is_some()
+            && owner.is_some_and(|o| {
+                is_id_code(o.code) && !matches!(&o.code, b"WM\0\0" | b"WS\0\0" | b"SN\0\0" | b"SR\0\0")
+            })
+    }
+
     /// The block of sorted `list` that `addr` falls in. Two blocks can have one address (freed
     /// memory used again while writing); the later one is taken, as reading does.
     fn find_in(&self, list: &[(u64, u32)], addr: u64) -> Option<u32> {
@@ -207,6 +286,12 @@ impl RnaData for FileData {
     }
 
     fn bytes_mut(&mut self, at: DataPtr) -> Option<&mut [u8]> {
+        if self.is_followed(at.block)
+            && let (Some(c), Some(b)) = (&mut self.changes, self.blocks.get(at.block as usize))
+            && !c.added.contains(&at.block)
+        {
+            c.before.entry(at.block).or_insert_with(|| b.data.get().into());
+        }
         let b = self.blocks.get_mut(at.block as usize)?;
         let start = usize::try_from(at.addr.0.checked_sub(b.base)?).ok()?;
         b.data.get_mut().get_mut(start..)
@@ -244,10 +329,24 @@ impl RnaData for FileData {
             owner,
             data: AlignedBytes::new(bytes),
         });
+        if self.is_followed(i)
+            && let Some(c) = &mut self.changes
+        {
+            c.added.insert(i);
+        }
         DataPtr { addr: Ptr(base), block: i }
     }
 
     fn free(&mut self, at: DataPtr) {
+        if self.is_followed(at.block)
+            && let (Some(c), Some(b)) = (&mut self.changes, self.blocks.get(at.block as usize))
+        {
+            c.before.remove(&at.block);
+            if !c.added.remove(&at.block) {
+                let id = self.blocks.get(b.owner as usize).map_or(Ptr::NULL, |o| Ptr(o.base));
+                c.freed.push(Change { id, block: Ptr(b.base), sdna_index: b.sdna_index, what: ChangeKind::Freed });
+            }
+        }
         let Some(b) = self.blocks.get_mut(at.block as usize) else { return };
         b.data = AlignedBytes::new(&[]);
         b.code = [0; 4];

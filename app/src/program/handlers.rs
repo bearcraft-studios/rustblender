@@ -70,6 +70,7 @@ impl Program {
             events.handlers_do(&user, &mut e, |e| self.handle(e))
         };
         self.events = events;
+        self.do_notifiers();
         done
     }
 

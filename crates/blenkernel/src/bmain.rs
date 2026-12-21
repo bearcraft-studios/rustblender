@@ -317,6 +317,16 @@ impl IdData {
         blocks.insert(at, Block { addr, sdna_index, data });
     }
 
+    /// Adds a block another copy of this data got, at the address it has there.
+    pub fn add_block(&mut self, addr: Ptr, sdna_index: u32, bytes: &[u8]) {
+        self.add(addr.0, sdna_index, bytes);
+    }
+
+    /// Takes a block out. Pointers to it must be gone.
+    pub fn remove_block(&mut self, addr: Ptr) {
+        Arc::make_mut(&mut self.blocks).retain(|b| b.addr != addr.0);
+    }
+
     /// Whether both have all blocks in common.
     #[must_use]
     pub fn is_shared_with(&self, other: &IdData) -> bool {
@@ -629,6 +639,13 @@ impl Main {
         self.edit_values(scene, |id| {
             id.modify::<dna::Scene>(id.addr, |s| crate::scene_time::scene_frame_set(s, frame));
         });
+    }
+
+    /// The end of the data at the highest address.
+    #[must_use]
+    pub fn highest_address(&self) -> u64 {
+        let ends = self.all_ids().flat_map(|(_, i)| i.data.blocks()).map(|b| b.addr + b.bytes().len() as u64);
+        ends.max().unwrap_or(0).max(self.last_address)
     }
 
     /// An address that no ID has, and no block of one.
