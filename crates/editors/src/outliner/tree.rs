@@ -68,7 +68,8 @@ pub struct Store {
     all: Vec<TreeStoreElem>,
     places: HashMap<(i16, i16, Ptr), Vec<usize>>,
     /// The marks of objects' lines follow the scene's selection (`sync_select_dirty` without
-    /// `WM_OUTLINER_SYNC_SELECT_FROM_OBJECT`). A new Outliner and a file just read are not synced.
+    /// `WM_OUTLINER_SYNC_SELECT_FROM_OBJECT`). A new Outliner is not synced; one read from a file
+    /// is as its file says, and the marks it kept stand until the selection changes elsewhere.
     pub synced: bool,
 }
 
@@ -76,7 +77,9 @@ impl Store {
     /// The store of an Outliner in a file.
     #[must_use]
     pub fn read(main: &dyn RnaData, space: DataPtr) -> Store {
-        let mut s = Store::default();
+        const SYNC_SELECT_FROM_OBJECT: u8 = 1 << 0;
+        let dirty = main.dna::<dna::SpaceOutliner>(space).map_or(SYNC_SELECT_FROM_OBJECT, |o| o.sync_select_dirty);
+        let mut s = Store { synced: dirty & SYNC_SELECT_FROM_OBJECT == 0, ..Store::default() };
         let at = main.dna::<dna::SpaceOutliner>(space).ok().and_then(|o| main.find(space, o.treestore));
         let Some((at, head)) = at.and_then(|a| Some((a, *main.dna::<dna::TreeStore>(a).ok()?))) else { return s };
         let Some(first) = main.find(at, head.data) else { return s };

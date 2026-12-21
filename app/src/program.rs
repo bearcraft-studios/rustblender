@@ -99,6 +99,9 @@ pub struct Program {
     shown: HashMap<RegionKey, Shown>,
     /// What is open in each Outliner.
     trees: HashMap<RegionKey, Store>,
+    /// The file was read without its interface (`G_FILE_NO_UI`): the Outliners' marks are taken
+    /// from the scene's selection when they are first laid out (`ED_outliner_select_sync_from_all_tag`).
+    sync_outliners: bool,
     list: DrawList,
     hover: Option<ButtonAt>,
     /// The button being dragged or typed into.
@@ -399,6 +402,7 @@ impl Program {
             style: style_default(),
             shown: HashMap::new(),
             trees: HashMap::new(),
+            sync_outliners: !own_window,
             list: DrawList::default(),
             hover: None,
             active: None,
@@ -579,6 +583,7 @@ impl Program {
 
         let v2d = self.ctx.region(self.win, r.area, r.region)?.v2d;
         let mut store = matches!(asked, Asked::Tree).then(|| self.trees.remove(&key)).flatten();
+        let sync_outliners = self.sync_outliners;
         let laid = self.with_place(&place, r.spacetype, r.regiontype, size, |at| match asked {
             Asked::Header(name, steps) => {
                 let global = matches!(r.spacetype, space_type::TOPBAR | space_type::STATUSBAR);
@@ -597,7 +602,13 @@ impl Program {
             }
             Asked::Tree => {
                 let read = || Some(Store::read(at.rna.main().ok()?, place.space?));
-                let store = store.get_or_insert_with(|| read().unwrap_or_default());
+                let store = store.get_or_insert_with(|| {
+                    let mut s = read().unwrap_or_default();
+                    if sync_outliners {
+                        s.tag_sync();
+                    }
+                    s
+                });
                 let mut t = outliner::lay_out(at, &place, store, &v2d)?;
                 let (reach, problems) = (t.reach, std::mem::take(&mut t.problems));
                 Some((Content::Tree(Box::new(t)), reach, problems))
