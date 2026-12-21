@@ -27,7 +27,9 @@ use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::{EvalCurveData, EvalPose};
 use blenkernel::attribute_storage::{AttrData, AttrValues, Attribute};
 use blenkernel::bmain::{IdData, IdRef, Main};
-use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_CURVES_LEGACY, OB_EMPTY, OB_FONT, OB_MESH, OB_SURF};
+use blenkernel::dna_enums::{
+    BASE_SELECTED, OB_ARMATURE, OB_CURVES_LEGACY, OB_EMPTY, OB_FONT, OB_MBALL, OB_MESH, OB_SURF,
+};
 use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
 use blenkernel::object::{Object as FileObject, material_count_eval, material_get_eval};
@@ -175,7 +177,7 @@ fn display_object(
     let slots = evaluated_material_blocks(graph, main, blocks, shown, &eval.data, data_eval);
     let materials =
         materials.entry(block).or_insert_with(|| evaluated_materials(graph, blocks.file, material_ids, &slots)).clone();
-    let kind = i64::from(ob.r#type);
+    let mut kind = i64::from(ob.r#type);
     let mut mesh = None;
     if kind == i64::from(OB_MESH)
         && let Some(evaluated) = EvaluatedMesh::of(data_eval)
@@ -190,10 +192,16 @@ fn display_object(
     }
     // A curve or surface is drawn as the mesh it evaluated to (the depsgraph's iterator gives a mesh object
     // for the geometry set's mesh); its attributes are only positions and faces, its slots the curve's.
-    if matches!(i32::from(ob.r#type), OB_CURVES_LEGACY | OB_SURF | OB_FONT)
-        && let Some(curve) = data_eval.and_then(|d| d.as_any().downcast_ref::<EvalCurveData>())
-        && let Some(m) = &curve.mesh
-    {
+    // A metaball is drawn as the surface of its family, which only the basis object has (`BKE_mball_data_update`).
+    let ball = data_eval
+        .filter(|_| i32::from(ob.r#type) == OB_MBALL)
+        .and_then(|d| d.as_any().downcast_ref::<crate::mball::EvalMballData>())
+        .and_then(|b| b.mesh.as_ref());
+    let curve = data_eval
+        .filter(|_| matches!(i32::from(ob.r#type), OB_CURVES_LEGACY | OB_SURF | OB_FONT))
+        .and_then(|d| d.as_any().downcast_ref::<EvalCurveData>())
+        .and_then(|c| c.mesh.as_ref());
+    if let Some(m) = curve.or(ball) {
         let key = EVALUATED_MESH_KEYS | shown.id_node;
         out.evaluated_meshes.entry(key).or_insert_with(|| {
             let g = Geometry {
@@ -208,6 +216,9 @@ fn display_object(
         });
         out.evaluated_attributes.entry(key).or_insert_with(|| Arc::new(EvaluatedAttributes::default()));
         mesh = Some(key);
+        // The geometry set's mesh is an instance of the object (`make_duplis_geometry_set_impl`), and the iterator's
+        // temporary object takes the type of its data (`BKE_object_replace_data_on_shallow_copy`): a mesh object.
+        kind = i64::from(OB_MESH);
     }
     // A channel for each bone, in the order of the bones: the view holds none of its own until bones change.
     let pose = (kind == i64::from(OB_ARMATURE)).then(|| EvalPose::of(data_eval)).flatten().map(|p| {

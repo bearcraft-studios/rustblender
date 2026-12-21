@@ -141,6 +141,9 @@ impl Geometry for DnaGeometry {
         {
             return Some(Arc::new(curve));
         }
+        if &data.code == b"MB" {
+            return Some(Arc::new(crate::mball::EvalMballData::new(cx, ob, &data)));
+        }
         Some(Arc::new(OriginalGeometry { data }))
     }
 }

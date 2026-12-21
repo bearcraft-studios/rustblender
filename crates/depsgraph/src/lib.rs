@@ -27,6 +27,7 @@ pub mod display;
 pub mod eval;
 mod geometry;
 mod idprop;
+pub mod mball;
 pub mod mesh_data_update;
 pub mod node;
 pub mod object_bounds;

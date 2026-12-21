@@ -26,6 +26,7 @@ slots of legacy curves, metaballs and volumes, with the names Blender gives them
 v503_graph_slots.json beside v503_graph_slots.blend (no picture: the Workbench engine draws what
 those evaluate to, which is not ported yet).
 With a last argument `curves`, only legacy curves and surfaces as meshes: v503_graph_curves.blend and its picture.
+With a last argument `metaballs`, only metaball families as meshes: v503_graph_metaballs.blend and its picture.
 """
 
 import json
@@ -514,8 +515,60 @@ def build_curves():
     return scene
 
 
+def metaball_object(name, elements, location, color=None, rotation=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), **settings):
+    """A metaball object with its own data: `elements` are (type, co, radius, {attribute: value}); a material only
+    where `color` is given (the basis object's is the one drawn)."""
+    mb = bpy.data.metaballs.new(name)
+    ob = bpy.data.objects.new(name, mb)
+    bpy.context.scene.collection.objects.link(ob)
+    ob.location, ob.rotation_euler, ob.scale = location, rotation, scale
+    for kind, co, radius, extra in elements:
+        el = mb.elements.new(type=kind)
+        el.co, el.radius = co, radius
+        for key, value in extra.items():
+            setattr(el, key, value)
+    for key, value in settings.items():
+        setattr(mb, key, value)
+    if color is not None:
+        mb.materials.append(material(name, color))
+    return ob
+
+
+def build_metaballs():
+    """Two metaball families (BKE_mball_polygonize): "Blob" gathers the elements of Blob.001 and Blob.002 (a
+    rotated, scaled cube, an ellipsoid, a negative ball, a hidden ball); "Drop" has a capsule and a rotated
+    plane. Viewport and render resolutions differ."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.color = (0.05, 0.05, 0.05)
+    metaball_object("Blob", [("BALL", (0.0, 0.0, 0.0), 0.9, {}),
+                             ("BALL", (0.8, 0.3, 0.2), 0.7, {"stiffness": 3.0}),
+                             ("BALL", (0.3, -0.5, 0.6), 0.5, {"use_negative": True}),
+                             ("BALL", (-2.0, 0.0, 0.0), 0.6, {"hide": True})],
+                    (-1.4, 0.2, 0.9), (0.8, 0.3, 0.2), resolution=0.3, render_resolution=0.2, threshold=0.6)
+    metaball_object("Blob.001", [("CUBE", (0.0, 0.0, 0.0), 0.5, {"size_x": 0.4, "size_y": 0.2, "size_z": 0.3})],
+                    (-0.5, 1.0, 0.8), None, rotation=(0.3, 0.2, 0.7), scale=(1.2, 0.9, 1.0))
+    metaball_object("Blob.002", [("ELLIPSOID", (0.0, 0.0, 0.0), 0.6, {"size_x": 1.5, "size_y": 0.7, "size_z": 0.9})],
+                    (-1.8, -1.0, 1.0), None)
+    metaball_object("Drop", [("CAPSULE", (0.0, 0.0, 0.0), 0.5, {"size_x": 0.8}),
+                             ("PLANE", (0.4, 0.0, 0.5), 0.4, {"size_x": 0.5, "size_y": 0.3,
+                                                             "rotation": (0.92, 0.2, 0.3, 0.1)})],
+                    (1.6, -1.2, 0.7), (0.2, 0.5, 0.9), rotation=(0.0, 0.0, 0.5), resolution=0.25, render_resolution=0.15,
+                    threshold=0.4)
+    mesh_object("Floor", lambda: bpy.ops.mesh.primitive_plane_add(size=9.0), (0.0, 0.0, 0.0), (0.4, 0.4, 0.4))
+    finish_scene(scene)
+    return scene
+
 def main():
     out = sys.argv[sys.argv.index("--") + 1]
+    if sys.argv[-1] == "metaballs":
+        # Only the metaballs' file and picture (the rest stays as it is).
+        scene = build_metaballs()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_metaballs.blend"), compress=True)
+        render(scene, out, 1, "v503_graph_metaballs")
+        print("GRAPHPIC done")
+        return
     if sys.argv[-1] == "curves":
         # Only the curves' file and picture (the rest stays as it is).
         scene = build_curves()

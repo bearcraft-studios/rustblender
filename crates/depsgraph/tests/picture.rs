@@ -35,11 +35,12 @@ fn srgb8(v: f32) -> u8 {
 /// through a pixel's centre, as in draw's tests of the solid mode.
 const ALLOWED_PER_MILLE: usize = 2;
 
-/// Pictures that are not yet the original's, and how many pixels differ in them. "v503_graph_curves": the four
-/// curve meshes are drawn but differ over columns 67..=274, rows 78..=189 (not found yet). Before: the Subsurf cube
-/// with byte colours of "v503_graph_attrs_vertex" differed in 593 pixels while its colours were spread in
-/// sRGB as the CPU does, where Blender's GPU subdivision spreads them in linear space).
-const KNOWN_GAPS: [(&str, u16, usize); 1] = [("v503_graph_curves", 1, 9085)];
+/// Pictures that are not yet the original's, and how many pixels differ in them. Before: "v503_graph_curves" differed
+/// in 9,085 pixels while the meshes of curves were drawn as curve objects, which the engines skip (the iterator gives
+/// mesh objects for them); the Subsurf cube with byte colours of "v503_graph_attrs_vertex" differed in 593 pixels
+/// while its colours were spread in sRGB as the CPU does, where Blender's GPU subdivision spreads them in linear
+/// space.
+const KNOWN_GAPS: [(&str, u16, usize); 0] = [];
 
 #[test]
 fn evaluated_scene_looks_like_the_original() {
@@ -69,6 +70,9 @@ fn evaluated_scene_looks_like_the_original() {
         // Legacy curves and surfaces as the meshes they evaluate to (`BKE_displist_make_curveTypes`): a bevel, a
         // fill with an extrusion, a NURBS sphere, bevel and taper objects, and a curve of lines that isn't drawn.
         ("v503_graph_curves", 1, true),
+        // Metaball families as the surfaces their basis objects have (`BKE_mball_polygonize`), at the render
+        // resolution.
+        ("v503_graph_metaballs", 1, true),
     ];
     for (blend, frame, has_world) in cases {
         let file = Arc::new(BlendFile::open(data(&format!("{blend}.blend"))).unwrap());
@@ -112,12 +116,25 @@ fn evaluated_scene_looks_like_the_original() {
             .map(|(i, _)| i)
             .collect();
         let off = differing.len();
+        // `PICTURE_DUMP=folder` keeps our pictures that differ there, as binary PPM files (8-bit sRGB).
+        if let Some(dir) = std::env::var_os("PICTURE_DUMP").filter(|_| off > 0) {
+            let mut ppm = format!("P6\n{} {}\n255\n", size.0, size.1).into_bytes();
+            ppm.extend(ours.iter().flat_map(|p| [srgb8(p[0]), srgb8(p[1]), srgb8(p[2])]));
+            std::fs::write(PathBuf::from(dir).join(format!("{blend}_{frame:02}.ppm")), ppm).unwrap();
+        }
         if off > 0 {
             // Where the pictures differ (columns and rows of the picture, top row first).
             let w = size.0 as usize;
             let (x0, x1) = differing.iter().fold((usize::MAX, 0), |(a, b), i| (a.min(i % w), b.max(i % w)));
             let (y0, y1) = differing.iter().fold((usize::MAX, 0), |(a, b), i| (a.min(i / w), b.max(i / w)));
             eprintln!("  {blend} frame {frame}: differences in columns {x0}..={x1}, rows {y0}..={y1}");
+            // A few of them, ours against the original's (8-bit sRGB).
+            for &i in differing.iter().step_by((off / 6).max(1)).take(6) {
+                let a = ours[i];
+                let a = [srgb8(a[0]), srgb8(a[1]), srgb8(a[2]), (a[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8];
+                let b = &theirs.rgba[i * 4..i * 4 + 4];
+                eprintln!("    pixel ({}, {}): ours {a:?}, original {b:?}", i % w, i / w);
+            }
         }
         let evaluated_meshes = scene.evaluated_meshes.len();
         if blend.contains("attrs") {
