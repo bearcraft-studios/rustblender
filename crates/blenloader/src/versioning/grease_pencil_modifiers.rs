@@ -14,7 +14,8 @@
 //! Every kind is ported; kinds that are none of them (or kind 0) are dropped, as the original
 //! drops them.
 
-use super::anim::{all_fcurves, all_nla_strips, animdata, escape, path_block, set_string};
+use super::anim::{animdata, escape};
+use super::anim_convertor::{AnimDataConvertor, FCurveConvertor};
 use super::attributes::unique_name_with;
 use super::common::modifiers;
 use super::nodes::{Tree, add_group, hash_string, interface_sockets, random_id};
@@ -301,34 +302,11 @@ fn add_common<T: DnaStruct>(
     });
     let src = format!("grease_pencil_modifiers[\"{}\"]", escape(&legacy_name));
     let dst = format!("modifiers[\"{}\"]", escape(&name));
-    rename_root_paths(main, ob, &src, &dst);
+    let mut convertor = AnimDataConvertor::within(main, (ob, ob), Vec::new());
+    (convertor.root_src, convertor.root_dst) = (src, dst);
+    convertor.fcurves_convert(main);
+    convertor.fcurves_convert_finalize(main);
     (b, name)
-}
-
-/// `AnimDataConvertor` within one ID without converters (`fcurves_convert` and
-/// `fcurves_convert_finalize`): every F-curve of the ID's action, temporary action and NLA
-/// strips' actions, and every driver, whose path starts with `src` starts with `dst` instead.
-fn rename_root_paths(main: &mut Main<'_>, id: usize, src: &str, dst: &str) {
-    let Some(adt) = animdata(main, (id, id)).and_then(|b| main.get::<dna::AnimData>(b, 0)) else { return };
-    let mut actions: Vec<usize> = [adt.action, adt.tmpact].into_iter().filter_map(|a| main.resolve(id, a)).collect();
-    for s in all_nla_strips(main, (id, id)) {
-        if let Some(a) = main.get::<dna::NlaStrip>(s, 0).and_then(|strip| main.resolve(id, strip.act)) {
-            actions.push(a);
-        }
-    }
-    let mut paths: Vec<usize> = Vec::new();
-    for a in actions {
-        paths.extend(all_fcurves(main, a).into_iter().filter_map(|f| path_block(main, a, f)));
-    }
-    paths.extend(main.list(id, adt.drivers.first_).into_iter().filter_map(|f| path_block(main, id, f)));
-    paths.sort_unstable();
-    paths.dedup();
-    for p in paths {
-        let path = dna::str_of(main.data(p)).into_owned();
-        if let Some(rest) = path.strip_prefix(src) {
-            set_string(main, p, &format!("{dst}{rest}"));
-        }
-    }
 }
 
 /// The old modifier as its own kind.
@@ -579,39 +557,6 @@ fn init_influence_curve<T: DnaStruct>(main: &mut Main<'_>, ob: usize, block: usi
 fn old_segments<T: DnaStruct>(main: &Main<'_>, block: usize, segments: Ptr, n: i32) -> Vec<T> {
     let all = main.resolve(block, segments).map(|b| main.get_all::<T>(b)).unwrap_or_default();
     all.into_iter().take(usize::try_from(n).unwrap_or(0)).collect()
-}
-
-/// `AnimDataConvertor::fcurves_convert` of a convertor with complete paths (`fcurve_convertors`):
-/// each F-curve whose path is `root_src` + a `from` of `pairs` gets `root_dst` + its `to`, and
-/// `callback` runs on it. Only the ID's own action and temporary action and its drivers are
-/// looked at (`animation_fcurve_is_valid`), not its NLA strips' actions.
-fn convert_paths(
-    main: &mut Main<'_>,
-    id: usize,
-    root_src: &str,
-    root_dst: &str,
-    pairs: &[(&str, &str)],
-    mut callback: impl FnMut(&mut Main<'_>, usize, usize),
-) {
-    let Some(adt) = animdata(main, (id, id)).and_then(|b| main.get::<dna::AnimData>(b, 0)) else { return };
-    // (the block the F-curve's pointers are relative to, the F-curve): action, temporary action,
-    // then drivers.
-    let mut curves: Vec<(usize, usize)> = Vec::new();
-    for a in [adt.action, adt.tmpact].into_iter().filter_map(|a| main.resolve(id, a)) {
-        curves.extend(all_fcurves(main, a).into_iter().map(|f| (a, f)));
-    }
-    curves.extend(main.list(id, adt.drivers.first_).into_iter().map(|f| (id, f)));
-    for (owner, f) in curves {
-        let Some(p) = path_block(main, owner, f) else { continue };
-        let path = dna::str_of(main.data(p)).into_owned();
-        for (from, to) in pairs {
-            if path == format!("{root_src}{from}") {
-                set_string(main, p, &format!("{root_dst}{to}"));
-                callback(main, owner, f);
-                break;
-            }
-        }
-    }
 }
 
 /// `legacy_object_modifier_dash`.
@@ -933,8 +878,15 @@ fn opacity(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifie
     .apply(&mut md.influence);
     let (_, name) = add_common(main, ob, &md, MOD_OPACITY, "Opacity", legacy);
     let root = format!("modifiers[\"{}\"]", escape(&name));
-    convert_paths(main, ob, &root, &root, &[(".factor", ".color_factor")], |_, _, _| {});
-    convert_paths(main, ob, &root, &root, &[(".hardness", ".hardness_factor")], |_, _, _| {});
+    // Two convertors, one per renamed property.
+    for pair in
+        [FCurveConvertor::new(".factor", ".color_factor"), FCurveConvertor::new(".hardness", ".hardness_factor")]
+    {
+        let mut convertor = AnimDataConvertor::within(main, (ob, ob), vec![pair]);
+        (convertor.root_src, convertor.root_dst) = (root.clone(), root.clone());
+        convertor.fcurves_convert(main);
+        convertor.fcurves_convert_finalize(main);
+    }
     true
 }
 
@@ -1390,14 +1342,30 @@ fn simplify(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifi
 /// `legacy_object_thickness_modifier_thickness_anim`: the animation of the thickness modifiers'
 /// "uniform thickness", which now is a radius, scaled to it (`fcurve_convert_thickness_cb`).
 pub(super) fn thickness_animation(main: &mut Main<'_>, ob: usize) {
+    if animdata(main, (ob, ob)).is_none() {
+        return;
+    }
+    // The path stays; `fcurves_convert` finds the F-curves by their complete path.
+    let mut convertor = AnimDataConvertor::within(
+        main,
+        (ob, ob),
+        vec![FCurveConvertor::with_callback(".thickness", ".thickness", convert_thickness_cb)],
+    );
     for md in modifiers(main, ob) {
         let Some(m) = head::<ModifierData>(main, md).filter(|m| m.r#type == MOD_THICKNESS) else { continue };
         let root = format!("modifiers[\"{}\"]", escape(&dna::str_of(&m.name)));
-        // The path stays; `fcurves_convert` finds the F-curves by their complete path.
-        convert_paths(main, ob, &root, &root, &[(".thickness", ".thickness")], |main, owner, f| {
-            scale_fcurve_values(main, owner, f, LEGACY_RADIUS_CONVERSION_FACTOR);
-        });
+        (convertor.root_src, convertor.root_dst) = (root.clone(), root);
+        if !convertor.source_has_animation_to_convert(main) {
+            continue;
+        }
+        convertor.fcurves_convert(main);
     }
+    convertor.fcurves_convert_finalize(main);
+}
+
+/// `fcurve_convert_thickness_cb` as the convertors call it.
+fn convert_thickness_cb(main: &mut Main<'_>, owner: usize, f: usize) {
+    scale_fcurve_values(main, owner, f, LEGACY_RADIUS_CONVERSION_FACTOR);
 }
 
 /// `BKE_fcurve_is_cyclic` of an F-curve in the file: whether its first modifier is a plain
@@ -1508,25 +1476,36 @@ fn offset_radius_tree(main: &mut Main<'_>) -> Option<usize> {
     Some(nt)
 }
 
-/// Whether `source_has_animation_to_convert` of an `AnimDataConvertor` from the old data to the
-/// object answers yes: it does whenever the data has animation data at all, the two IDs being
-/// of different kinds, so every layer then gets both modifiers.
-fn data_animated(main: &Main<'_>, gd: usize) -> bool {
-    animdata(main, (gd, gd)).is_some()
-}
-
 /// `layer_adjustments_to_modifiers`: each layer's tint becomes a Tint modifier of that layer and
 /// its thickness change a "Thickness <layer>" modifier of the Offset Radius group, after all the
-/// others. Moving their animation from the data to the object is not ported (said once).
+/// others. Their animation moves from the data's action to the object's, paths renamed, through
+/// two `AnimDataConvertor`s between the IDs.
 pub(super) fn layer_adjustments(main: &mut Main<'_>, gd: usize, ob: usize) {
     let Some(g) = main.get::<dna::bGPdata>(gd, 0) else { return };
-    let animated = data_animated(main, gd);
+    let mut tint_transfer = AnimDataConvertor::between(
+        main,
+        (ob, ob),
+        (gd, gd),
+        vec![FCurveConvertor::new(".tint_color", ".color"), FCurveConvertor::new(".tint_factor", ".factor")],
+    );
+    let mut thickness_transfer = AnimDataConvertor::between(
+        main,
+        (ob, ob),
+        (gd, gd),
+        vec![FCurveConvertor::with_callback(".line_change", "[\"Socket_2\"]", convert_thickness_cb)],
+    );
     let scale = main.get::<dna::Object>(ob, 0).map_or([1.0; 3], |o| o.scale);
     for l in main.list(gd, g.layers.first_) {
         let Some(gpl) = main.get::<dna::bGPDlayer>(l, 0) else { continue };
         let info = dna::str_of(&gpl.info).into_owned();
         let tint_factor = gpl.tintcolor[3];
-        if tint_factor > 0.0 || animated {
+        let layer_root = format!("layers[\"{}\"]", escape(&info));
+        tint_transfer.root_src = layer_root.clone();
+        thickness_transfer.root_src = layer_root;
+        let has_tint_animation = tint_transfer.source_has_animation_to_convert(main);
+        let has_thickness_animation = thickness_transfer.source_has_animation_to_convert(main);
+        // If tint or thickness are animated, their modifiers are needed.
+        if tint_factor > 0.0 || has_tint_animation {
             let mut md = dna::GreasePencilTintModifierData::dna_default();
             // `init_data`: the influence curve and a ramp from white to black.
             md.influence.custom_curve = super::common::line_curve(main, ob, true, |_| {});
@@ -1539,9 +1518,13 @@ pub(super) fn layer_adjustments(main: &mut Main<'_>, gd: usize, ob: usize) {
             md.color = [gpl.tintcolor[0], gpl.tintcolor[1], gpl.tintcolor[2]];
             md.factor = tint_factor;
             dna::set_str(&mut md.influence.layer_name, &info);
-            add_named(main, ob, &md, MOD_TINT, &format!("Tint {info}"));
+            let block = add_named(main, ob, &md, MOD_TINT, &format!("Tint {info}"));
+            if has_tint_animation {
+                tint_transfer.root_dst = modifier_root(main, block);
+                tint_transfer.fcurves_convert(main);
+            }
         }
-        if gpl.line_change != 0 || animated {
+        if gpl.line_change != 0 || has_thickness_animation {
             // One old "pixel" as a radius, through the object's mean scale; it may be negative.
             let uniform_object_scale = (scale[0] + scale[1] + scale[2]) / 3.0;
             let px = f32::from(gpl.line_change) * LEGACY_RADIUS_CONVERSION_FACTOR;
@@ -1570,20 +1553,46 @@ pub(super) fn layer_adjustments(main: &mut Main<'_>, gd: usize, ob: usize) {
             md.settings_legacy.properties = main.address(props);
             let b = main.add_struct(ob, &md);
             main.addtail(ListAt { block: ob, offset: offset_of!(dna::Object, modifiers) }, b);
+            if has_thickness_animation {
+                thickness_transfer.root_dst = modifier_root(main, b);
+                thickness_transfer.fcurves_convert(main);
+            }
         }
     }
+    tint_transfer.fcurves_convert_finalize(main);
+    thickness_transfer.fcurves_convert_finalize(main);
+}
+
+/// `modifiers["<name>"]` of the modifier in this block, the name made safe in a path
+/// (`BLI_str_escape`).
+fn modifier_root(main: &Main<'_>, modifier: usize) -> String {
+    let name = head::<ModifierData>(main, modifier).map(|m| dna::str_of(&m.name).into_owned()).unwrap_or_default();
+    format!("modifiers[\"{}\"]", escape(&name))
 }
 
 /// `thickness_factor_to_modifier`: the data's thickness factor becomes a Thickness modifier
-/// after all the others. Moving its animation (`pixel_factor`) to the object is not ported.
+/// after all the others, and the animation of `pixel_factor` moves to its `thickness_factor`.
 pub(super) fn thickness_factor(main: &mut Main<'_>, gd: usize, ob: usize) {
     let Some(g) = main.get::<dna::bGPdata>(gd, 0) else { return };
-    if g.pixfactor == 1.0 && !data_animated(main, gd) {
+    let mut transfer = AnimDataConvertor::between(
+        main,
+        (ob, ob),
+        (gd, gd),
+        vec![FCurveConvertor::new("pixel_factor", ".thickness_factor")],
+    );
+    transfer.root_src = String::new();
+    let has_animation = transfer.source_has_animation_to_convert(main);
+    if g.pixfactor == 1.0 && !has_animation {
         return;
     }
     let mut md = dna::GreasePencilThickModifierData::dna_default();
     // `init_data`'s influence curve.
     md.influence.custom_curve = super::common::line_curve(main, ob, true, |_| {});
     md.thickness_fac = g.pixfactor;
-    add_named(main, ob, &md, MOD_THICKNESS, "Thickness");
+    let block = add_named(main, ob, &md, MOD_THICKNESS, "Thickness");
+    if has_animation {
+        transfer.root_dst = modifier_root(main, block);
+        transfer.fcurves_convert(main);
+    }
+    transfer.fcurves_convert_finalize(main);
 }

@@ -10,12 +10,12 @@
 
 //! Grease pencil of before 4.3 (`bGPdata`) becoming the new kind (`GreasePencil`).
 //!
-//! Not ported yet, and told to the user by [`Main::miss`] when a file has data for it: the kinds
-//! of legacy modifiers `grease_pencil_modifiers` does not convert yet, the tint and thickness of
-//! layers and the thickness factor (they become modifiers), and the changed paths of animated
-//! layers.
+//! The animation of the layers follows them: `.location` becomes `.translation`, and the tint and
+//! thickness of layers and the thickness factor (which become modifiers of the object) take their
+//! F-curves along to the object's action (`anim_convertor`).
 
-use super::anim::{add_pointer_array, animdata};
+use super::anim::{add_pointer_array, animdata, escape};
+use super::anim_convertor::{AnimDataConvertor, FCurveConvertor};
 use super::attributes::{add_attribute, set_single, unique_name_with, update_typemap};
 use super::common::{local_ids, node_trees, spaces};
 use super::enums as e;
@@ -156,7 +156,6 @@ pub(super) fn convert(main: &mut Main<'_>) {
     let mut pencils = Vec::new();
     for (name, gd) in &named {
         let users = objects.iter().filter(|(_, used)| used == gd).count() as i32;
-        note_what_is_not_ported(main, *gd);
         if let Some(gp) = legacy_to_grease_pencil(main, *gd, name, users) {
             moved.insert(main.address(*gd).0, main.address(gp));
             pencils.push(gp);
@@ -198,17 +197,6 @@ pub(super) fn convert(main: &mut Main<'_>) {
 fn id_name(main: &Main<'_>, id: usize) -> String {
     let name = main.data(id).get(offset_of!(dna::ID, name)..).map(dna::str_of).unwrap_or_default();
     name.get(2..).unwrap_or_default().to_owned()
-}
-
-/// Says which parts of the conversion this data needs that are not ported: `AnimDataConvertor`
-/// between IDs, which renames the layers' paths and moves the animation of their tint and
-/// thickness and of the thickness factor from the data to the object's new modifiers.
-fn note_what_is_not_ported(main: &mut Main<'_>, gd: usize) {
-    if let Some(a) = animdata(main, (gd, gd)).and_then(|b| main.get::<dna::AnimData>(b, 0))
-        && !(a.action.is_null() && a.tmpact.is_null() && a.drivers.first_.is_null() && a.nla_tracks.first_.is_null())
-    {
-        main.miss("4.3.3 animation of grease pencil layers, whose paths changed, and of their tint and thickness, which moves to the object");
-    }
 }
 
 /// `legacy_gpencil_sanitize_annotations`: drawings used both by objects and as annotations are
@@ -479,6 +467,7 @@ fn legacy_to_grease_pencil(main: &mut Main<'_>, gd: usize, name: &str, users: i3
     root.color_tag = LAYERGROUP_COLOR_NONE;
     let root = main.add_struct(gp, &root);
     new.root_group_ptr = main.address(root);
+    let layer_names: Vec<String> = layers.iter().map(|l| l.name.clone()).collect();
     let nodes: Vec<usize> = layers.into_iter().map(|l| l.add_to(main, gp, new.root_group_ptr)).collect();
     main.set_list(ListAt { block: root, offset: offset_of!(GreasePencilLayerTreeGroup, children) }, &nodes);
     if let Some(&layer) = active.and_then(|i| nodes.get(i)) {
@@ -505,6 +494,23 @@ fn legacy_to_grease_pencil(main: &mut Main<'_>, gd: usize, name: &str, users: i3
     }
 
     main.modify::<GreasePencil>(gp, 0, |g| *g = new);
+    // Some property was renamed between the old layers and the new ones: the animation copied
+    // above (still the old data's, for the actions are shared) gets the new paths, `.location`
+    // becoming `.translation` (`animdata_gpdata_transfer`).
+    if animdata(main, (gd, gd)).is_some() {
+        let mut transfer = AnimDataConvertor::between(
+            main,
+            (gp, gp),
+            (gd, gd),
+            vec![FCurveConvertor::new(".location", ".translation")],
+        );
+        for name in &layer_names {
+            let root = format!("layers[\"{}\"]", escape(name));
+            (transfer.root_src, transfer.root_dst) = (root.clone(), root);
+            transfer.fcurves_convert(main);
+        }
+        transfer.fcurves_convert_finalize(main);
+    }
     add_vertex_groups(main, ListAt { block: gp, offset: offset_of!(GreasePencil, vertex_group_names) }, &groups);
     put(main, gp, offset_of!(GreasePencil, attribute_storage), "pass_index", LAYER, INT32, &passes);
     Some(gp)

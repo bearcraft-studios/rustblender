@@ -19,6 +19,7 @@
 
 mod after_setup;
 mod anim;
+mod anim_convertor;
 mod attributes;
 mod auto_smooth;
 mod common;
