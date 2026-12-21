@@ -248,6 +248,56 @@ impl BMesh {
         }
     }
 
+    /// `BM_mesh_copy_init_customdata_from_mesh_array`: gives an empty mesh the layers of all the meshes, the
+    /// attributes first in the order they are first met, then the other layers each mesh has. An error names what
+    /// isn't ported: an attribute whose domain or type differs between the meshes (the original takes the domain of
+    /// the highest priority and the most complex type).
+    pub fn copy_init_customdata_from_mesh_array(
+        &mut self,
+        meshes: &[&crate::bmesh_mesh_convert::MeshData],
+    ) -> Result<(), &'static str> {
+        use crate::customdata::CdType;
+        use blenkernel::attribute_storage::AttrDomain;
+        // `GeometrySet::GatheredAttributes`.
+        let mut gathered: Vec<(&str, AttrDomain, CdType)> = Vec::new();
+        for mesh in meshes {
+            for attr in mesh.attributes.iter() {
+                if crate::bmesh_mesh_convert::attribute_stored_in_bmesh_builtin(&attr.name) {
+                    continue;
+                }
+                let kind = CdType::from_attr(attr.kind());
+                match gathered.iter().find(|(name, ..)| *name == attr.name.as_str()) {
+                    None => gathered.push((attr.name.as_str(), attr.domain, kind)),
+                    Some(&(_, domain, k)) if domain == attr.domain && k == kind => {}
+                    Some(_) => {
+                        return Err("not ported: attributes of one name with another type or domain in the meshes \
+                                    of BM_mesh_copy_init_customdata_from_mesh_array");
+                    }
+                }
+            }
+        }
+        for &(name, domain, kind) in &gathered {
+            let cd = match domain {
+                AttrDomain::Edge => &mut self.edata,
+                AttrDomain::Face => &mut self.pdata,
+                AttrDomain::Corner => &mut self.ldata,
+                _ => &mut self.vdata,
+            };
+            cd.add_layer(kind, name, 0);
+        }
+        for mesh in meshes {
+            for (domain, cd) in [
+                (AttrDomain::Point, &mut self.vdata),
+                (AttrDomain::Edge, &mut self.edata),
+                (AttrDomain::Face, &mut self.pdata),
+                (AttrDomain::Corner, &mut self.ldata),
+            ] {
+                cd.merge_layout(&crate::bmesh_mesh_convert::mesh_custom_layers(mesh, domain, 0), |_| true, 0);
+            }
+        }
+        Ok(())
+    }
+
     /// `BM_mesh_copy`: a copy without holes in its arenas. The indices of the old mesh are brought up to
     /// date.
     pub fn copy(&mut self) -> Self {

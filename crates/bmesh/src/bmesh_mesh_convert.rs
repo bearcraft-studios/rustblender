@@ -206,6 +206,20 @@ fn mesh_layers(mesh: &MeshData, domain: AttrDomain, len: usize) -> CustomData {
             layer.data.resize(len);
         }
     }
+    let other = mesh_custom_layers(mesh, domain, len);
+    for from in &other.layers {
+        let i = cd.add_layer(from.kind(), &from.name, 0);
+        if let Some(layer) = cd.layers.get_mut(i) {
+            layer.data = from.data.clone();
+        }
+    }
+    cd
+}
+
+/// The layers of one domain of a mesh that aren't attributes and that a BMesh keeps (`CD_MASK_BMESH`), with their
+/// values.
+pub(crate) fn mesh_custom_layers(mesh: &MeshData, domain: AttrDomain, len: usize) -> CustomData {
+    let mut cd = CustomData::default();
     let other = match domain {
         AttrDomain::Edge => &mesh.edge_data,
         AttrDomain::Face => &mesh.face_data,
@@ -248,7 +262,9 @@ impl BMesh {
         }
 
         let first = [self.verts.places(), self.edges.places(), self.loops.places(), self.faces.places()];
-        let places = if first == [0; 4] {
+        // A BMesh that has layers already (`BM_mesh_copy_init_customdata_from_mesh_array`) keeps them, and the mesh's
+        // are merged into them.
+        let places = if is_new && first == [0; 4] {
             (self.vdata, self.edata, self.ldata, self.pdata) = (vdata, edata, ldata, pdata);
             self.fill_from_mesh(mesh);
             Places { verts: None, edges: None, loops: None, faces: None }

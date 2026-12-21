@@ -20,9 +20,10 @@
 #[path = "../../../bmesh/tests/common/mod.rs"]
 mod common;
 
+use blenkernel::attribute_storage::AttrDomain;
 use blenlib::math_matrix::Float4x4;
 use bmesh::MeshData;
-use common::{Diff, Report, compare_mesh, fixture, load_mesh};
+use common::{Diff, Report, compare_mesh, fixture, floats, groups, ints, load_mesh};
 use modifiers::{Modifier, ModifierEvalContext, Object, PosedArmature, mesh_calc_modifiers};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -54,6 +55,98 @@ fn has_armature(case: &Value) -> bool {
     case["md"].as_array().unwrap().iter().any(|md| md[0].as_i64() == Some(ARMATURE))
 }
 
+/// Whether the stack of a case has a Boolean modifier with the Float solver. Blender doesn't repeat the order of
+/// its elements from run to run (it hashes the addresses of edges), so those cases are compared up to order.
+fn has_float_boolean(case: &Value) -> bool {
+    case["args"].to_string().contains("\"FLOAT\"")
+}
+
+/// Our mesh with its elements in the order of Blender's: vertices matched by position (the nearest one left, within
+/// 0.0001), edges by their two vertices (and given Blender's direction), faces by the cycle of their corners'
+/// vertices, started at Blender's first corner. `None` when they don't all match; the plain comparison then shows
+/// the differences.
+fn reorder_like(ours: &MeshData, theirs: &Value) -> Option<MeshData> {
+    let their_pos: Vec<[f32; 3]> = groups(&floats(&theirs["v"]));
+    let their_edges: Vec<[i32; 2]> = groups(&ints(&theirs["e"]));
+    let (their_sizes, their_cv) = (ints(&theirs["fs"]), ints(&theirs["cv"]));
+    let counts = [ours.positions.len(), ours.edges.len(), ours.faces_num(), ours.corner_verts.len()];
+    if counts != [their_pos.len(), their_edges.len(), their_sizes.len(), their_cv.len()] {
+        return None;
+    }
+    let mut v_from = Vec::with_capacity(their_pos.len());
+    let mut taken = vec![false; ours.positions.len()];
+    for p in &their_pos {
+        let dist = |i: usize| ours.positions[i].iter().zip(p).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
+        let best = (0..taken.len()).filter(|&i| !taken[i]).min_by(|&a, &b| dist(a).total_cmp(&dist(b)))?;
+        if dist(best) > 1e-8 {
+            return None;
+        }
+        taken[best] = true;
+        v_from.push(best);
+    }
+    let mut v_to = vec![0; v_from.len()];
+    for (t, &o) in v_from.iter().enumerate() {
+        v_to[o] = t;
+    }
+    let key = |a: usize, b: usize| (a.min(b), a.max(b));
+    let our_edges: HashMap<(usize, usize), usize> =
+        ours.edges.iter().enumerate().map(|(i, e)| (key(v_to[e[0] as usize], v_to[e[1] as usize]), i)).collect();
+    let e_from: Vec<usize> = their_edges
+        .iter()
+        .map(|e| our_edges.get(&key(e[0] as usize, e[1] as usize)).copied())
+        .collect::<Option<_>>()?;
+    let mut e_to = vec![0; e_from.len()];
+    for (t, &o) in e_from.iter().enumerate() {
+        e_to[o] = t;
+    }
+    // Faces by their vertices from the least one on.
+    let cycle = |verts: Vec<usize>| {
+        let start = (0..verts.len()).min_by_key(|&i| verts[i]).unwrap_or(0);
+        let mut c = verts;
+        c.rotate_left(start);
+        c
+    };
+    let mut our_faces: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    for f in (0..ours.faces_num()).rev() {
+        let verts = ours.face(f).map(|c| v_to[ours.corner_verts[c] as usize]).collect();
+        our_faces.entry(cycle(verts)).or_default().push(f);
+    }
+    let (mut f_from, mut c_from, mut at) = (Vec::new(), Vec::new(), 0);
+    for &size in &their_sizes {
+        let verts: Vec<usize> = their_cv[at..at + size as usize].iter().map(|&v| v as usize).collect();
+        at += size as usize;
+        let f = our_faces.get_mut(&cycle(verts.clone()))?.pop()?;
+        let corners: Vec<usize> = ours.face(f).collect();
+        let start = corners.iter().position(|&c| v_to[ours.corner_verts[c] as usize] == verts[0])?;
+        f_from.push(f);
+        c_from.extend(corners[start..].iter().chain(&corners[..start]));
+    }
+    let mut out = MeshData {
+        positions: v_from.iter().map(|&i| ours.positions[i]).collect(),
+        edges: their_edges,
+        face_offsets: std::iter::once(0)
+            .chain(their_sizes.iter().scan(0, |s, &n| {
+                *s += n;
+                Some(*s)
+            }))
+            .collect(),
+        corner_verts: c_from.iter().map(|&c| v_to[ours.corner_verts[c] as usize] as i32).collect(),
+        corner_edges: c_from.iter().map(|&c| e_to[ours.corner_edges[c] as usize] as i32).collect(),
+        materials: ours.materials.clone(),
+        vertex_group_names: ours.vertex_group_names.clone(),
+        ..MeshData::default()
+    };
+    for (domain, from) in [
+        (AttrDomain::Point, &v_from),
+        (AttrDomain::Edge, &e_from),
+        (AttrDomain::Face, &f_from),
+        (AttrDomain::Corner, &c_from),
+    ] {
+        modifiers::mesh_build::gather_domain(ours, &mut out, domain, from);
+    }
+    Some(out)
+}
+
 /// `None` if one of the modifiers isn't ported.
 fn run(
     case: &Value,
@@ -70,7 +163,20 @@ fn run(
     ctx.ctime = case["ctime"].as_f64().unwrap() as f32;
     let (ours, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
     let mut d = Diff::default();
-    compare_mesh(&mut d, &ours, &case["mesh"]);
+    if has_float_boolean(case) {
+        let mut exact = Diff::default();
+        compare_mesh(&mut exact, &ours, &case["mesh"]);
+        // How often our order is Blender's: the test's output says it per case.
+        eprintln!(
+            "float boolean on {}: {} in Blender's order",
+            case["in"],
+            if exact.wrong.is_empty() { "exactly" } else { "not" }
+        );
+        let reordered = reorder_like(&ours, &case["mesh"]);
+        compare_mesh(&mut d, reordered.as_ref().unwrap_or(&ours), &case["mesh"]);
+    } else {
+        compare_mesh(&mut d, &ours, &case["mesh"]);
+    }
     // What is left out answers "not ported" at the modifier, and counts as a difference.
     for e in errors.iter().flatten().filter(|e| e.starts_with("not ported")) {
         d.checks += 1;
