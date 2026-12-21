@@ -12,8 +12,15 @@ keys), saves it at frame 1 and renders it through its camera with the Workbench 
 1 and 12, as PNGs (8-bit sRGB, top row first) beside it; then the same scene without a world
 (v503_graph_noworld.blend) at frame 1. Lines and anti-aliasing are left out:
 which pixels a line covers is the driver's choice.
+
+Then what the evaluated objects are drawn with, one file and pictures for each way of colouring
+(v503_graph_attrs_<kind>.blend, frames in ATTR_KINDS): vertex colours and a packed texture on meshes
+that modifiers rebuild, an object colour and a material animated by keys. Last, a rig whose bone
+shape follows another bone (custom_tx) in v503_graph_boneshape.blend, and the matrices Blender
+posed it with in v503_graph_boneshape.json (no picture: the Workbench engine does not draw bones).
 """
 
+import json
 import math
 import os
 import struct
@@ -25,6 +32,8 @@ import numpy as np
 
 WIDTH, HEIGHT = 320, 240
 FRAMES = (1, 12)
+# Colour type of the Workbench engine, and the frames rendered with it.
+ATTR_KINDS = {"vertex": (1,), "texture": (1,), "object": (1, 12), "material": (1, 12)}
 
 
 def write_png(path, linear):
@@ -168,6 +177,171 @@ def render(scene, out, frame, name="v503_graph_picture"):
     os.remove(exr)
 
 
+def checker_image():
+    """An 8 x 8 image of coloured squares, packed into the file as a PNG."""
+    img = bpy.data.images.new("Checker", 8, 8, alpha=False)
+    px = np.zeros((8, 8, 4), dtype=np.float32)
+    for y in range(8):
+        for x in range(8):
+            px[y, x] = (0.9 if x % 2 else 0.1, 0.8 if y % 2 else 0.2, 0.2 + 0.1 * ((x + y) % 7), 1.0)
+    img.pixels.foreach_set(px.reshape(-1))
+    img.file_format = "PNG"
+    img.pack()
+    return img
+
+
+def textured_material(name, image):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nodes = m.node_tree.nodes
+    tex = nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    tex.interpolation = "Closest"
+    nodes.active = tex
+    return m
+
+
+def paint(ob, kind, domain, scale):
+    """A colour attribute whose values follow where each element lies."""
+    me = ob.data
+    attr = me.color_attributes.new(name="Paint", type=kind, domain=domain)
+    n = len(attr.data)
+    co = np.zeros(len(me.vertices) * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    if domain == "CORNER":
+        verts = np.zeros(len(me.loops), dtype=np.int32)
+        me.loops.foreach_get("vertex_index", verts)
+        co = co[verts]
+    rgba = np.ones((n, 4), dtype=np.float32)
+    rgba[:, 0] = 0.5 + 0.5 * np.sin(co[:, 0] * scale)
+    rgba[:, 1] = 0.5 + 0.5 * np.sin(co[:, 1] * scale + 2.0)
+    rgba[:, 2] = 0.5 + 0.5 * np.sin(co[:, 2] * scale + 4.0)
+    attr.data.foreach_set("color", rgba.reshape(-1))
+
+
+def build_attributes():
+    """Meshes that carry colours and UV maps through modifiers, and values that keys animate."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, 24
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.color = (0.05, 0.05, 0.05)
+    ops = bpy.ops.mesh
+    image = checker_image()
+
+    ball = mesh_object("Painted", lambda: ops.primitive_uv_sphere_add(segments=12, ring_count=6, radius=0.6),
+                       (-2.6, 0.0, 0.6), (0.5, 0.5, 0.5))
+    paint(ball, "BYTE_COLOR", "CORNER", 3.0)
+    arr = mesh_object("PaintedArray", lambda: ops.primitive_cube_add(size=0.6), (-1.8, -2.0, 0.3), (0.5, 0.5, 0.5))
+    paint(arr, "FLOAT_COLOR", "POINT", 4.0)
+    a = arr.modifiers.new("Array", "ARRAY")
+    a.count = 3
+    a.relative_offset_displace = (1.2, 0.0, 0.0)
+    cone = mesh_object("PaintedMirror", lambda: ops.primitive_cone_add(radius1=0.4, depth=0.8, vertices=8),
+                       (1.2, -2.0, 0.4), (0.5, 0.5, 0.5))
+    paint(cone, "FLOAT_COLOR", "CORNER", 5.0)
+    cone.modifiers.new("Mirror", "MIRROR").use_axis = (False, True, False)
+    cone.location.y = -1.4
+    sub = mesh_object("PaintedSubsurf", lambda: ops.primitive_cube_add(size=0.9), (2.8, 1.8, 0.45), (0.5, 0.5, 0.5))
+    paint(sub, "BYTE_COLOR", "CORNER", 3.0)
+    s = sub.modifiers.new("Subsurf", "SUBSURF")
+    s.levels = s.render_levels = 1
+
+    tex = textured_material("Tex", image)
+    tarr = mesh_object("TexturedArray", lambda: ops.primitive_cube_add(size=0.7), (-1.8, 1.6, 0.35), (0.5, 0.5, 0.5))
+    tarr.data.materials.clear()
+    tarr.data.materials.append(tex)
+    t = tarr.modifiers.new("Array", "ARRAY")
+    t.count = 2
+    t.relative_offset_displace = (1.3, 0.0, 0.0)
+    plain = mesh_object("Textured", lambda: ops.primitive_cube_add(size=0.9), (1.0, 1.8, 0.45), (0.5, 0.5, 0.5))
+    plain.data.materials.clear()
+    plain.data.materials.append(tex)
+
+    # An object colour and a material that keys move.
+    cyl = mesh_object("ColorMover", lambda: ops.primitive_cylinder_add(radius=0.4, depth=0.7), (0.0, -0.2, 0.35),
+                      (0.5, 0.5, 0.5))
+    for frame, color in [(1, (0.9, 0.1, 0.1, 1.0)), (24, (0.1, 0.2, 0.9, 1.0))]:
+        cyl.color = color
+        cyl.keyframe_insert("color", frame=frame)
+    shiny = mesh_object("MaterialMover", lambda: ops.primitive_ico_sphere_add(subdivisions=2, radius=0.45),
+                        (2.8, -0.4, 0.45), (0.2, 0.7, 0.3))
+    m = shiny.data.materials[0]
+    for frame, color, rough, metal in [(1, (0.2, 0.7, 0.3, 1.0), 0.2, 0.0), (24, (0.9, 0.6, 0.1, 1.0), 0.8, 1.0)]:
+        m.diffuse_color, m.roughness, m.metallic = color, rough, metal
+        for path in ("diffuse_color", "roughness", "metallic"):
+            m.keyframe_insert(path, frame=frame)
+
+    mesh_object("Floor", lambda: ops.primitive_plane_add(size=9.0), (0.0, 0.0, 0.0), (0.4, 0.4, 0.4))
+    cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(cam)
+    cam.location = (7.5, -7.5, 6.0)
+    cam.rotation_euler = (math.radians(60.0), 0.0, math.radians(45.0))
+    scene.camera = cam
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x, scene.render.resolution_y = WIDTH, HEIGHT
+    scene.render.resolution_percentage = 100
+    scene.render.dither_intensity = 0.0
+    scene.display.render_aa = "OFF"
+    scene.display.shading.light = "STUDIO"
+    scene.frame_set(1)
+    return scene
+
+
+def build_boneshape(out):
+    """A bone drawn as an object shape that follows another bone; what Blender posed them with."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, 24
+    shape = mesh_object("Shape", lambda: bpy.ops.mesh.primitive_cube_add(size=0.5), (0, 0, 0), (0.5, 0.5, 0.5))
+    arm = bpy.data.armatures.new("Rig")
+    rig = bpy.data.objects.new("Rig", arm)
+    scene.collection.objects.link(rig)
+    rig.location = (0.5, 0.0, 0.0)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, head, tail in [("A", (0, 0, 0), (0, 0, 1.0)), ("B", (1.0, 0, 0), (1.0, 0, 0.6)),
+                             ("C", (2.0, 0, 0), (2.0, 0, 1.4))]:
+        bone = arm.edit_bones.new(name)
+        bone.head, bone.tail = head, tail
+    bpy.ops.object.mode_set(mode="OBJECT")
+    pose = rig.pose.bones
+    pose["B"].custom_shape = shape
+    pose["B"].custom_shape_transform = pose["A"]
+    pose["B"].custom_shape_translation = (0.1, 0.2, 0.3)
+    pose["B"].custom_shape_rotation_euler = (0.3, 0.0, 0.5)
+    pose["B"].custom_shape_scale_xyz = (1.0, 2.0, 0.5)
+    pose["C"].custom_shape = shape
+    for frame, angle in [(1, 0.0), (12, 50.0), (24, -30.0)]:
+        pose["A"].rotation_mode = "XYZ"
+        pose["A"].rotation_euler = (math.radians(angle), 0.0, math.radians(angle) * 0.5)
+        pose["A"].keyframe_insert("rotation_euler", frame=frame)
+        pose["B"].rotation_mode = "XYZ"
+        pose["B"].rotation_euler = (0.0, math.radians(-angle), 0.0)
+        pose["B"].keyframe_insert("rotation_euler", frame=frame)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_boneshape.blend"), compress=True)
+    # overlay_armature.cc, draw_bone_update_disp_matrix_custom_shape: the shape of B is placed by the
+    # pose of A (`custom_tx`), then translated, turned and scaled by the length of B.
+    expected = {}
+    for frame in (1, 12, 24):
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        pb = pose["B"]
+        pose_mats = {n: [list(r) for r in pose[n].matrix] for n in ("A", "B", "C")}
+        import mathutils
+
+        length = pb.bone.length
+        mat = pose["A"].matrix.copy()
+        mat = mat @ mathutils.Matrix.Translation(pb.custom_shape_translation)
+        mat = mat @ mathutils.Euler(pb.custom_shape_rotation_euler, "XYZ").to_matrix().to_4x4()
+        scale = [v * length for v in pb.custom_shape_scale_xyz]
+        mat = mat @ mathutils.Matrix.Diagonal((*scale, 1.0))
+        expected[str(frame)] = {"pose_mat": pose_mats, "shape_matrix": [list(r) for r in mat], "length": length}
+    with open(os.path.join(out, "v503_graph_boneshape.json"), "w") as f:
+        json.dump(expected, f, indent=1)
+
+
 def main():
     out = sys.argv[sys.argv.index("--") + 1]
     scene = build()
@@ -180,6 +354,14 @@ def main():
     scene.frame_set(1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_noworld.blend"), compress=True)
     render(scene, out, 1, "v503_graph_noworld")
+    scene = build_attributes()
+    for kind, frames in ATTR_KINDS.items():
+        scene.display.shading.color_type = kind.upper()
+        scene.frame_set(1)
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_attrs_%s.blend" % kind), compress=True)
+        for frame in frames:
+            render(scene, out, frame, "v503_graph_attrs_%s" % kind)
+    build_boneshape(out)
     print("GRAPHPIC done")
 
 
