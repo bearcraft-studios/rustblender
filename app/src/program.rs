@@ -8,6 +8,7 @@
 
 mod handlers;
 mod navigate;
+mod outliner_ops;
 mod popups;
 mod view2d_ops;
 
@@ -26,7 +27,7 @@ use editors::interface::panel::{self, Panel, Surroundings};
 use editors::interface::style::{Ui, style_default};
 use editors::interface::view2d;
 use editors::interface::widgets::draw_block;
-use editors::outliner::tree::{Store, store_flag};
+use editors::outliner::tree::Store;
 use editors::outliner::{self, Outliner};
 use editors::regions;
 use editors::screen::draw::{RegionPaint, WindowPaint, window_drawn, window_paint};
@@ -122,6 +123,8 @@ pub struct Program {
     not_ported: Vec<String>,
     /// `screen.animation_play` toggled it: the window plays the timeline.
     pub animation_play: bool,
+    /// The objects' selection in `display` changed; the painter takes them again as it draws.
+    display_changed: bool,
     /// The 3D cursor until the scene's is read (`Scene.cursor.location`).
     cursor: [f32; 3],
     /// What the 3D view's navigation keeps between calls.
@@ -410,6 +413,7 @@ impl Program {
             window_handlers,
             not_ported: Vec::new(),
             animation_play: false,
+            display_changed: false,
             cursor: [0.0; 3],
             nav: Default::default(),
             smooth: Default::default(),
@@ -691,10 +695,10 @@ impl Program {
             self.popups_changed |= changed;
             return changed;
         }
-        let lines = self.hover_line(xy);
+        // The Outliner's lines light up through `outliner.highlight_update`.
         let now = self.button_at(xy);
         if now == self.hover {
-            return lines;
+            return false;
         }
         for (at, on) in [(self.hover, false), (now, true)] {
             let Some(at) = at else { continue };
@@ -708,36 +712,6 @@ impl Program {
         true
     }
 
-    /// The Outliner's line under the pointer lights up; whether another one did before.
-    fn hover_line(&mut self, xy: [i32; 2]) -> bool {
-        let unit = windowmanager::userdef::unit(&self.ctx.user);
-        let here = self.region_at(xy);
-        let mut changed = Vec::new();
-        for (key, s) in &mut self.shown {
-            let Content::Tree(t) = &mut s.content else { continue };
-            let at = here.filter(|h| h.0 == *key).map(|h| [h.1[0] - s.offset[0], h.1[1] - s.offset[1]]);
-            if t.hover(at, unit) {
-                changed.push(*key);
-            }
-        }
-        for key in &changed {
-            self.redraw_region(*key, false);
-        }
-        !changed.is_empty()
-    }
-
-    /// Opens or closes the Outliner's line whose arrow is there.
-    fn click_arrow(&mut self, xy: [i32; 2]) -> bool {
-        let Some((key, at)) = self.region_at(xy) else { return false };
-        let unit = windowmanager::userdef::unit(&self.ctx.user);
-        let Some(Shown { content: Content::Tree(t), offset, .. }) = self.shown.get(&key) else { return false };
-        let Some(entry) = t.arrow_at([at[0] - offset[0], at[1] - offset[1]], unit) else { return false };
-        let Some(store) = self.trees.get_mut(&key) else { return false };
-        store.set(entry, store_flag::CLOSED, store.flag(entry) & store_flag::CLOSED == 0);
-        self.redraw_region(key, true);
-        true
-    }
-
     /// Presses what is at a place: properties that are on or off, choices, tabs and panels' headers.
     /// Fields and operators wait for the event system; what would run is logged.
     pub fn click(&mut self, xy: [i32; 2]) -> bool {
@@ -745,7 +719,7 @@ impl Program {
             self.popups_changed = true;
             return done;
         }
-        let Some(at) = self.button_at(xy) else { return self.click_panel(xy) || self.click_arrow(xy) };
+        let Some(at) = self.button_at(xy) else { return self.click_panel(xy) };
         let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return false };
         if b.kind == ButtonType::Tab && b.link.is_none() && b.operation.is_none() {
             let found = self.ctx.workspaces.iter_ids().find(|(_, w)| w.name == b.str).map(|(id, _)| id);
@@ -920,6 +894,11 @@ impl Painter {
     /// drawn.
     pub fn draw(&mut self, p: &mut Program, view: &wgpu::TextureView, size: (u32, u32), all: bool) -> usize {
         p.layout_time = Duration::ZERO;
+        if std::mem::take(&mut p.display_changed)
+            && let Err(e) = self.frame_changed(p)
+        {
+            log::warn!("{e}");
+        }
         p.update_view_matrices();
         let paint = window_paint(&p.ctx, p.win);
         let mut places: Vec<Placed<PictureKey>> = paint.regions.iter().map(placed).collect();

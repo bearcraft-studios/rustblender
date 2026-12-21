@@ -8,6 +8,7 @@
 //! Ported from space_outliner/outliner_draw.cc (v5.3.1) for the View Layer display. The columns for
 //! users, modes and warnings wait for what they tell; names are edited once text fields are.
 
+pub mod select;
 pub mod tree;
 
 use crate::context::{Context, Reader};
@@ -55,6 +56,8 @@ enum Lit {
 /// An icon in a row of what a closed line has inside.
 #[derive(Clone, Debug)]
 struct Inside {
+    /// The element whose icon it shows (`TreeElement::xs` is set for it as it is drawn).
+    element: usize,
     x: i32,
     icon: Icon,
     tag: i8,
@@ -72,6 +75,8 @@ struct Line {
     y: i32,
     name: String,
     name_x: i32,
+    /// Where the name ends (`TreeElement::xend`).
+    xend: i32,
     color: Rgba8,
     faded: bool,
     /// `None`: it has nothing inside.
@@ -111,6 +116,27 @@ pub struct Outliner {
     right: f32,
     /// The line under the pointer.
     hover: Option<usize>,
+    /// The right edge of the view (`View2D::cur.xmax`) when it was laid out.
+    cur_xmax: f32,
+    /// Whether the mode column shows (`outliner_shows_mode_column`).
+    mode_column: bool,
+}
+
+/// What is at a place of the view, as `outliner_find_item_at_y` and
+/// `outliner_find_item_at_x_in_row` find it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pick {
+    /// The element of the line.
+    pub row: usize,
+    /// The element to act on: the row's, or one whose icon is in the row of a closed line.
+    pub element: usize,
+    /// The icon stands for several elements merged into one.
+    pub merged: bool,
+    pub over_icon: bool,
+    /// `outliner_item_is_co_over_name_icons`.
+    pub over_name_icons: bool,
+    /// `outliner_item_is_co_within_close_toggle`.
+    pub in_toggle: bool,
 }
 
 /// The collections' switches that still count for what is inside (`RestrictPropertiesActive`).
@@ -309,7 +335,8 @@ impl Making<'_, '_, '_> {
         let name_x = x + off;
         off += unit + ui.string_width(&self.fs, &e.name, 1.0);
         let open = self.is_open(at);
-        let mut end = x + off;
+        let xend = x + off;
+        let mut end = xend;
         let mut inside = Vec::new();
         if !open && has_children && !(e.kind == kind::SOME_ID && &e.code == b"SC") && e.kind != kind::R_LAYER {
             inside = self.inside(at, end);
@@ -323,6 +350,7 @@ impl Making<'_, '_, '_> {
                 y,
                 name: e.name.clone(),
                 name_x,
+                xend,
                 color,
                 faded: self.is_faded(at),
                 open: has_children.then_some(open),
@@ -360,6 +388,7 @@ impl Making<'_, '_, '_> {
     fn inside(&self, at: usize, x: i32) -> Vec<Inside> {
         struct Group {
             order: (usize, i16),
+            element: usize,
             icon: Icon,
             tag: i8,
             lit: Lit,
@@ -381,13 +410,13 @@ impl Making<'_, '_, '_> {
                             Some(g) => {
                                 g.count += 1;
                                 if lit > g.lit {
-                                    (g.icon, g.tag, g.lit) = (e.icon, m.tag(e), lit);
+                                    (g.element, g.icon, g.tag, g.lit) = (*i, e.icon, m.tag(e), lit);
                                 }
                             }
-                            None => all.push(Group { order, icon: e.icon, tag: m.tag(e), lit, count: 1 }),
+                            None => all.push(Group { order, element: *i, icon: e.icon, tag: m.tag(e), lit, count: 1 }),
                         }
                     } else {
-                        plain.push(Inside { x: 0, icon: e.icon, tag: -1, lit, count: 1 });
+                        plain.push(Inside { element: *i, x: 0, icon: e.icon, tag: -1, lit, count: 1 });
                     }
                 }
                 if e.kind != kind::R_LAYER {
@@ -399,7 +428,14 @@ impl Making<'_, '_, '_> {
         let children = self.element(at).map(|e| e.children.as_slice()).unwrap_or_default();
         walk(self, children, 0, &mut out, &mut groups);
         groups.sort_by_key(|g| g.order);
-        out.extend(groups.into_iter().map(|g| Inside { x: 0, icon: g.icon, tag: g.tag, lit: g.lit, count: g.count }));
+        out.extend(groups.into_iter().map(|g| Inside {
+            element: g.element,
+            x: 0,
+            icon: g.icon,
+            tag: g.tag,
+            lit: g.lit,
+            count: g.count,
+        }));
         for (i, e) in out.iter_mut().enumerate() {
             e.x = x + i as i32 * self.p.ui.unit();
         }
@@ -476,7 +512,19 @@ pub fn lay_out(p: &Place<'_, '_>, c: &Context, store: &mut Store, v2d: &View2D) 
     let (block, problems) = buttons(&m, &lines, &space);
     let height = lines.len() as i32 * unit + scroll_width(&p.ui) as i32 + Y_OFFSET;
     let reach = [(width as f32 + right) as i32, height];
-    Some(Outliner { tree, block, reach, problems, lines, branches, right, hover: None })
+    let mode_column = space.flag & MODE_COLUMN != 0;
+    Some(Outliner {
+        tree,
+        block,
+        reach,
+        problems,
+        lines,
+        branches,
+        right,
+        hover: None,
+        cur_xmax: v2d.cur.xmax,
+        mode_column,
+    })
 }
 
 /// `V2D_SCROLL_WIDTH`.
@@ -728,11 +776,58 @@ impl Outliner {
         std::mem::replace(&mut self.hover, now) != now
     }
 
-    /// The entry of the line whose arrow is at a place of the view, to open or close it.
+    /// The line under the pointer lights up (`TSE_HIGHLIGHTED`, as `outliner.highlight_update`
+    /// sets it); whether that changed.
+    pub fn set_hover(&mut self, element: Option<usize>) -> bool {
+        std::mem::replace(&mut self.hover, element) != element
+    }
+
+    /// `outliner_is_co_within_restrict_columns`.
     #[must_use]
-    pub fn arrow_at(&self, at: [f32; 2], unit: i32) -> Option<usize> {
-        let l = self.line_at(at[1], unit as f32).filter(|l| l.open.is_some())?;
-        (at[0] >= l.x as f32 && at[0] < (l.x + unit) as f32).then_some(l.store)
+    pub fn in_columns(&self, view_x: f32) -> bool {
+        view_x > self.cur_xmax - self.right
+    }
+
+    /// `outliner_is_co_within_mode_column`.
+    #[must_use]
+    pub fn in_mode_column(&self, view_x: f32, unit: i32) -> bool {
+        self.mode_column && view_x < unit as f32
+    }
+
+    /// What is at a place of the view; `None` below the last line.
+    #[must_use]
+    pub fn pick(&self, at: [f32; 2], unit: i32) -> Option<Pick> {
+        let l = self.line_at(at[1], unit as f32)?;
+        let (x, u) = (at[0], unit as f32);
+        let row = self.tree.elements.get(l.element)?;
+        // `outliner_find_item_at_x_in_row`: a closed line shows its children as icons in the row.
+        let icon = l.inside.iter().find(|i| x > i.x as f32 && x < (i.x + unit) as f32);
+        let (element, merged) = icon.map_or((l.element, false), |i| (i.element, i.count > 1));
+        let over_icon = element != l.element || (x > l.x as f32 + u && x < l.x as f32 + 2.0 * u);
+        let left = if row.kind == tree::kind::VIEW_COLLECTION_BASE { l.x as f32 + u } else { l.x as f32 };
+        let (xs, xend) = match icon {
+            Some(i) => (i.x as f32, (i.x + unit) as f32),
+            None => (left, l.xend as f32),
+        };
+        Some(Pick {
+            row: l.element,
+            element,
+            merged,
+            over_icon,
+            over_name_icons: x > xs && x < xend,
+            in_toggle: x > l.x as f32 && x < l.x as f32 + u,
+        })
+    }
+
+    /// The elements of the lines that show, from the top.
+    pub fn shown(&self) -> impl Iterator<Item = usize> + '_ {
+        self.lines.iter().map(|l| l.element)
+    }
+
+    /// Where an element's line begins (`TreeElement::xs`), if it shows.
+    #[must_use]
+    pub fn line_x(&self, element: usize) -> Option<i32> {
+        self.lines.iter().find(|l| l.element == element).map(|l| l.x)
     }
 
     /// `draw_outliner`: `offset` is where the view's origin is in the region.

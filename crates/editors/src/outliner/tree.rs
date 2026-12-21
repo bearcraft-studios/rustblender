@@ -33,7 +33,11 @@ pub mod kind {
 pub mod store_flag {
     pub const CLOSED: i16 = 1 << 0;
     pub const SELECTED: i16 = 1 << 1;
+    pub const HIGHLIGHTED: i16 = 1 << 5;
+    pub const DRAG_ANY: i16 = (1 << 6) | (1 << 7) | (1 << 8);
     pub const ACTIVE: i16 = 1 << 9;
+    pub const HIGHLIGHTED_ICON: i16 = 1 << 11;
+    pub const HIGHLIGHTED_ANY: i16 = HIGHLIGHTED | HIGHLIGHTED_ICON;
 }
 
 /// `eSpaceOutliner_Filter`.
@@ -63,6 +67,9 @@ pub const OBJECT: [u8; 2] = *b"OB";
 pub struct Store {
     all: Vec<TreeStoreElem>,
     places: HashMap<(i16, i16, Ptr), Vec<usize>>,
+    /// The marks of objects' lines follow the scene's selection (`sync_select_dirty` without
+    /// `WM_OUTLINER_SYNC_SELECT_FROM_OBJECT`). A new Outliner and a file just read are not synced.
+    pub synced: bool,
 }
 
 impl Store {
@@ -119,6 +126,12 @@ impl Store {
         if let Some(e) = self.all.get_mut(at) {
             e.flag = if on { e.flag | flag } else { e.flag & !flag };
         }
+    }
+
+    /// `ED_outliner_select_sync_from_object_tag` and the others: the scene's selection changed
+    /// elsewhere, so the lines are marked anew as they are built.
+    pub fn tag_sync(&mut self) {
+        self.synced = false;
     }
 }
 
@@ -760,7 +773,12 @@ impl Tree {
             }
             _ => {}
         }
-        b.sync_selection();
+        // `outliner_sync_selection`, as drawing runs it: only when something else changed the
+        // selection; what the Outliner selected itself keeps its marks.
+        if !b.store.synced {
+            b.sync_selection();
+            b.store.synced = true;
+        }
         Some(b.tree)
     }
 
@@ -779,6 +797,41 @@ impl Tree {
         let mut out = Vec::new();
         add(self, store, &self.roots, 0, &mut out);
         out
+    }
+
+    /// `outliner_flag_set` over the whole tree: whether any element changed.
+    pub fn flag_set(&self, store: &mut Store, flag: i16, on: bool) -> bool {
+        let mut changed = false;
+        for e in &self.elements {
+            let old = store.flag(e.store);
+            store.set(e.store, flag, on);
+            changed |= store.flag(e.store) != old;
+        }
+        changed
+    }
+
+    /// `outliner_is_element_visible`: every line above it is open.
+    #[must_use]
+    pub fn is_visible(&self, store: &Store, mut at: usize) -> bool {
+        while let Some(p) = self.elements.get(at).and_then(|e| e.parent) {
+            if self.elements.get(p).is_some_and(|e| store.flag(e.store) & store_flag::CLOSED != 0) {
+                return false;
+            }
+            at = p;
+        }
+        true
+    }
+
+    /// The element above with an object (`outliner_search_back_te(te, ID_OB)`).
+    #[must_use]
+    pub fn object_element_above(&self, mut at: usize) -> Option<usize> {
+        loop {
+            at = self.elements.get(at)?.parent?;
+            let e = self.elements.get(at)?;
+            if e.kind == kind::SOME_ID && e.code == OBJECT {
+                return Some(at);
+            }
+        }
     }
 
     /// The object an element is in (`outliner_search_back`).

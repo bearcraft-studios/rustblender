@@ -269,7 +269,7 @@ impl Program {
     }
 
     /// A press of the left button on what is under the pointer: number fields begin to drag,
-    /// the rest as `click` does (panels' headers, the Outliner's arrows, choices, tabs, menus).
+    /// the rest as `click` does (panels' headers, choices, tabs, menus).
     fn press_at(&mut self, e: &Event) -> u8 {
         let Some(at) = self.button_at(e.xy) else {
             return if self.click(e.xy) { action::BREAK } else { action::CONTINUE };
@@ -489,7 +489,7 @@ impl Program {
             .unwrap_or(false)
     }
 
-    fn tag_all_regions(&mut self) {
+    pub(super) fn tag_all_regions(&mut self) {
         let keys: Vec<_> = self.shown.keys().copied().collect();
         for k in keys {
             self.redraw_region(k, true);
@@ -656,5 +656,6 @@ pub fn operator_types() -> OperatorTypes<Program> {
     play.props = PLAY_PROPS;
     ots.append(play);
     super::navigate::register(&mut ots);
+    super::outliner_ops::register(&mut ots);
     ots
 }
