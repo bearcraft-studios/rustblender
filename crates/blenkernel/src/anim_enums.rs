@@ -11,6 +11,12 @@
 
 #![allow(clippy::identity_op)]
 
+// The handle calculation's own constants, defined below blenloader.
+pub use curvehandles::consts::{
+    BEZT_FLAG_SELECT, FCURVE_EXTRAPOLATE_CONSTANT, FCURVE_SMOOTH_NONE, HD_ALIGN, HD_ALIGN_DOUBLESIDE, HD_AUTO,
+    HD_AUTO_ANIM, HD_AUTOTYPE_LOCKED_FINAL, HD_AUTOTYPE_NORMAL, HD_FREE, HD_VECT,
+};
+
 /// When `active_keyframe_index` is this, the F-Curve has no active keyframe.
 pub const FCURVE_ACTIVE_KEYFRAME_NONE: i32 = -1;
 /// The most targets a driver variable can have.
@@ -222,8 +228,6 @@ pub const FCURVE_DISCRETE_VALUES: i16 = 1 << 12;
 pub const FCURVE_TAGGED: i16 = -32768;
 
 // `eFCurve_Extend`.
-/// Just extend min/max keyframe value.
-pub const FCURVE_EXTRAPOLATE_CONSTANT: i16 = 0;
 /// Just extend gradient of segment between first segment keyframes.
 pub const FCURVE_EXTRAPOLATE_LINEAR: i16 = 1;
 
@@ -238,8 +242,6 @@ pub const FCURVE_COLOR_AUTO_YRGB: i32 = 3;
 pub const FCURVE_COLOR_CUSTOM: i32 = 2;
 
 // `eFCurve_Smoothing`.
-/// legacy mode: auto handles only consider adjacent points
-pub const FCURVE_SMOOTH_NONE: u8 = 0;
 /// maintain continuity of the acceleration
 pub const FCURVE_SMOOTH_CONT_ACCEL: u8 = 1;
 
@@ -366,24 +368,13 @@ pub const ADT_UI_EXPANDED: i32 = 1 << 18;
 // From DNA_curve_enums.h.
 
 // `eBezTriple_Flag`.
-pub const BEZT_FLAG_SELECT: u8 = 1 << 0;
 /// always clear.
 pub const BEZT_FLAG_TEMP_TAG: u8 = 1 << 1;
 pub const BEZT_FLAG_IGNORE_TAG: u8 = 1 << 2;
 
 // `eBezTriple_Handle`.
-pub const HD_FREE: u8 = 0;
-pub const HD_AUTO: u8 = 1;
-pub const HD_VECT: u8 = 2;
-pub const HD_ALIGN: u8 = 3;
-/// auto-clamped handles for animation
-pub const HD_AUTO_ANIM: u8 = 4;
-/// align handles, displayed both of them. used for masks
-pub const HD_ALIGN_DOUBLESIDE: u8 = 5;
 
 // `eBezTriple_Auto_Type`.
-pub const HD_AUTOTYPE_NORMAL: u8 = 0;
-pub const HD_AUTOTYPE_LOCKED_FINAL: u8 = 1;
 
 // `eBezTriple_Interpolation`.
 /// constant interpolation

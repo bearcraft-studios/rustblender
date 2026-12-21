@@ -14,6 +14,7 @@ name = "blenkernel"
 blenlib.workspace = true
 blenloader.workspace = true
 dna.workspace = true
+curvehandles.workspace = true
 iksolver.workspace = true
 rna.workspace = true
 bytemuck.workspace = true

@@ -13,6 +13,7 @@ name = "blenloader"
 [dependencies]
 blenlib.workspace = true
 makesdna.workspace = true
+curvehandles.workspace = true
 dna.workspace = true
 rayon.workspace = true
 flate2.workspace = true

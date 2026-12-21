@@ -1,0 +1,22 @@
+[package]
+name = "rustblender-curvehandles"
+description = "The Bezier handle calculation of curves and F-curves, below the file loader (parts of source/blender/blenkernel)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "curvehandles"
+
+[dependencies]
+blenlib.workspace = true
+dna.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+bytemuck.workspace = true
+
+[lints]
+workspace = true

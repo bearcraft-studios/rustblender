@@ -4,6 +4,7 @@ members = [
     "crates/blenlib",
     "crates/makesdna",
     "crates/dna",
+    "crates/curvehandles",
     "crates/blenloader",
     "crates/rna",
     "crates/makesrna",
@@ -51,6 +52,7 @@ too_many_arguments = "allow"
 blenlib = { package = "rustblender-blenlib", path = "crates/blenlib" }
 makesdna = { package = "rustblender-makesdna", path = "crates/makesdna" }
 dna = { package = "rustblender-dna", path = "crates/dna" }
+curvehandles = { package = "rustblender-curvehandles", path = "crates/curvehandles" }
 blenloader = { package = "rustblender-blenloader", path = "crates/blenloader" }
 rna = { package = "rustblender-rna", path = "crates/rna" }
 makesrna = { package = "rustblender-makesrna", path = "crates/makesrna" }

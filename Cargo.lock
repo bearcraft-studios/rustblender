@@ -1629,6 +1629,7 @@ dependencies = [
  "rayon",
  "rustblender-blenlib",
  "rustblender-blenloader",
+ "rustblender-curvehandles",
  "rustblender-dna",
  "rustblender-iksolver",
  "rustblender-makesrna",
@@ -1657,6 +1658,7 @@ dependencies = [
  "memmap2",
  "rayon",
  "rustblender-blenlib",
+ "rustblender-curvehandles",
  "rustblender-dna",
  "rustblender-makesdna",
  "rustc-hash 2.1.5",
@@ -1694,6 +1696,16 @@ dependencies = [
  "rustblender-windowmanager",
  "rustc-hash 2.1.5",
  "serde_json",
+]
+
+[[package]]
+name = "rustblender-curvehandles"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "rayon",
+ "rustblender-blenlib",
+ "rustblender-dna",
 ]
 
 [[package]]

@@ -1390,37 +1390,62 @@ fn simplify(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifi
 /// `legacy_object_thickness_modifier_thickness_anim`: the animation of the thickness modifiers'
 /// "uniform thickness", which now is a radius, scaled to it (`fcurve_convert_thickness_cb`).
 pub(super) fn thickness_animation(main: &mut Main<'_>, ob: usize) {
-    let mut handles_stale = false;
     for md in modifiers(main, ob) {
         let Some(m) = head::<ModifierData>(main, md).filter(|m| m.r#type == MOD_THICKNESS) else { continue };
         let root = format!("modifiers[\"{}\"]", escape(&dna::str_of(&m.name)));
         // The path stays; `fcurves_convert` finds the F-curves by their complete path.
         convert_paths(main, ob, &root, &root, &[(".thickness", ".thickness")], |main, owner, f| {
-            handles_stale |= scale_fcurve_values(main, owner, f, LEGACY_RADIUS_CONVERSION_FACTOR);
+            scale_fcurve_values(main, owner, f, LEGACY_RADIUS_CONVERSION_FACTOR);
         });
-    }
-    if handles_stale {
-        main.miss(
-            "4.3.3 thickness modifier's animation: handles recalculated after scaling (BKE_fcurve_handles_recalc)",
-        );
     }
 }
 
-/// `fcurve_convert_thickness_cb` without its last line: every key's values (handles too) and
-/// every sample times `factor`, the "int values" flag off. Returns whether there were keys,
-/// whose handles the original recalculates (`BKE_fcurve_handles_recalc`, which is in blenkernel,
-/// above this crate).
-fn scale_fcurve_values(main: &mut Main<'_>, owner: usize, f: usize, factor: f32) -> bool {
+/// `BKE_fcurve_is_cyclic` of an F-curve in the file: whether its first modifier is a plain
+/// Cycles one that repeats the curve for ever (`BKE_fcurve_get_cycle_type`).
+fn fcurve_is_cyclic(main: &Main<'_>, owner: usize, c: &dna::FCurve) -> bool {
+    const FMODIFIER_FLAG_DISABLED: i16 = 1;
+    const FMODIFIER_FLAG_MUTED: i16 = 1 << 3;
+    const FMODIFIER_FLAG_RANGERESTRICT: i16 = 1 << 4;
+    const FMODIFIER_FLAG_USEINFLUENCE: i16 = 1 << 5;
+    const FCM_EXTRAPOLATE_CYCLIC: i16 = 1;
+    const FCM_EXTRAPOLATE_CYCLIC_OFFSET: i16 = 2;
+    let Some(fcm) = main.list(owner, c.modifiers.first_).first().and_then(|&m| main.get::<dna::FModifier>(m, 0)) else {
+        return false;
+    };
+    let Some(data) = main.resolve(owner, fcm.data).and_then(|d| main.get::<dna::FMod_Cycles>(d, 0)) else {
+        return false;
+    };
+    if i32::from(fcm.r#type) != e::FMODIFIER_TYPE_CYCLES {
+        return false;
+    }
+    let off =
+        FMODIFIER_FLAG_DISABLED | FMODIFIER_FLAG_MUTED | FMODIFIER_FLAG_RANGERESTRICT | FMODIFIER_FLAG_USEINFLUENCE;
+    if fcm.flag & off != 0 || data.after_cycles != 0 || data.before_cycles != 0 {
+        return false;
+    }
+    let cyclic = |m: i16| m == FCM_EXTRAPOLATE_CYCLIC || m == FCM_EXTRAPOLATE_CYCLIC_OFFSET;
+    cyclic(data.before_mode) && cyclic(data.after_mode)
+}
+
+/// `fcurve_convert_thickness_cb`: every key's values (handles too) and every sample times
+/// `factor`, the "int values" flag off, then the handles recalculated (`BKE_fcurve_handles_recalc`,
+/// which is `curvehandles::fcurve_handles::handles_recalc`).
+fn scale_fcurve_values(main: &mut Main<'_>, owner: usize, f: usize, factor: f32) {
     const FCURVE_INT_VALUES: i16 = 1 << 11;
-    let Some(c) = main.get::<dna::FCurve>(f, 0) else { return false };
-    let mut keys_changed = false;
+    // `BEZT_FLAG_SELECT`, the handles' selection flag `BKE_fcurve_handles_recalc` passes.
+    const BEZT_FLAG_SELECT: u8 = 1;
+    let Some(c) = main.get::<dna::FCurve>(f, 0) else { return };
+    let cyclic = fcurve_is_cyclic(main, owner, &c);
     if let Some(b) = main.resolve(owner, c.bezt) {
         let mut keys = main.get_all::<dna::BezTriple>(b);
-        for k in keys.iter_mut().take(c.totvert as usize) {
+        let n = keys.len().min(c.totvert as usize);
+        for k in keys.iter_mut().take(n) {
             for v in &mut k.vec {
                 v[1] *= factor;
             }
-            keys_changed = true;
+        }
+        if let Some(used) = keys.get_mut(..n) {
+            curvehandles::fcurve_handles::handles_recalc(used, c.extend, c.auto_smoothing, cyclic, BEZT_FLAG_SELECT);
         }
         main.set_array(b, &keys);
     }
@@ -1432,7 +1457,6 @@ fn scale_fcurve_values(main: &mut Main<'_>, owner: usize, f: usize, factor: f32)
         main.set_array(b, &points);
     }
     main.modify::<dna::FCurve>(f, 0, |c| c.flag &= !FCURVE_INT_VALUES);
-    keys_changed
 }
 
 /// `BKE_modifier_new`'s header for a kind enabled in edit mode, named `wanted` (cut to a name's
