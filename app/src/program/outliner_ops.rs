@@ -280,7 +280,7 @@ pub(super) mod tests {
         (area, region.unwrap())
     }
 
-    fn click(p: &mut Program, xy: [i32; 2], mods: &str, time: u64) {
+    pub(in crate::program) fn click(p: &mut Program, xy: [i32; 2], mods: &str, time: u64) {
         let keys: Vec<_> = [("ctrl", EVT_LEFTCTRLKEY), ("shift", EVT_LEFTSHIFTKEY)]
             .into_iter()
             .filter(|(m, _)| mods.contains(m))

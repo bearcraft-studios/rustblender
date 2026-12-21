@@ -110,6 +110,8 @@ pub struct Program {
     active: Option<handlers::Active>,
     /// The window's events so far, for clicks and drags.
     pub events: windowmanager::event::EventState,
+    /// `win->runtime->eventstate->modifier` as the event being handled left it.
+    eventstate_modifier: u8,
     /// The menus and pop-overs that are open, each from the one before it.
     pub popups: Vec<popups::Open>,
     /// Something was closed, so that what was under it has to be put together again.
@@ -417,6 +419,7 @@ impl Program {
             events: windowmanager::event::EventState::default(),
             popups: Vec::new(),
             popups_changed: false,
+            eventstate_modifier: 0,
             problems: Vec::new(),
             layout_time: Duration::ZERO,
             keyconf: Rc::new(keyconf),
@@ -769,15 +772,32 @@ impl Program {
         let Some(l) = b.link.as_deref() else { return false };
         let on = b.value != 0.0;
         let done = match b.kind {
-            ButtonType::Checkbox | ButtonType::CheckboxN | ButtonType::Toggle | ButtonType::IconToggle => {
-                self.scripts.s.write(|r| {
+            ButtonType::Checkbox
+            | ButtonType::CheckboxN
+            | ButtonType::Toggle
+            | ButtonType::ToggleN
+            | ButtonType::IconToggle
+            | ButtonType::IconToggleN => {
+                let applied = self.scripts.s.write(|r| {
                     if l.index > 0 || matches!(r.rna_or_id(&l.ptr, l.prop)?.array_len, Some(n) if n > 0) {
                         r.boolean_set_index(&l.ptr, l.prop, l.index.max(0) as usize, !on)?;
                     } else {
                         r.boolean_set(&l.ptr, l.prop, !on)?;
                     }
                     r.property_update(&l.ptr, l.prop)
-                })
+                });
+                // `apply_but_funcs_after`: the button's function runs after the RNA update.
+                match (&applied, &b.func) {
+                    (Ok(()), Some(f)) => {
+                        let (modifier, mut missing) = (self.eventstate_modifier, Vec::new());
+                        let called = self.scripts.s.write(|r| f.call(r, modifier, &mut missing));
+                        for m in missing {
+                            windowmanager::handlers::HandlerContext::not_ported(self, m);
+                        }
+                        called
+                    }
+                    _ => applied,
+                }
             }
             ButtonType::Row | ButtonType::Tab | ButtonType::ButMenu => self.scripts.s.write(|r| {
                 r.enum_set(&l.ptr, l.prop, b.hardmax as i32)?;

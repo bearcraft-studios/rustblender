@@ -412,6 +412,18 @@ mod tests {
         }
         let lcs = collections(data, vl);
         let runtime = |l: &DataPtr| data.dna::<dna::LayerCollection>(*l).unwrap().runtime_flag;
+        // The switches: the layer collection's flag and its collection's.
+        let flags = |l: &DataPtr| {
+            let lc = data.dna::<dna::LayerCollection>(*l).unwrap();
+            let c = data.find(*l, lc.collection).unwrap();
+            json!([lc.flag, data.dna::<dna::Collection>(c).unwrap().flag])
+        };
+        let mut objects: Vec<Value> = data
+            .ids(*b"OB")
+            .into_iter()
+            .map(|o| json!([name_of(data, o), i64::from(data.dna::<dna::Object>(o).unwrap().visibility_flag)]))
+            .collect();
+        objects.sort_by_key(Value::to_string);
         let e = p.evaluated.as_ref().unwrap();
         let all = e.graph.object_iter(&e.main, ObjectIterSettings::RENDER_ENGINE);
         let mut shown: Vec<_> = all
@@ -429,6 +441,8 @@ mod tests {
             "runtime": lcs.iter().map(runtime).collect::<Vec<_>>(),
             "active_lc": lcs.iter().position(|l| l.addr == layer.active_collection),
             "shown": shown,
+            "flags": lcs.iter().map(flags).collect::<Vec<_>>(),
+            "objects": objects,
         })
     }
 
@@ -518,5 +532,172 @@ mod tests {
         println!("{} changes of {} kinds: {checks} checks, {} differ", steps.len(), seen.len(), wrong.len());
         assert!(wrong.is_empty(), "{}", wrong.iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
         assert_eq!(seen.len(), 15, "{seen:?}");
+    }
+
+    /// `tools/outliner_restrict_reference.py`: clicks on the Outliner's restriction columns, plain,
+    /// with ctrl, with shift and with both, against what Blender's own functions of those buttons
+    /// leave.
+    #[test]
+    fn restriction_clicks_match_blender() {
+        use super::super::outliner_ops::tests::{click, lay_out};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let want: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("tests/data/restrict.json")).unwrap()).unwrap();
+        let mut p = open(&root.join(want["file"].as_str().unwrap()));
+        lay_out(&mut p);
+        let vl = {
+            let data = p.data.borrow();
+            let data: &dyn RnaData = &*data;
+            let scene = data.ids(*b"SC")[0];
+            list_items(data, scene, &data.dna::<dna::Scene>(scene).unwrap().view_layers)[0]
+        };
+        let (mut checks, mut wrong, mut seen) = (0, Vec::new(), HashSet::new());
+        let steps = want["steps"].as_array().unwrap();
+        for (n, step) in steps.iter().enumerate() {
+            let xy = [step["xy"][0].as_i64().unwrap() as i32, step["xy"][1].as_i64().unwrap() as i32];
+            seen.insert([&step["kind"], &step["part"], &step["mods"]].map(Value::to_string));
+            click(&mut p, xy, step["mods"].as_str().unwrap(), n as u64 * 1000);
+            lay_out(&mut p);
+            let ours = state(&p, vl);
+            for key in ["bases", "active", "runtime", "active_lc", "shown", "flags", "objects"] {
+                checks += 1;
+                if ours[key] != step["state"][key] {
+                    let of = format!("click {n} {} {} {}, {key}", step["line"], step["part"], step["mods"]);
+                    wrong.push(format!("{of}:\n  ours {}\n  hers {}", ours[key], step["state"][key]));
+                }
+            }
+        }
+        println!("restriction clicks: {} clicks, {checks} checks, {} differ", steps.len(), wrong.len());
+        assert!(wrong.is_empty(), "{}", wrong.iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
+        // Six columns of objects and seven of collections, each plain, ctrl, shift and both.
+        assert_eq!(seen.len(), 13 * 4);
+    }
+
+    /// A press on a collection's "Hide in Viewport" switch, from the mouse's event to the flag in
+    /// the file's data, the other switches and what is drawn for them.
+    #[test]
+    fn a_pressed_restriction_switch_is_drawn() {
+        use super::super::outliner_ops::tests::{click, lay_out};
+        use super::super::{Content, window_paint};
+        use editors::interface::button::flag;
+        use editors::outliner::restrict::{Callback, Func};
+        use interface::list::GlyphQuad;
+        use windowmanager::event_types::{KM_NOTHING, MOUSEMOVE};
+
+        /// A "Hide in Viewport" switch: of which layer collection or base, the middle of it in the
+        /// window, whether it is on and pale, and the picture drawn there.
+        #[derive(Debug)]
+        struct Switch {
+            of: Callback,
+            xy: [i32; 2],
+            on: bool,
+            pale: bool,
+            icon: GlyphQuad,
+        }
+
+        fn drawn(p: &mut Program) -> (Vec<Switch>, Vec<GlyphQuad>) {
+            // The pointer elsewhere, for nothing to be lit by it.
+            p.event(MOUSEMOVE, KM_NOTHING, [5, 5], "", 0);
+            lay_out(p);
+            let is_tree = |s: &super::super::Shown| matches!(s.content, Content::Tree(_));
+            let key = *p.shown.iter().find(|(_, s)| is_tree(s)).unwrap().0;
+            let paint = window_paint(&p.ctx, p.win);
+            let r = paint.regions.iter().find(|r| (r.area, r.region) == key).unwrap();
+            assert!(p.region_list(r));
+            let glyphs = p.list.glyphs.clone();
+            let win = p.ctx.region(p.win, key.0, key.1).unwrap().winrct;
+            let shown = &p.shown[&key];
+            let Content::Tree(t) = &shown.content else { panic!("no tree") };
+            let mut out = Vec::new();
+            for b in &t.block.buttons {
+                let Some(of) = b.func.as_deref().copied().filter(|f| f.propname == "hide_viewport") else { continue };
+                if !matches!(of.func, Func::Base | Func::ViewLayerLayerCollection) {
+                    continue;
+                }
+                let r = t.block.pixel_rect(&b.rect, shown.offset);
+                let [x, y] = [(r.xmin + r.xmax) / 2, (r.ymin + r.ymax) / 2];
+                let covers = |g: &&GlyphQuad| {
+                    let [left, a, right, b] = g.position;
+                    (left..right).contains(&x) && (a.min(b)..a.max(b)).contains(&y)
+                };
+                let icon = *glyphs.iter().find(covers).unwrap();
+                let xy = [win.xmin + x, win.ymin + y];
+                out.push(Switch { of, xy, on: b.value != 0.0, pale: b.has(flag::INACTIVE), icon });
+            }
+            (out, glyphs)
+        }
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut p = open(&root.join("tests/data/v503_restrict.blend"));
+        // The layer collections with their names and whether they are hidden, and Mesh G's base.
+        let hidden = |p: &Program| -> Vec<(DataPtr, String, bool)> {
+            let data = p.data.borrow();
+            let data: &dyn RnaData = &*data;
+            let scene = data.ids(*b"SC")[0];
+            let vl = list_items(data, scene, &data.dna::<dna::Scene>(scene).unwrap().view_layers)[0];
+            let of = |lc: DataPtr| {
+                let l = data.dna::<dna::LayerCollection>(lc).unwrap();
+                let name = name_of(data, data.find(lc, l.collection).unwrap());
+                (lc, name, i32::from(l.flag) & LAYER_COLLECTION_HIDE != 0)
+            };
+            // Without the scene's own collection, which has no switches.
+            collections(data, vl).into_iter().skip(1).map(of).collect()
+        };
+        let g = hidden(&p).into_iter().find(|(_, name, _)| name == "G").unwrap().0;
+        let is_g = |s: &Switch| s.of.poin == g;
+        // The two lines below G are its Mesh G and Lamp.
+        let inside = |s: &[Switch]| {
+            let at = s.iter().position(is_g).unwrap();
+            [at + 1, at + 2]
+        };
+
+        let (before, all_before) = drawn(&mut p);
+        let xy = before.iter().find(|s| is_g(s)).unwrap().xy;
+        let same_as_data = |p: &Program, switches: &[Switch]| {
+            let data = hidden(p);
+            let of = |s: &Switch| data.iter().find(|(lc, ..)| *lc == s.of.poin).map(|d| (d.2, s.on));
+            let pairs: Vec<_> = switches.iter().filter_map(of).collect();
+            assert_eq!(pairs.len(), data.len());
+            assert!(pairs.iter().all(|(flag, on)| flag == on), "{pairs:?}");
+        };
+        same_as_data(&p, &before);
+        assert!(before.iter().all(|s| !s.on));
+
+        // Plain: G alone is hidden, with the closed eye; what is in it has pale switches.
+        click(&mut p, xy, "", 1000);
+        let (after, _) = drawn(&mut p);
+        same_as_data(&p, &after);
+        assert_eq!(after.len(), before.len());
+        for (b, a) in before.iter().zip(&after) {
+            assert_eq!(a.on, is_g(a), "{a:?}");
+            assert_eq!(a.icon.glyph != b.icon.glyph, is_g(a), "{b:?} {a:?}");
+        }
+        for at in inside(&after) {
+            assert_eq!(after[at].of.func, Func::Base);
+            assert!(!before[at].pale && after[at].pale);
+            assert!(after[at].icon.color[3] < before[at].icon.color[3]);
+        }
+
+        // Once more: all as it was, to the last picture.
+        click(&mut p, xy, "", 2000);
+        let (_, all) = drawn(&mut p);
+        assert!(all == all_before);
+
+        // With ctrl every other collection is hidden and G shows.
+        click(&mut p, xy, "ctrl", 3000);
+        let (after, _) = drawn(&mut p);
+        same_as_data(&p, &after);
+        for (b, a) in before.iter().zip(&after) {
+            let other = a.of.func == Func::ViewLayerLayerCollection && !is_g(a);
+            assert_eq!(a.on, other, "{a:?}");
+            assert_eq!(a.icon.glyph != b.icon.glyph, other, "{b:?} {a:?}");
+        }
+        assert!(inside(&after).into_iter().all(|at| !after[at].pale));
+
+        // It is isolated now: with ctrl again every collection shows.
+        click(&mut p, xy, "ctrl", 4000);
+        let (after, all) = drawn(&mut p);
+        same_as_data(&p, &after);
+        assert!(all == all_before);
     }
 }

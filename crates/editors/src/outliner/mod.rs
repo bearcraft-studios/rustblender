@@ -8,6 +8,7 @@
 //! Ported from space_outliner/outliner_draw.cc (v5.3.1) for the View Layer display. The columns for
 //! users, modes and warnings wait for what they tell; names are edited once text fields are.
 
+pub mod restrict;
 pub mod select;
 mod stable_sort;
 pub mod tree;
@@ -24,6 +25,7 @@ use crate::regions::Place;
 use blenfont::Icon;
 use dna::{View2D, rcti, uiFontStyle};
 use interface::list::{DrawList, corner, shadow};
+use restrict::{Callback, Func};
 use rna::{Data, DataPtr, PointerRna};
 use tree::{EXCLUDE, OBJECT, Store, Tree, VISIBLE_IN_LAYER, filter, kind, store_flag};
 
@@ -619,16 +621,16 @@ impl Switches<'_, '_, '_> {
                 kind::SOME_ID if e.code == OBJECT && !e.outside && visible => self.object(e, y, &counts),
                 kind::CONSTRAINT if visible => {
                     let ptr = self.pointer(e.id, "Constraint", e.direct);
-                    self.switch(ptr.as_ref(), "enabled", self.places.hide, y, counts.constraint);
+                    self.switch(ptr.as_ref(), "enabled", self.places.hide, y, counts.constraint, None);
                 }
                 kind::MODIFIER if visible => {
                     let ptr = self.pointer(e.id, "Modifier", e.direct);
-                    self.switch(ptr.as_ref(), "show_viewport", self.places.viewport, y, counts.modifier_viewport);
-                    self.switch(ptr.as_ref(), "show_render", self.places.render, y, counts.modifier_render);
+                    self.switch(ptr.as_ref(), "show_viewport", self.places.viewport, y, counts.modifier_viewport, None);
+                    self.switch(ptr.as_ref(), "show_render", self.places.render, y, counts.modifier_render, None);
                 }
                 kind::R_LAYER if visible => {
                     let ptr = self.pointer(self.m.tree.active.scene, "ViewLayer", e.direct);
-                    if let Some(b) = self.switch(ptr.as_ref(), "use", self.places.render, y, true)
+                    if let Some(b) = self.switch(ptr.as_ref(), "use", self.places.render, y, true, None)
                         && let Some(b) = self.i.b.block.buttons.get_mut(b)
                     {
                         b.kind = ButtonType::IconToggleN;
@@ -662,7 +664,15 @@ impl Switches<'_, '_, '_> {
     }
 
     /// One switch, `place` from the right edge; pale if what it is in decides already.
-    fn switch(&mut self, ptr: Option<&PointerRna>, name: &str, place: i32, y: i32, counts: bool) -> Option<usize> {
+    fn switch(
+        &mut self,
+        ptr: Option<&PointerRna>,
+        name: &str,
+        place: i32,
+        y: i32,
+        counts: bool,
+        func: Option<Callback>,
+    ) -> Option<usize> {
         if place == 0 {
             return None;
         }
@@ -674,6 +684,7 @@ impl Switches<'_, '_, '_> {
         let at = self.i.define_property(kind, Some(""), Icon::NONE, rect_at([x, y], [unit; 2]), link, 0)?;
         let b = self.i.b.block.buttons.get_mut(at)?;
         b.flag |= flag::DRAG_LOCK | if counts { 0 } else { flag::INACTIVE };
+        b.func = func.map(Box::new);
         Some(at)
     }
 
@@ -681,14 +692,23 @@ impl Switches<'_, '_, '_> {
         let base = self.pointer(self.m.tree.active.scene, "ObjectBase", e.direct);
         let ob = self.id(e.id);
         let ob = ob.as_ref();
-        self.switch(base.as_ref(), "hide_viewport", self.places.hide, y, c.base_hide_viewport);
-        self.switch(ob, "hide_select", self.places.select, y, c.object_hide_select);
-        self.switch(ob, "hide_viewport", self.places.viewport, y, c.object_hide_viewport);
-        self.switch(ob, "hide_render", self.places.render, y, c.object_hide_render);
-        self.switch(ob, "is_holdout", self.places.holdout, y, c.object_holdout);
+        let of_base = |name| e.direct.map(|poin| Callback { func: Func::Base, poin, propname: name });
+        let of_object = |name| e.id.map(|poin| Callback { func: Func::Object, poin, propname: name });
+        self.switch(
+            base.as_ref(),
+            "hide_viewport",
+            self.places.hide,
+            y,
+            c.base_hide_viewport,
+            of_base("hide_viewport"),
+        );
+        self.switch(ob, "hide_select", self.places.select, y, c.object_hide_select, of_object("hide_select"));
+        self.switch(ob, "hide_viewport", self.places.viewport, y, c.object_hide_viewport, of_object("hide_viewport"));
+        self.switch(ob, "hide_render", self.places.render, y, c.object_hide_render, of_object("hide_render"));
+        self.switch(ob, "is_holdout", self.places.holdout, y, c.object_holdout, of_object("is_holdout"));
         if is_geometry(e.object_type) && e.object_type != 30 {
             let counts = c.object_indirect_only && !self.get(ob, "is_holdout");
-            self.switch(ob, "visible_camera", self.places.indirect_only, y, counts);
+            self.switch(ob, "visible_camera", self.places.indirect_only, y, counts, of_object("visible_camera"));
         }
     }
 
@@ -700,13 +720,31 @@ impl Switches<'_, '_, '_> {
         if !visible {
             return;
         }
-        self.switch(layer, "exclude", self.places.enable, y, true);
-        self.switch(layer, "hide_viewport", self.places.hide, y, c.layer_hide_viewport);
-        self.switch(layer, "holdout", self.places.holdout, y, c.layer_holdout);
-        self.switch(layer, "indirect_only", self.places.indirect_only, y, c.layer_indirect_only);
-        self.switch(own, "hide_viewport", self.places.viewport, y, c.collection_hide_viewport);
-        self.switch(own, "hide_render", self.places.render, y, c.collection_hide_render);
-        self.switch(own, "hide_select", self.places.select, y, c.collection_hide_select);
+        let of_layer =
+            |name| e.direct.map(|poin| Callback { func: Func::ViewLayerLayerCollection, poin, propname: name });
+        let of_collection =
+            |name| e.direct.map(|poin| Callback { func: Func::ViewLayerCollection, poin, propname: name });
+        self.switch(layer, "exclude", self.places.enable, y, true, of_layer("exclude"));
+        self.switch(layer, "hide_viewport", self.places.hide, y, c.layer_hide_viewport, of_layer("hide_viewport"));
+        self.switch(layer, "holdout", self.places.holdout, y, c.layer_holdout, of_layer("holdout"));
+        self.switch(
+            layer,
+            "indirect_only",
+            self.places.indirect_only,
+            y,
+            c.layer_indirect_only,
+            of_layer("indirect_only"),
+        );
+        self.switch(
+            own,
+            "hide_viewport",
+            self.places.viewport,
+            y,
+            c.collection_hide_viewport,
+            of_collection("hide_viewport"),
+        );
+        self.switch(own, "hide_render", self.places.render, y, c.collection_hide_render, of_collection("hide_render"));
+        self.switch(own, "hide_select", self.places.select, y, c.collection_hide_select, of_collection("hide_select"));
     }
 
     /// `outliner_restrict_properties_enable_layer_collection_set`: what a collection decides for

@@ -62,6 +62,7 @@ impl Program {
         let user = self.ctx.user;
         let mut events = std::mem::take(&mut self.events);
         let mut e = events.add(&user, kind, val, xy, utf8, time_ms);
+        self.eventstate_modifier = e.modifier;
         let done = if self.popups.is_empty() {
             self.do_handlers(&mut events, &mut e)
         } else {

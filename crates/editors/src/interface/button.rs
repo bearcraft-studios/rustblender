@@ -304,6 +304,8 @@ pub struct Button {
     pub suggestions: bool,
     /// Why it can't be used.
     pub disabled_info: Option<String>,
+    /// What runs after its value was applied (`UI_but_func_set`).
+    pub func: Option<Box<crate::outliner::restrict::Callback>>,
     pub extra: Extra,
 }
 
@@ -344,6 +346,7 @@ impl Button {
             search_in: None,
             suggestions: false,
             disabled_info: None,
+            func: None,
             extra: Extra::None,
         }
     }
