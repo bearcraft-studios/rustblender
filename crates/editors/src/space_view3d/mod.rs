@@ -1,0 +1,7 @@
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The 3D view's editor code, after `source/blender/editors/space_view3d`.
+
+pub mod view3d_navigate;

@@ -17,6 +17,7 @@ pub mod regions;
 pub mod screen;
 pub mod space_api;
 pub mod space_buttons;
+pub mod space_view3d;
 
 use windowmanager::Context;
 
