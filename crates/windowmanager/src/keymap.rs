@@ -145,6 +145,15 @@ impl KeyMapItem {
     }
 }
 
+/// An item of a modal key map's enum list: the parts of `EnumPropertyItem` a modal key map uses
+/// (`value`, `identifier`, `name`); the icon and the description are not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModalItem {
+    pub value: i32,
+    pub identifier: &'static str,
+    pub name: &'static str,
+}
+
 /// `wmKeyMap`.
 #[derive(Clone, Debug, Default)]
 pub struct KeyMap {
@@ -157,6 +166,9 @@ pub struct KeyMap {
     pub items: Vec<KeyMapItem>,
     /// The last item's id (`kmi_id`).
     pub kmi_id: i16,
+    /// Modal key maps: the values the operator gives its items (`modal_items`); `None` until
+    /// `WM_modalkeymap_ensure` is given a list.
+    pub modal_items: Option<&'static [ModalItem]>,
 }
 
 impl KeyMap {
@@ -166,6 +178,20 @@ impl KeyMap {
         self.kmi_id = self.kmi_id.saturating_add(1);
         kmi.id = self.kmi_id;
         self.items.push(kmi);
+    }
+
+    /// `RNA_enum_value_from_id` on the map's `modal_items`: the number of an identifier, `None`
+    /// when the map has no list or the list doesn't have it.
+    #[must_use]
+    pub fn modal_value_from_id(&self, identifier: &str) -> Option<i32> {
+        self.modal_items?.iter().find(|i| i.identifier == identifier).map(|i| i.value)
+    }
+
+    /// `RNA_enum_identifier` on the map's `modal_items` (what `KeyMapItem.propvalue` reads back
+    /// as: `rna_KeyMapItem_propvalue_itemf`'s list): the first identifier with that number.
+    #[must_use]
+    pub fn modal_id_from_value(&self, value: i32) -> Option<&'static str> {
+        self.modal_items?.iter().find(|i| i.value == value).map(|i| i.identifier)
     }
 
     #[must_use]
@@ -193,6 +219,36 @@ impl KeyConfig {
     #[must_use]
     pub fn find(&self, idname: &str, spaceid: i16, regionid: i16) -> Option<&KeyMap> {
         self.keymaps.iter().find(|km| km.idname == idname && km.spaceid == spaceid && km.regionid == regionid)
+    }
+
+    /// `WM_modalkeymap_ensure`: the modal key map of this name, made (in the window region of
+    /// every editor) when it isn't there. A list given is kept as its `modal_items`; without
+    /// one, the map takes the list of the same map in `defaultconf` when that has one. `None`
+    /// only if the list of key maps can't be reached, which it always can.
+    pub fn modalkeymap_ensure(
+        &mut self,
+        idname: &str,
+        items: Option<&'static [ModalItem]>,
+        defaultconf: Option<&KeyConfig>,
+    ) -> Option<&mut KeyMap> {
+        let at = self.keymaps.iter().position(|km| km.idname == idname && km.spaceid == 0 && km.regionid == 0);
+        if at.is_none() {
+            self.keymaps.push(KeyMap { idname: idname.to_owned(), ..KeyMap::default() });
+        }
+        let from_default = defaultconf.and_then(|d| d.find_modal(idname)).and_then(|d| d.modal_items);
+        // The map is there now: found, or the one just pushed (the last).
+        let km = match at {
+            Some(at) => self.keymaps.get_mut(at)?,
+            None => self.keymaps.last_mut()?,
+        };
+        km.flag |= KEYMAP_MODAL;
+        if from_default.is_some() {
+            km.modal_items = from_default;
+        }
+        if items.is_some() {
+            km.modal_items = items;
+        }
+        Some(km)
     }
 
     /// `WM_modalkeymap_find`: a modal key map by name.
@@ -266,4 +322,49 @@ pub fn eventmatch(winevent: &Event, kmi: &KeyMapItem) -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ITEMS: &[ModalItem] = &[
+        ModalItem { value: 1, identifier: "CANCEL", name: "Cancel" },
+        ModalItem { value: 3, identifier: "CONFIRM", name: "Confirm" },
+        ModalItem { value: 3, identifier: "ACCEPT", name: "Accept" },
+    ];
+
+    #[test]
+    fn modal_keymap_ensure_keeps_the_list_it_is_given() {
+        let mut kc = KeyConfig::default();
+        let km = kc.modalkeymap_ensure("Test Modal", Some(ITEMS), None);
+        assert!(km.is_some_and(|km| km.is_modal() && km.modal_items.is_some()));
+        // A second call finds the map and keeps its list.
+        let again = kc.modalkeymap_ensure("Test Modal", None, None);
+        assert!(again.is_some_and(|km| km.modal_items == Some(ITEMS)));
+        assert_eq!(kc.keymaps.len(), 1);
+    }
+
+    #[test]
+    fn modal_keymap_ensure_takes_the_default_configurations_list() {
+        let mut default = KeyConfig::default();
+        default.modalkeymap_ensure("Test Modal", Some(ITEMS), None);
+        let mut user = KeyConfig::default();
+        let km = user.modalkeymap_ensure("Test Modal", None, Some(&default));
+        assert!(km.is_some_and(|km| km.modal_items == Some(ITEMS)));
+        let mut empty = KeyConfig::default();
+        let km = empty.modalkeymap_ensure("Test Modal", None, None);
+        assert!(km.is_some_and(|km| km.modal_items.is_none()));
+    }
+
+    #[test]
+    fn modal_item_lookups_go_by_the_first_match() {
+        let km = KeyMap { modal_items: Some(ITEMS), ..KeyMap::default() };
+        assert_eq!(km.modal_value_from_id("CONFIRM"), Some(3));
+        assert_eq!(km.modal_value_from_id("NOPE"), None);
+        // Two identifiers with one number read back as the first, as Blender's enum lookup does.
+        assert_eq!(km.modal_id_from_value(3), Some("CONFIRM"));
+        assert_eq!(km.modal_id_from_value(9), None);
+        assert_eq!(KeyMap::default().modal_value_from_id("CANCEL"), None);
+    }
 }

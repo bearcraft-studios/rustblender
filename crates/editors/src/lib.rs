@@ -11,6 +11,7 @@ pub mod armature;
 pub mod asset_shelf;
 pub mod context;
 pub mod interface;
+pub mod modal_keymaps;
 pub mod outliner;
 pub mod regions;
 pub mod screen;

@@ -4,7 +4,8 @@
 
 //! The default key configuration against Blender's own (`data/keymaps.json`, written by
 //! `tools/keymap_reference.py`): every key map's name, editor, region, kind and item count, and
-//! the items of the maps the interface handles, one line each as the referee writes them.
+//! the items of the maps the interface handles, one line each as the referee writes them; and
+//! every modal key map's list of values and the number of each of its items.
 
 #![allow(clippy::panic, clippy::indexing_slicing)]
 
@@ -12,7 +13,7 @@ use bpy::keymaps::{KeyConfigPrefs, default_keyconfig, enum_identifier};
 use rna::BlenderRna;
 use windowmanager::event::Event;
 use windowmanager::event_types::*;
-use windowmanager::keymap::{KMI_INACTIVE, KMI_REPEAT_IGNORE, KeyConfig, KeyMapItem, KmiValue, eventmatch};
+use windowmanager::keymap::{KMI_INACTIVE, KMI_REPEAT_IGNORE, KeyConfig, KeyMap, KeyMapItem, KmiValue, eventmatch};
 
 fn fixture() -> serde_json::Value {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/keymaps.json"))
@@ -66,7 +67,15 @@ fn sorted_props(text: &str) -> Vec<String> {
     out
 }
 
-fn line(brna: &BlenderRna, kmi: &KeyMapItem, modal: bool) -> String {
+/// The item as the referee writes it. A modal item's head is what `KeyMapItem.propvalue` reads as:
+/// the identifier of its number in the map's `modal_items`, or the name it still waits to look up.
+fn line(brna: &BlenderRna, km: &KeyMap, kmi: &KeyMapItem) -> String {
+    let modal = km.is_modal();
+    let modal_head = if kmi.propvalue_str.is_empty() {
+        km.modal_id_from_value(kmi.propvalue).map_or_else(|| format!("?{}", kmi.propvalue), str::to_owned)
+    } else {
+        kmi.propvalue_str.clone()
+    };
     let id = |prop: &str, v: i32| enum_identifier(brna, "KeyMapItem", prop, v).unwrap_or_else(|| format!("?{v}"));
     let any = kmi.any();
     let mods = if any {
@@ -78,7 +87,7 @@ fn line(brna: &BlenderRna, kmi: &KeyMapItem, modal: bool) -> String {
     props.sort();
     format!(
         "{} {} {} any{} {mods} km{} dir{} rep{} act{} [{}]",
-        if modal { &kmi.propvalue_str } else { &kmi.idname },
+        if modal { &modal_head } else { &kmi.idname },
         id("type", kmi.kind.into()),
         id("value", kmi.val.into()),
         u8::from(any),
@@ -132,7 +141,7 @@ fn key_maps_match_blender() {
         for (i, want) in lines.as_array().into_iter().flatten().enumerate() {
             checks += 1;
             let want = normalized(want.as_str().unwrap_or(""));
-            let have = km.items.get(i).map(|k| line(brna, k, km.is_modal())).unwrap_or_default();
+            let have = km.items.get(i).map(|k| line(brna, km, k)).unwrap_or_default();
             if have == want {
                 continue;
             }
@@ -159,6 +168,61 @@ fn key_maps_match_blender() {
         not_ported.len(),
         kc.keymaps.len()
     );
+    for d in diffs.iter().chain(&not_ported) {
+        println!("{d}");
+    }
+    assert!(diffs.is_empty(), "{} of {checks} checks differ", diffs.len());
+}
+
+/// Every modal key map of Blender's: the list of values its operator gives (`modal_event_values`:
+/// identifier, number and name of each) and the number each item carries.
+#[test]
+fn modal_key_maps_match_blender() {
+    let (_, kc) = config();
+    let f = fixture();
+    let (mut checks, mut diffs, mut not_ported) = (0, Vec::new(), Vec::new());
+    for (name, want) in f["keymaps"]["modal"].as_object().into_iter().flatten() {
+        checks += 1;
+        let Some(km) = kc.find_modal(name) else {
+            diffs.push(format!("{name}: missing"));
+            continue;
+        };
+        let Some(have) = km.modal_items else {
+            not_ported.push(format!("not ported: modal items of '{name}'"));
+            diffs.push(format!("{name}: no list of values"));
+            continue;
+        };
+        let have_values: Vec<(String, i64)> =
+            have.iter().map(|i| (i.identifier.to_owned(), i64::from(i.value))).collect();
+        let want_values: Vec<(String, i64)> = want["values"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|v| (v[0].as_str().unwrap_or("").to_owned(), v[1].as_i64().unwrap_or(-1)))
+            .collect();
+        if have_values != want_values {
+            diffs.push(format!("{name}: values {have_values:?}\n    Blender: {want_values:?}"));
+        }
+        checks += 1;
+        let have_names: Vec<&str> = have.iter().map(|i| i.name).collect();
+        let want_names: Vec<&str> =
+            want["names"].as_array().into_iter().flatten().map(|n| n.as_str().unwrap_or("")).collect();
+        if have_names != want_names {
+            diffs.push(format!("{name}: names {have_names:?}\n    Blender: {want_names:?}"));
+        }
+        let numbers = want["items"].as_array().cloned().unwrap_or_default();
+        checks += 1;
+        if km.items.len() != numbers.len() {
+            diffs.push(format!("{name}: {} items, Blender {}", km.items.len(), numbers.len()));
+        }
+        for (i, (kmi, number)) in km.items.iter().zip(&numbers).enumerate() {
+            checks += 1;
+            if i64::from(kmi.propvalue) != number.as_i64().unwrap_or(-1) {
+                diffs.push(format!("{name}[{i}]: number {}, Blender {number}", kmi.propvalue));
+            }
+        }
+    }
+    println!("{checks} checks, {} differ, {} not ported", diffs.len(), not_ported.len());
     for d in diffs.iter().chain(&not_ported) {
         println!("{d}");
     }

@@ -15,9 +15,10 @@ use crate::{bundled, modules};
 use python::{Interp, Value};
 use rna::{BlenderRna, PropertyKind};
 use std::rc::Rc;
+use std::sync::Mutex;
 use windowmanager::event_types::*;
 use windowmanager::keymap::{
-    KEYMAP_MODAL, KMI_INACTIVE, KMI_REPEAT_IGNORE, KeyConfig, KeyMap, KeyMapItem, KeyMapItemParams, KmiValue,
+    KMI_INACTIVE, KMI_REPEAT_IGNORE, KeyConfig, KeyMap, KeyMapItem, KeyMapItemParams, KmiValue, ModalItem,
     modifier_flag_from_args,
 };
 
@@ -165,13 +166,33 @@ fn properties(py: &mut Interp, list: &Value) -> Result<Vec<(String, KmiValue)>, 
     Ok(out)
 }
 
-/// `rna_KeyMap_item_new` / `rna_KeyMap_item_new_modal` with the script's arguments.
+/// Modal key maps already reported as having no list of items here (each is said once).
+static NO_MODAL_ITEMS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The `modal_items` the operator's own code gives `WM_modalkeymap_ensure` for this map, from the
+/// table in `editors`. A map without a table is said so, once: its items keep their identifier
+/// (`propvalue_str`) and get no number.
+fn modal_items_of(name: &str) -> Option<&'static [ModalItem]> {
+    let items = editors::modal_keymaps::modal_items(name);
+    if items.is_none()
+        && let Ok(mut said) = NO_MODAL_ITEMS.lock()
+        && !said.iter().any(|n| n == name)
+    {
+        log::warn!("not ported: modal items of '{name}'");
+        said.push(name.to_owned());
+    }
+    items
+}
+
+/// `rna_KeyMap_item_new` / `rna_KeyMap_item_new_modal` with the script's arguments, for an item
+/// of `km` (modal when `km` is).
 fn new_item(
     brna: &BlenderRna,
     head: &str,
-    modal: bool,
+    km: &KeyMap,
     args: &[(String, Value)],
 ) -> Result<(KeyMapItem, bool), String> {
+    let modal = km.is_modal();
     let get = |name: &str| args.iter().find(|a| a.0 == name).map(|a| &a.1);
     let ident = |name: &str, prop: &str, default: i32| -> Result<i32, String> {
         match get(name).and_then(Value::as_str) {
@@ -205,7 +226,15 @@ fn new_item(
     };
     let mut kmi = KeyMapItem::new(if modal { "" } else { head }, &params);
     if modal {
-        kmi.propvalue_str = head.to_owned();
+        if km.modal_items.is_none() {
+            // Not initialized yet: `WM_modalkeymap_add_item_str` keeps the name for a later lookup.
+            kmi.propvalue_str = head.to_owned();
+        } else if let Some(value) = km.modal_value_from_id(head) {
+            // `WM_modalkeymap_add_item`: the number, and no name.
+            kmi.propvalue = value;
+        } else {
+            log::warn!("Property value not in enumeration: '{head}' of modal key map '{}'", km.idname);
+        }
     }
     if !flag("repeat") {
         kmi.flag |= KMI_REPEAT_IGNORE;
@@ -228,20 +257,26 @@ fn keyconfig_from_data(py: &mut Interp, brna: &BlenderRna, data: &Value) -> Resu
         let space = enum_value(brna, "KeyMap", "space_type", word("space_type")).unwrap_or(0);
         let region = enum_value(brna, "KeyMap", "region_type", word("region_type")).unwrap_or(0);
         let modal = args.iter().any(|a| a.0 == "modal" && matches!(a.1, Value::Bool(true)));
-        let mut km = KeyMap {
-            idname: name.to_owned(),
-            spaceid: i16::try_from(space).unwrap_or(0),
-            regionid: i16::try_from(region).unwrap_or(0),
-            flag: if modal { KEYMAP_MODAL } else { 0 },
-            ..KeyMap::default()
+        // `rna_keymap_new`: a modal key map is `WM_modalkeymap_ensure`d, in no editor in particular.
+        let km = if modal {
+            kc.modalkeymap_ensure(name, modal_items_of(name), None)
+        } else {
+            kc.keymaps.push(KeyMap {
+                idname: name.to_owned(),
+                spaceid: i16::try_from(space).unwrap_or(0),
+                regionid: i16::try_from(region).unwrap_or(0),
+                ..KeyMap::default()
+            });
+            kc.keymaps.last_mut()
         };
+        let Some(km) = km else { return Err(err(format!("no key map '{name}'"))) };
         let items = dict_pairs(content).into_iter().find(|c| c.0 == "items").map(|c| c.1).unwrap_or(Value::None);
         for item in py.iterate(&items).map_err(|e| err(e.to_string()))? {
             let three = py.iterate(&item).map_err(|e| err(e.to_string()))?;
             let (Some(head), Some(kmi_args)) = (three.first().and_then(Value::as_str), three.get(1)) else {
                 return Err(err(format!("an item of '{name}' that isn't (operator, arguments, data)")));
             };
-            let (mut kmi, at_head) = new_item(brna, head, modal, &dict_pairs(kmi_args))?;
+            let (mut kmi, at_head) = new_item(brna, head, km, &dict_pairs(kmi_args))?;
             if let Some(kmi_data) = three.get(2).filter(|d| !matches!(d, Value::None)) {
                 let data = dict_pairs(kmi_data);
                 if data.iter().any(|d| d.0 == "active" && matches!(d.1, Value::Bool(false))) {
@@ -256,7 +291,6 @@ fn keyconfig_from_data(py: &mut Interp, brna: &BlenderRna, data: &Value) -> Resu
                 km.items.insert(0, last);
             }
         }
-        kc.keymaps.push(km);
     }
     Ok(kc)
 }

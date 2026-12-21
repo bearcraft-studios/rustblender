@@ -2384,6 +2384,2146 @@
 "wm.toolbar_fallback_pie W PRESS any0 s0c0a1o0h0 kmNONE dirANY rep0 act1 []",
 "wm.toolbar SPACE PRESS any0 s1c0a0o0h0 kmNONE dirANY rep0 act1 []"
 ]
+},
+"modal": {
+"Bevel Modal Map": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+3,
+4,
+5,
+6,
+6,
+7,
+7,
+8,
+9,
+10,
+11,
+12,
+13,
+14,
+15,
+16,
+17,
+18,
+18,
+19,
+19,
+20,
+21,
+20,
+21
+],
+"names": [
+"Cancel",
+"Confirm",
+"Change Offset",
+"Change Profile",
+"Change Segments",
+"Increase Segments",
+"Decrease Segments",
+"Change Offset Mode",
+"Toggle Clamp Overlap",
+"Change Affect Type",
+"Toggle Harden Normals",
+"Toggle Mark Seam",
+"Toggle Mark Sharp",
+"Change Outer Miter",
+"Change Inner Miter",
+"Cycle through profile types",
+"Change Intersection Method",
+"Snap",
+"Snap (OFF)",
+"Precision",
+"Precision (OFF)"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"VALUE_OFFSET",
+3
+],
+[
+"VALUE_PROFILE",
+4
+],
+[
+"VALUE_SEGMENTS",
+5
+],
+[
+"SEGMENTS_UP",
+6
+],
+[
+"SEGMENTS_DOWN",
+7
+],
+[
+"OFFSET_MODE_CHANGE",
+8
+],
+[
+"CLAMP_OVERLAP_TOGGLE",
+9
+],
+[
+"AFFECT_CHANGE",
+10
+],
+[
+"HARDEN_NORMALS_TOGGLE",
+11
+],
+[
+"MARK_SEAM_TOGGLE",
+12
+],
+[
+"MARK_SHARP_TOGGLE",
+13
+],
+[
+"OUTER_MITER_CHANGE",
+14
+],
+[
+"INNER_MITER_CHANGE",
+15
+],
+[
+"PROFILE_TYPE_CHANGE",
+16
+],
+[
+"VERTEX_MESH_CHANGE",
+17
+],
+[
+"SNAP_ON",
+18
+],
+[
+"SNAP_OFF",
+19
+],
+[
+"PRECISION_ON",
+20
+],
+[
+"PRECISION_OFF",
+21
+]
+]
+},
+"Curve Pen Modal Map": {
+"items": [
+1,
+2,
+3,
+5,
+4
+],
+"names": [
+"Free-Align Toggle",
+"Move Adjacent Handle",
+"Move Entire Point",
+"Link Handles",
+"Lock Angle"
+],
+"values": [
+[
+"FREE_ALIGN_TOGGLE",
+1
+],
+[
+"MOVE_ADJACENT",
+2
+],
+[
+"MOVE_ENTIRE",
+3
+],
+[
+"LINK_HANDLES",
+4
+],
+[
+"LOCK_ANGLE",
+5
+]
+]
+},
+"Custom Normals Modal Map": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+101,
+102,
+103,
+104,
+110,
+111,
+112,
+113,
+114
+],
+"names": [
+"Cancel",
+"Confirm",
+"Reset",
+"Invert",
+"Spherize",
+"Align",
+"Use Mouse",
+"Use Pivot",
+"Use Object",
+"Set and Use 3D Cursor",
+"Select and Use Mesh Item"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"RESET",
+101
+],
+[
+"INVERT",
+102
+],
+[
+"SPHERIZE",
+103
+],
+[
+"ALIGN",
+104
+],
+[
+"USE_MOUSE",
+110
+],
+[
+"USE_PIVOT",
+111
+],
+[
+"USE_OBJECT",
+112
+],
+[
+"SET_USE_3DCURSOR",
+113
+],
+[
+"SET_USE_SELECTED",
+114
+]
+]
+},
+"Eyedropper ColorRamp PointSampling Map": {
+"items": [
+1,
+1,
+3,
+3,
+3,
+2,
+4
+],
+"names": [
+"Cancel",
+"Sample a Point",
+"Confirm Sampling",
+"Reset Sampling"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"SAMPLE_SAMPLE",
+2
+],
+[
+"SAMPLE_CONFIRM",
+3
+],
+[
+"SAMPLE_RESET",
+4
+]
+]
+},
+"Eyedropper Modal Map": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+3,
+4
+],
+"names": [
+"Cancel",
+"Confirm Sampling",
+"Start Sampling",
+"Reset Sampling"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"SAMPLE_CONFIRM",
+2
+],
+[
+"SAMPLE_BEGIN",
+3
+],
+[
+"SAMPLE_RESET",
+4
+]
+]
+},
+"Fill Tool Modal Map": {
+"items": [
+1,
+1,
+2,
+3,
+4,
+4,
+5,
+5,
+6,
+7,
+8,
+8,
+9,
+9
+],
+"names": [
+"Cancel",
+"Confirm",
+"Toggle Extension Mode",
+"Lengthen Extensions",
+"Shorten Extensions",
+"Drag Extensions",
+"Collide Extensions",
+"Invert",
+"Precision"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"EXTENSION_MODE_TOGGLE",
+3
+],
+[
+"EXTENSION_LENGTHEN",
+4
+],
+[
+"EXTENSION_SHORTEN",
+5
+],
+[
+"EXTENSION_DRAG",
+6
+],
+[
+"EXTENSION_COLLIDE",
+7
+],
+[
+"INVERT",
+8
+],
+[
+"PRECISION",
+9
+]
+]
+},
+"Generic Gizmo Tweak Modal Map": {
+"items": [
+1,
+1,
+2,
+2,
+3,
+4,
+3,
+4,
+5,
+6,
+5,
+6
+],
+"names": [
+"Cancel",
+"Confirm",
+"Enable Precision",
+"Disable Precision",
+"Enable Snap",
+"Disable Snap"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"PRECISION_ON",
+3
+],
+[
+"PRECISION_OFF",
+4
+],
+[
+"SNAP_ON",
+5
+],
+[
+"SNAP_OFF",
+6
+]
+]
+},
+"Gesture Box": {
+"items": [
+1,
+1,
+3,
+8,
+4,
+8,
+3,
+8,
+4,
+12
+],
+"names": [
+"Cancel",
+"Select",
+"Deselect",
+"Begin",
+"Move"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"SELECT",
+3
+],
+[
+"DESELECT",
+4
+],
+[
+"BEGIN",
+8
+],
+[
+"MOVE",
+12
+]
+]
+},
+"Gesture Lasso": {
+"items": [
+12
+],
+"names": [
+"Move"
+],
+"values": [
+[
+"MOVE",
+12
+]
+]
+},
+"Gesture Polyline": {
+"items": [
+2,
+2,
+1,
+1,
+3,
+12
+],
+"names": [
+"Confirm",
+"Cancel",
+"Select",
+"Move"
+],
+"values": [
+[
+"CONFIRM",
+2
+],
+[
+"CANCEL",
+1
+],
+[
+"SELECT",
+3
+],
+[
+"MOVE",
+12
+]
+]
+},
+"Gesture Straight Line": {
+"items": [
+1,
+1,
+8,
+3,
+12,
+13,
+14
+],
+"names": [
+"Cancel",
+"Select",
+"Begin",
+"Move",
+"Snap",
+"Flip"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"SELECT",
+3
+],
+[
+"BEGIN",
+8
+],
+[
+"MOVE",
+12
+],
+[
+"SNAP",
+13
+],
+[
+"FLIP",
+14
+]
+]
+},
+"Gesture Zoom Border": {
+"items": [
+1,
+1,
+8,
+9,
+8,
+10
+],
+"names": [
+"Cancel",
+"In",
+"Out",
+"Begin"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"IN",
+9
+],
+[
+"OUT",
+10
+],
+[
+"BEGIN",
+8
+]
+]
+},
+"Interpolate Tool Modal Map": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+3,
+4
+],
+"names": [
+"Cancel",
+"Confirm",
+"Increase",
+"Decrease"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"INCREASE",
+3
+],
+[
+"DECREASE",
+4
+]
+]
+},
+"Knife Tool Modal Map": {
+"items": [
+1,
+15,
+19,
+9,
+3,
+2,
+2,
+2,
+6,
+4,
+5,
+4,
+5,
+7,
+8,
+7,
+8,
+16,
+17,
+18,
+10,
+11,
+12,
+13,
+14
+],
+"names": [
+"Cancel",
+"Confirm",
+"Undo",
+"Snap to Midpoints On",
+"Snap to Midpoints Off",
+"Ignore Snapping On",
+"Ignore Snapping Off",
+"Toggle Angle Snapping",
+"Cycle Angle Snapping Relative Edge",
+"Toggle Cut Through",
+"Toggle Distance and Angle Measurements",
+"Toggle Depth Testing",
+"End Current Cut",
+"Add Cut",
+"Add Cut Closed",
+"Panning",
+"X Axis Locking",
+"Y Axis Locking",
+"Z Axis Locking"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"UNDO",
+3
+],
+[
+"SNAP_MIDPOINTS_ON",
+4
+],
+[
+"SNAP_MIDPOINTS_OFF",
+5
+],
+[
+"IGNORE_SNAP_ON",
+7
+],
+[
+"IGNORE_SNAP_OFF",
+8
+],
+[
+"ANGLE_SNAP_TOGGLE",
+10
+],
+[
+"CYCLE_ANGLE_SNAP_EDGE",
+11
+],
+[
+"CUT_THROUGH_TOGGLE",
+12
+],
+[
+"SHOW_DISTANCE_ANGLE_TOGGLE",
+13
+],
+[
+"DEPTH_TEST_TOGGLE",
+14
+],
+[
+"NEW_CUT",
+6
+],
+[
+"ADD_CUT",
+9
+],
+[
+"ADD_CUT_CLOSED",
+19
+],
+[
+"PANNING",
+15
+],
+[
+"X_AXIS",
+16
+],
+[
+"Y_AXIS",
+17
+],
+[
+"Z_AXIS",
+18
+]
+]
+},
+"Mesh Filter Modal Map": {
+"items": [
+2,
+2,
+2,
+2,
+1,
+1
+],
+"names": [
+"Cancel",
+"Confirm"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+]
+]
+},
+"Node Link Modal Map": {
+"items": [
+0,
+3,
+1,
+1,
+2,
+2
+],
+"names": [
+"Drag Node-link",
+"Confirm Link",
+"Cancel",
+"Swap Links"
+],
+"values": [
+[
+"BEGIN",
+0
+],
+[
+"CONFIRM",
+3
+],
+[
+"CANCEL",
+1
+],
+[
+"SWAP",
+2
+]
+]
+},
+"Node Resize Modal Map": {
+"items": [
+0,
+1,
+1,
+2,
+3,
+2,
+3
+],
+"names": [
+"Resize Node",
+"Cancel",
+"Snap Invert",
+"Snap Invert"
+],
+"values": [
+[
+"BEGIN",
+0
+],
+[
+"CANCEL",
+1
+],
+[
+"SNAP_INVERT_ON",
+2
+],
+[
+"SNAP_INVERT_OFF",
+3
+]
+]
+},
+"Paint Stroke Modal": {
+"items": [
+1
+],
+"names": [
+"Cancel"
+],
+"values": [
+[
+"CANCEL",
+1
+]
+]
+},
+"Pen Tool Modal Map": {
+"items": [
+0,
+1,
+2
+],
+"names": [
+"Move Current Handle",
+"Move Entire Point",
+"Snap Angle"
+],
+"values": [
+[
+"MOVE_HANDLE",
+0
+],
+[
+"MOVE_ENTIRE",
+1
+],
+[
+"SNAP_ANGLE",
+2
+]
+]
+},
+"Primitive Tool Modal Map": {
+"items": [
+1,
+1,
+4,
+2,
+2,
+2,
+3,
+5,
+6,
+7,
+8,
+9,
+10,
+11
+],
+"names": [
+"Cancel",
+"Confirm",
+"Panning",
+"Extrude",
+"Grab",
+"Rotate",
+"Scale",
+"Increase Subdivision",
+"Decrease Subdivision",
+"Change Radius",
+"Change Opacity"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"PANNING",
+4
+],
+[
+"EXTRUDE",
+3
+],
+[
+"GRAB",
+5
+],
+[
+"ROTATE",
+6
+],
+[
+"SCALE",
+7
+],
+[
+"INCREASE_SUBDIVISION",
+8
+],
+[
+"DECREASE_SUBDIVISION",
+9
+],
+[
+"CHANGE_RADIUS",
+10
+],
+[
+"CHANGE_OPACITY",
+11
+]
+]
+},
+"Sculpt Expand Modal": {
+"items": [
+2,
+2,
+1,
+1,
+3,
+4,
+5,
+7,
+8,
+9,
+10,
+11,
+12,
+13,
+10,
+11,
+12,
+13,
+14,
+14,
+15,
+16,
+17,
+18,
+19
+],
+"names": [
+"Confirm",
+"Cancel",
+"Invert",
+"Toggle Preserve State",
+"Toggle Gradient",
+"Geodesic recursion step",
+"Topology recursion Step",
+"Move Origin",
+"Geodesic Falloff",
+"Topology Falloff",
+"Diagonals Falloff",
+"Spherical Falloff",
+"Snap expand to Face Sets",
+"Loop Count Increase",
+"Loop Count Decrease",
+"Toggle Brush Gradient",
+"Texture Distortion Increase",
+"Texture Distortion Decrease"
+],
+"values": [
+[
+"CONFIRM",
+1
+],
+[
+"CANCEL",
+2
+],
+[
+"INVERT",
+3
+],
+[
+"PRESERVE",
+4
+],
+[
+"GRADIENT",
+5
+],
+[
+"RECURSION_STEP_GEODESIC",
+7
+],
+[
+"RECURSION_STEP_TOPOLOGY",
+8
+],
+[
+"MOVE_TOGGLE",
+9
+],
+[
+"FALLOFF_GEODESICS",
+10
+],
+[
+"FALLOFF_TOPOLOGY",
+11
+],
+[
+"FALLOFF_TOPOLOGY_DIAGONALS",
+12
+],
+[
+"FALLOFF_SPHERICAL",
+13
+],
+[
+"SNAP_TOGGLE",
+14
+],
+[
+"LOOP_COUNT_INCREASE",
+15
+],
+[
+"LOOP_COUNT_DECREASE",
+16
+],
+[
+"BRUSH_GRADIENT_TOGGLE",
+17
+],
+[
+"TEXTURE_DISTORTION_INCREASE",
+18
+],
+[
+"TEXTURE_DISTORTION_DECREASE",
+19
+]
+]
+},
+"Slip Modal": {
+"items": [
+2,
+2,
+2,
+2,
+2,
+1,
+1,
+3,
+4,
+3,
+4,
+5
+],
+"names": [
+"Confirm",
+"Cancel",
+"Precision Enable",
+"Precision Disable",
+"Clamp Toggle"
+],
+"values": [
+[
+"CONFIRM",
+2
+],
+[
+"CANCEL",
+1
+],
+[
+"PRECISION_ENABLE",
+3
+],
+[
+"PRECISION_DISABLE",
+4
+],
+[
+"CLAMP_TOGGLE",
+5
+]
+]
+},
+"Standard Modal Map": {
+"items": [
+1,
+2,
+2,
+2,
+3,
+4,
+3,
+4
+],
+"names": [
+"Cancel",
+"Apply",
+"Snap On",
+"Snap Off"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"APPLY",
+2
+],
+[
+"SNAP",
+3
+],
+[
+"SNAP_OFF",
+4
+]
+]
+},
+"Transform Axis Target Modal Map": {
+"items": [
+2,
+2,
+1,
+1,
+1,
+3,
+4,
+3,
+4
+],
+"names": [
+"Confirm",
+"Cancel",
+"Translate On",
+"Translate Off"
+],
+"values": [
+[
+"CONFIRM",
+1
+],
+[
+"CANCEL",
+2
+],
+[
+"TRANSLATE_ENABLE",
+3
+],
+[
+"TRANSLATE_DISABLE",
+4
+]
+]
+},
+"Transform Modal Map": {
+"items": [
+2,
+2,
+2,
+2,
+1,
+1,
+9,
+10,
+11,
+12,
+13,
+14,
+15,
+3,
+31,
+4,
+32,
+5,
+33,
+34,
+35,
+8,
+6,
+7,
+6,
+7,
+16,
+16,
+17,
+20,
+21,
+20,
+21,
+20,
+21,
+20,
+21,
+26,
+22,
+23,
+22,
+23,
+22,
+23,
+22,
+23,
+27,
+24,
+25,
+37,
+28,
+29,
+30,
+30,
+38,
+39,
+40,
+41,
+42,
+36
+],
+"names": [
+"Confirm",
+"Cancel",
+"X Axis",
+"Y Axis",
+"Z Axis",
+"X Plane",
+"Y Plane",
+"Z Plane",
+"Clear Constraints",
+"Set Snap Base",
+"Set Snap Base (Off)",
+"Snap Invert",
+"Snap Invert (Off)",
+"Snap Toggle",
+"Add Snap Point",
+"Remove Last Snap Point",
+"Numinput Increment Up",
+"Numinput Increment Down",
+"Increase Proportional Influence",
+"Decrease Proportional Influence",
+"Adjust Proportional Influence",
+"Increase Max AutoIK Chain Length",
+"Decrease Max AutoIK Chain Length",
+"Toggle Direction for Node Auto-Offset",
+"Node Attachment",
+"Node Attachment (Off)",
+"Move",
+"Vert/Edge Slide",
+"Rotate",
+"Trackball",
+"Resize",
+"Rotate Normals",
+"Automatic Constraint",
+"Automatic Constraint Plane",
+"Precision Mode",
+"Navigate",
+"Attach/Detach Frame",
+"Clamp Strips",
+"Shuffle",
+"Ripple",
+"Overwrite",
+"Ripple Insert"
+],
+"values": [
+[
+"CONFIRM",
+2
+],
+[
+"CANCEL",
+1
+],
+[
+"AXIS_X",
+9
+],
+[
+"AXIS_Y",
+10
+],
+[
+"AXIS_Z",
+11
+],
+[
+"PLANE_X",
+12
+],
+[
+"PLANE_Y",
+13
+],
+[
+"PLANE_Z",
+14
+],
+[
+"CONS_OFF",
+15
+],
+[
+"EDIT_SNAP_SOURCE_ON",
+34
+],
+[
+"EDIT_SNAP_SOURCE_OFF",
+35
+],
+[
+"SNAP_INV_ON",
+6
+],
+[
+"SNAP_INV_OFF",
+7
+],
+[
+"SNAP_TOGGLE",
+8
+],
+[
+"ADD_SNAP",
+16
+],
+[
+"REMOVE_SNAP",
+17
+],
+[
+"INCREMENT_UP",
+18
+],
+[
+"INCREMENT_DOWN",
+19
+],
+[
+"PROPORTIONAL_SIZE_UP",
+20
+],
+[
+"PROPORTIONAL_SIZE_DOWN",
+21
+],
+[
+"PROPORTIONAL_SIZE",
+26
+],
+[
+"AUTOIK_CHAIN_LEN_UP",
+22
+],
+[
+"AUTOIK_CHAIN_LEN_DOWN",
+23
+],
+[
+"INSERTOFS_TOGGLE_DIR",
+27
+],
+[
+"NODE_ATTACH_ON",
+24
+],
+[
+"NODE_ATTACH_OFF",
+25
+],
+[
+"TRANSLATE",
+3
+],
+[
+"VERT_EDGE_SLIDE",
+31
+],
+[
+"ROTATE",
+4
+],
+[
+"TRACKBALL",
+32
+],
+[
+"RESIZE",
+5
+],
+[
+"ROTATE_NORMALS",
+33
+],
+[
+"AUTOCONSTRAIN",
+28
+],
+[
+"AUTOCONSTRAINPLANE",
+29
+],
+[
+"PRECISION",
+30
+],
+[
+"PASSTHROUGH_NAVIGATE",
+36
+],
+[
+"NODE_FRAME",
+37
+],
+[
+"STRIP_CLAMP_TOGGLE",
+38
+],
+[
+"STRIP_OVERLAP_SHUFFLE",
+39
+],
+[
+"STRIP_OVERLAP_RIPPLE",
+40
+],
+[
+"STRIP_OVERLAP_OVERWRITE",
+41
+],
+[
+"STRIP_RIPPLE_INSERT",
+42
+]
+]
+},
+"View3D Dolly Modal": {
+"items": [
+0
+],
+"names": [
+"Cancel",
+"Confirm",
+"Switch to Rotate",
+"Switch to Move"
+],
+"values": [
+[
+"CANCEL",
+0
+],
+[
+"CONFIRM",
+1
+],
+[
+"SWITCH_TO_ROTATE",
+6
+],
+[
+"SWITCH_TO_MOVE",
+5
+]
+]
+},
+"View3D Fly Modal": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+2,
+2,
+7,
+7,
+8,
+8,
+9,
+9,
+10,
+10,
+11,
+11,
+12,
+12,
+3,
+4,
+3,
+4,
+5,
+6,
+13,
+14,
+15,
+16,
+15,
+16,
+15,
+16,
+15,
+16,
+17,
+18,
+17,
+18
+],
+"names": [
+"Confirm",
+"Cancel",
+"Forward",
+"Backward",
+"Left",
+"Right",
+"Up",
+"Down",
+"Pan",
+"Pan (Off)",
+"Accelerate",
+"Decelerate",
+"X Axis Correction",
+"Z Axis Correction",
+"Precision",
+"Precision (Off)",
+"Rotation",
+"Rotation (Off)"
+],
+"values": [
+[
+"CONFIRM",
+2
+],
+[
+"CANCEL",
+1
+],
+[
+"FORWARD",
+7
+],
+[
+"BACKWARD",
+8
+],
+[
+"LEFT",
+9
+],
+[
+"RIGHT",
+10
+],
+[
+"UP",
+11
+],
+[
+"DOWN",
+12
+],
+[
+"PAN_ENABLE",
+5
+],
+[
+"PAN_DISABLE",
+6
+],
+[
+"ACCELERATE",
+3
+],
+[
+"DECELERATE",
+4
+],
+[
+"AXIS_LOCK_X",
+13
+],
+[
+"AXIS_LOCK_Z",
+14
+],
+[
+"PRECISION_ENABLE",
+15
+],
+[
+"PRECISION_DISABLE",
+16
+],
+[
+"FREELOOK_ENABLE",
+17
+],
+[
+"FREELOOK_DISABLE",
+18
+]
+]
+},
+"View3D Gesture Circle": {
+"items": [
+1,
+1,
+2,
+2,
+3,
+4,
+5,
+4,
+5,
+7,
+7,
+6,
+6,
+11
+],
+"names": [
+"Cancel",
+"Confirm",
+"Add",
+"Subtract",
+"Size",
+"Select",
+"Deselect",
+"No Operation"
+],
+"values": [
+[
+"CANCEL",
+1
+],
+[
+"CONFIRM",
+2
+],
+[
+"ADD",
+6
+],
+[
+"SUBTRACT",
+7
+],
+[
+"SIZE",
+11
+],
+[
+"SELECT",
+3
+],
+[
+"DESELECT",
+4
+],
+[
+"NOP",
+5
+]
+]
+},
+"View3D Move Modal": {
+"items": [
+0
+],
+"names": [
+"Cancel",
+"Confirm",
+"Switch to Zoom",
+"Switch to Rotate"
+],
+"values": [
+[
+"CANCEL",
+0
+],
+[
+"CONFIRM",
+1
+],
+[
+"SWITCH_TO_ZOOM",
+4
+],
+[
+"SWITCH_TO_ROTATE",
+6
+]
+]
+},
+"View3D Placement Modal": {
+"items": [
+4,
+5,
+4,
+5,
+2,
+3,
+2,
+3,
+0,
+1,
+0,
+1
+],
+"names": [
+"Snap On",
+"Snap Off",
+"Fixed Aspect On",
+"Fixed Aspect Off",
+"Center Pivot On",
+"Center Pivot Off"
+],
+"values": [
+[
+"SNAP_ON",
+0
+],
+[
+"SNAP_OFF",
+1
+],
+[
+"FIXED_ASPECT_ON",
+2
+],
+[
+"FIXED_ASPECT_OFF",
+3
+],
+[
+"PIVOT_CENTER_ON",
+4
+],
+[
+"PIVOT_CENTER_OFF",
+5
+]
+]
+},
+"View3D Rotate Modal": {
+"items": [
+0,
+2,
+3,
+2,
+3
+],
+"names": [
+"Cancel",
+"Confirm",
+"Axis Snap",
+"Axis Snap (Off)",
+"Switch to Zoom",
+"Switch to Move"
+],
+"values": [
+[
+"CANCEL",
+0
+],
+[
+"CONFIRM",
+1
+],
+[
+"AXIS_SNAP_ENABLE",
+2
+],
+[
+"AXIS_SNAP_DISABLE",
+3
+],
+[
+"SWITCH_TO_ZOOM",
+4
+],
+[
+"SWITCH_TO_MOVE",
+5
+]
+]
+},
+"View3D VR Location Scouting Capture Review Modal": {
+"items": [
+1,
+1,
+2,
+3,
+4,
+5
+],
+"names": [
+"Exit",
+"Previous Capture",
+"Next Capture",
+"Add Camera",
+"Add Marker"
+],
+"values": [
+[
+"EXIT",
+1
+],
+[
+"PREVIOUS",
+2
+],
+[
+"NEXT",
+3
+],
+[
+"ADD_CAMERA",
+4
+],
+[
+"ADD_MARKER",
+5
+]
+]
+},
+"View3D Walk Modal": {
+"items": [
+1,
+1,
+2,
+2,
+2,
+3,
+4,
+3,
+4,
+5,
+6,
+5,
+6,
+7,
+8,
+7,
+8,
+9,
+10,
+9,
+10,
+11,
+12,
+13,
+14,
+28,
+29,
+30,
+31,
+19,
+20,
+26,
+27,
+21,
+21,
+15,
+16,
+15,
+16,
+17,
+18,
+17,
+18,
+22,
+22,
+23,
+24,
+23,
+24,
+25
+],
+"names": [
+"Confirm",
+"Cancel",
+"Forward",
+"Backward",
+"Left",
+"Right",
+"Up",
+"Down",
+"Local Up",
+"Local Down",
+"Stop Move Forward",
+"Stop Move Backward",
+"Stop Move Left",
+"Stop Move Right",
+"Stop Move Global Up",
+"Stop Move Global Down",
+"Stop Move Local Up",
+"Stop Move Local Down",
+"Teleport",
+"Accelerate",
+"Decelerate",
+"Fast",
+"Fast (Off)",
+"Slow",
+"Slow (Off)",
+"Jump",
+"Jump (Off)",
+"Toggle Gravity",
+"Z Axis Correction",
+"Increase Jump Height",
+"Decrease Jump Height"
+],
+"values": [
+[
+"CONFIRM",
+2
+],
+[
+"CANCEL",
+1
+],
+[
+"FORWARD",
+3
+],
+[
+"BACKWARD",
+5
+],
+[
+"LEFT",
+7
+],
+[
+"RIGHT",
+9
+],
+[
+"UP",
+11
+],
+[
+"DOWN",
+13
+],
+[
+"LOCAL_UP",
+28
+],
+[
+"LOCAL_DOWN",
+30
+],
+[
+"FORWARD_STOP",
+4
+],
+[
+"BACKWARD_STOP",
+6
+],
+[
+"LEFT_STOP",
+8
+],
+[
+"RIGHT_STOP",
+10
+],
+[
+"UP_STOP",
+12
+],
+[
+"DOWN_STOP",
+14
+],
+[
+"LOCAL_UP_STOP",
+29
+],
+[
+"LOCAL_DOWN_STOP",
+31
+],
+[
+"TELEPORT",
+21
+],
+[
+"ACCELERATE",
+23
+],
+[
+"DECELERATE",
+24
+],
+[
+"FAST_ENABLE",
+15
+],
+[
+"FAST_DISABLE",
+16
+],
+[
+"SLOW_ENABLE",
+17
+],
+[
+"SLOW_DISABLE",
+18
+],
+[
+"JUMP",
+19
+],
+[
+"JUMP_STOP",
+20
+],
+[
+"GRAVITY_TOGGLE",
+22
+],
+[
+"AXIS_LOCK_Z",
+25
+],
+[
+"INCREASE_JUMP",
+26
+],
+[
+"DECREASE_JUMP",
+27
+]
+]
+},
+"View3D Zoom Modal": {
+"items": [
+0
+],
+"names": [
+"Cancel",
+"Confirm",
+"Switch to Rotate",
+"Switch to Move"
+],
+"values": [
+[
+"CANCEL",
+0
+],
+[
+"CONFIRM",
+1
+],
+[
+"SWITCH_TO_ROTATE",
+6
+],
+[
+"SWITCH_TO_MOVE",
+5
+]
+]
+}
 }
 },
 "views": {
@@ -2438,6 +4578,7 @@
 954
 ],
 "start": {
+"stored_view_matrix": [[0.410028, 0.911976, -0.013265, 0.050468], [-0.401743, 0.193643, 0.895045, 0.0], [0.818828, -0.361665, 0.445779, -18.388048], [0.0, 0.0, 0.0, 1.0]],
 "is_orthographic_side_view": false,
 "view_distance": 18.388048,
 "view_location": [
