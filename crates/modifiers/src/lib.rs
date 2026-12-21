@@ -30,6 +30,7 @@ pub mod mod_decimate;
 pub mod mod_displace;
 pub mod mod_edgesplit;
 pub mod mod_hook;
+pub mod mod_laplaciansmooth;
 pub mod mod_mask;
 pub mod mod_mirror;
 pub mod mod_screw;

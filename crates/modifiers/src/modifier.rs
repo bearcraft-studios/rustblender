@@ -13,8 +13,8 @@
 use crate::dna_modifier_types::*;
 use crate::{
     mod_armature, mod_array, mod_bevel, mod_boolean, mod_build, mod_cast, mod_decimate, mod_displace, mod_edgesplit,
-    mod_hook, mod_mask, mod_mirror, mod_screw, mod_simpledeform, mod_smooth, mod_solidify, mod_subsurf,
-    mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
+    mod_hook, mod_laplaciansmooth, mod_mask, mod_mirror, mod_screw, mod_simpledeform, mod_smooth, mod_solidify,
+    mod_subsurf, mod_triangulate, mod_uvproject, mod_uvwarp, mod_warp, mod_wave, mod_weld, mod_wireframe,
 };
 use blenkernel::armature::{Armature, Pose};
 use blenlib::math_matrix::Float4x4;
@@ -177,6 +177,7 @@ modifiers! {
     EdgeSplit(EdgeSplitModifierData) = eModifierType_EdgeSplit;
     Displace(DisplaceModifierData) = eModifierType_Displace;
     Smooth(SmoothModifierData) = eModifierType_Smooth;
+    LaplacianSmooth(LaplacianSmoothModifierData) = eModifierType_LaplacianSmooth;
     Cast(CastModifierData) = eModifierType_Cast;
     Bevel(BevelModifierData) = eModifierType_Bevel;
     SimpleDeform(SimpleDeformModifierData) = eModifierType_SimpleDeform;
@@ -211,6 +212,7 @@ impl Modifier {
                 | Self::Hook(_)
                 | Self::Displace(_)
                 | Self::Smooth(_)
+                | Self::LaplacianSmooth(_)
                 | Self::Cast(_)
                 | Self::SimpleDeform(_)
                 | Self::Warp(_)
@@ -230,6 +232,7 @@ impl Modifier {
             Self::Displace(md) => mod_displace::is_disabled(md),
             Self::Hook(md) => mod_hook::is_disabled(md),
             Self::Smooth(md) => mod_smooth::is_disabled(md),
+            Self::LaplacianSmooth(md) => mod_laplaciansmooth::is_disabled(md),
             Self::Subsurf(md) => mod_subsurf::is_disabled(md, ctx),
             Self::Warp(md) => mod_warp::is_disabled(md),
             _ => false,
@@ -261,6 +264,7 @@ impl Modifier {
             Self::Hook(md) => deform(mesh, |mesh, co| mod_hook::deform_verts(md, ctx, mesh, co)),
             Self::Displace(md) => deform(mesh, |mesh, co| mod_displace::deform_verts(md, ctx, mesh, co)),
             Self::Smooth(md) => deform(mesh, |mesh, co| mod_smooth::deform_verts(md, mesh, co)),
+            Self::LaplacianSmooth(md) => deform(mesh, |mesh, co| mod_laplaciansmooth::deform_verts(md, mesh, co)),
             Self::Cast(md) => deform(mesh, |mesh, co| mod_cast::deform_verts(md, ctx, mesh, co)),
             Self::SimpleDeform(md) => deform(mesh, |mesh, co| mod_simpledeform::deform_verts(md, ctx, mesh, co)),
             Self::Warp(md) => deform(mesh, |mesh, co| mod_warp::deform_verts(md, ctx, mesh, co)),

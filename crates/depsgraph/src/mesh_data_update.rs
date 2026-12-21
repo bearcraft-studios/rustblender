@@ -315,6 +315,7 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         | Modifier::Decimate(_)
         | Modifier::EdgeSplit(_)
         | Modifier::Smooth(_)
+        | Modifier::LaplacianSmooth(_)
         | Modifier::Bevel(_)
         | Modifier::Solidify(_)
         | Modifier::Triangulate(_)

@@ -78,6 +78,7 @@ STRUCTS = {
     "BUILD": "BuildModifierData",
     "SOLIDIFY": "SolidifyModifierData",
     "SCREW": "ScrewModifierData",
+    "LAPLACIANSMOOTH": "LaplacianSmoothModifierData",
     "SUBSURF": "SubsurfModifierData",
     "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
@@ -306,6 +307,22 @@ def cases():
     yield "UV_PROJECT", {"projectors": [3, 4, 1], "uv_layer": "New"}, few
     yield "UV_PROJECT", {"projectors": [], "uv_layer": "New"}, few
     yield "UV_PROJECT", {"projectors": [2, 1], "aspect_x": 2.0, "scale_y": 0.5}, few
+    yield "LAPLACIANSMOOTH", {}, many
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 1.0, "iterations": 3}, many
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 0.5, "lambda_border": 0.4, "iterations": 2}, many
+    yield "LAPLACIANSMOOTH", {"use_normalized": True, "lambda_factor": 0.7, "lambda_border": 0.3}, many
+    yield "LAPLACIANSMOOTH", {"use_normalized": True, "lambda_factor": 1.5, "iterations": 4}, few
+    yield "LAPLACIANSMOOTH", {"use_volume_preserve": True, "lambda_factor": 1.2, "iterations": 2}, many
+    yield "LAPLACIANSMOOTH", {"use_volume_preserve": True, "use_normalized": True, "lambda_factor": 0.9}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": -0.8, "lambda_border": -0.5, "iterations": 2}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 0.6, "lambda_border": -0.5, "use_normalized": True}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 1.0, "use_y": False}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 1.0, "use_x": False, "use_z": False, "iterations": 2}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 1.0, "vertex_group": "Group"}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 1.0, "vertex_group": "Side.L", "invert_vertex_group": True,
+                              "use_normalized": True}, few
+    yield "LAPLACIANSMOOTH", {"lambda_factor": 4.0, "lambda_border": 4.0}, few
+    yield "LAPLACIANSMOOTH", {"use_x": False, "use_y": False, "use_z": False}, few
 
 
 def needs_patches(stack, me):
