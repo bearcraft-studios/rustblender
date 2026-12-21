@@ -14,6 +14,7 @@
 pub mod bits;
 pub mod bounds;
 pub mod boxpack_2d;
+pub mod colamd;
 pub mod convexhull_2d;
 pub mod delaunay_2d;
 pub mod easing;

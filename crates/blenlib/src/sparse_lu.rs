@@ -8,9 +8,17 @@
 // linear solver uses: a left-looking LU of the columns with partial pivoting, where the diagonal element is kept
 // when it is as large as the largest one of the column (Eigen's default `diagpivotthresh` of 1.0), and a column
 // with nothing but zeros left fails the factorization (`NumericalIssue`). Doubles throughout.
-// Not ported yet: `COLAMDOrdering` (the columns are taken in their own order here, which changes the fill and the
-// rounding, not the solution beyond it) and the supernodes with their dense kernels (the same eliminations, one
-// column at a time).
+// The column order is Eigen's `analyzePattern`: `COLAMDOrdering` (crate::colamd), then the postorder of the column
+// elimination tree (Eigen/src/SparseCore/SparseColEtree.h, after SuperLU's sp_coletree.c, its notice below).
+// Not ported yet: the supernodes with their dense kernels (the same eliminations, one column at a time).
+//
+// SparseColEtree.h: "This file is the modified version of sp_coletree.c file in SuperLU", -- SuperLU routine (version
+// 3.1) -- Univ. of California Berkeley, Xerox Palo Alto Research Center, and Lawrence Berkeley National Lab.,
+// August 1, 2008. Copyright (c) 1994 by Xerox Corporation. All rights reserved. THIS MATERIAL IS PROVIDED AS IS, WITH
+// ABSOLUTELY NO WARRANTY EXPRESSED OR IMPLIED. ANY USE IS AT YOUR OWN RISK. Permission is hereby granted to use or copy
+// this program for any purpose, provided the above notices are retained on all copies. Permission to modify the code
+// and to distribute modified code is granted, provided the above notices are retained, and a notice that the code
+// was modified is included with the above copyright notice. (Changed here: Rust, `perm` always the column order.)
 
 //! A sparse LU factorization with partial pivoting, for square matrices in compressed columns.
 
@@ -138,6 +146,140 @@ pub enum Info {
     NumericalIssue(usize),
 }
 
+/// `SparseLU::analyzePattern`'s column permutation: the COLAMD order, then its columns renumbered by the postorder of
+/// the column elimination tree of the permuted matrix (`m_perm_c = post_perm * m_perm_c`). `col_order[k]` is the
+/// original column taken at step `k`.
+#[allow(clippy::indexing_slicing)]
+fn column_order(a: &SparseMatrix) -> Vec<usize> {
+    let n = a.ncols;
+    // `COLAMDOrdering`; where it fails (never for a valid matrix) the columns stay in their own order, as for an empty
+    // permutation in Eigen.
+    let ordered = match crate::colamd::colamd_ordering(a.nrows, n, &a.cols, &a.rows) {
+        Some(order) if order.len() == n => order,
+        _ => return (0..n).collect(),
+    };
+    let parent = column_etree(a, &ordered);
+    let post = tree_postorder(n, &parent);
+    // Column at colamd position `i` moves to position `post[i]`.
+    let mut col_order = vec![0usize; n];
+    for (i, &col) in ordered.iter().enumerate() {
+        col_order[post[i]] = col;
+    }
+    col_order
+}
+
+/// `internal::etree_find`: the root of the set holding `i`, with path halving.
+#[allow(clippy::indexing_slicing)]
+fn etree_find(mut i: usize, pp: &mut [usize]) -> usize {
+    let mut p = pp[i];
+    let mut gp = pp[p];
+    while gp != p {
+        pp[i] = gp;
+        i = gp;
+        p = pp[i];
+        gp = pp[p];
+    }
+    p
+}
+
+/// `internal::coletree` of the matrix with its columns taken in `order`: the column elimination tree, `parent[c]` of
+/// the roots being `n`.
+#[allow(clippy::indexing_slicing)]
+fn column_etree(a: &SparseMatrix, order: &[usize]) -> Vec<usize> {
+    let nc = a.ncols;
+    let m = a.nrows;
+    let diag_size = nc.min(m);
+    let mut root = vec![0usize; nc];
+    let mut pp = vec![0usize; nc];
+    let mut parent = vec![0usize; nc];
+    // The first column in each row's pattern.
+    let mut first_row_elt: Vec<usize> = (0..m).map(|i| if i < diag_size { i } else { nc }).collect();
+    for (col, &pcol) in order.iter().enumerate() {
+        for (row, _) in a.column(pcol) {
+            first_row_elt[row] = first_row_elt[row].min(col);
+        }
+    }
+    // Liu's algorithm for the symmetric case, (firstRowElt[r], c) in place of an edge (r, c) of A: each row clique of
+    // A'A is a star centered at its first vertex, which has the same fill.
+    for (col, &pcol) in order.iter().enumerate() {
+        let mut found_diag = col >= m;
+        pp[col] = col;
+        let mut cset = col;
+        root[cset] = col;
+        parent[col] = nc;
+        // The diagonal is treated even where it isn't in the matrix: the loop runs once more then.
+        let mut rows = a.rows[a.cols[pcol]..a.cols[pcol + 1]].iter().copied();
+        let mut extra_done = false;
+        loop {
+            let i = match rows.next() {
+                Some(i) => i,
+                None if !found_diag && !extra_done => {
+                    extra_done = true;
+                    col
+                }
+                None => break,
+            };
+            if i == col {
+                found_diag = true;
+            }
+            let row = first_row_elt[i];
+            if row >= col {
+                continue;
+            }
+            // A sequence of interleaved find and union.
+            let rset = etree_find(row, &mut pp);
+            let rroot = root[rset];
+            if rroot != col {
+                parent[rroot] = col;
+                pp[cset] = rset;
+                cset = rset;
+                root[cset] = col;
+            }
+        }
+    }
+    parent
+}
+
+/// `internal::treePostorder` with `nr_etdfs`: the postorder number of each node of the tree `parent` (roots have the
+/// parent `n`), a depth first search without recursion from the dummy root `n`.
+#[allow(clippy::indexing_slicing)]
+fn tree_postorder(n: usize, parent: &[usize]) -> Vec<usize> {
+    const NO_KID: usize = usize::MAX;
+    let mut first_kid = vec![NO_KID; n + 1];
+    let mut next_kid = vec![0usize; n + 1];
+    let mut post = vec![0usize; n + 1];
+    // The children's lists, in ascending order.
+    for v in (0..n).rev() {
+        let dad = parent[v];
+        next_kid[v] = first_kid[dad];
+        first_kid[dad] = v;
+    }
+    let mut postnum = 0;
+    let mut current = n;
+    while postnum != n {
+        let first = first_kid[current];
+        if first == NO_KID {
+            // No kid for the current node: number it, then look for the next kid, going back to the parents.
+            post[current] = postnum;
+            postnum += 1;
+            let mut next = next_kid[current];
+            while next == NO_KID {
+                current = parent[current];
+                post[current] = postnum;
+                postnum += 1;
+                next = next_kid[current];
+            }
+            if postnum == n + 1 {
+                break;
+            }
+            current = next;
+        } else {
+            current = first;
+        }
+    }
+    post
+}
+
 /// `SparseLU`: `P_r A P_c = L U`, with `L` of unit diagonal.
 #[derive(Clone, Debug)]
 pub struct SparseLu {
@@ -166,9 +308,15 @@ impl SparseLu {
         if a.nrows != a.ncols {
             return Err(Info::InvalidInput);
         }
+        Self::compute_in_order(a, column_order(a))
+    }
+
+    /// [`Self::compute`] with the columns taken in `col_order` (`col_order[k]` the column of step `k`).
+    fn compute_in_order(a: &SparseMatrix, col_order: Vec<usize>) -> Result<Self, Info> {
         let n = a.ncols;
-        // `COLAMDOrdering` is not ported yet: the columns in their own order.
-        let col_order: Vec<usize> = (0..n).collect();
+        if col_order.len() != n {
+            return Err(Info::InvalidInput);
+        }
         let mut lu = Self {
             n,
             col_order,
@@ -284,6 +432,12 @@ impl SparseLu {
         Ok(lu)
     }
 
+    /// The original column taken at each step of the elimination: Eigen's `colsPermutation()` inverted.
+    #[must_use]
+    pub fn column_order(&self) -> &[usize] {
+        &self.col_order
+    }
+
     /// `SparseLU::solve`: `x` with `A x = b`.
     #[must_use]
     pub fn solve(&self, b: &[f64]) -> Vec<f64> {
@@ -314,5 +468,128 @@ impl SparseLu {
             x[col] = y[k];
         }
         x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::colamd::colamd_ordering_counted;
+    use std::time::Instant;
+
+    /// The normal equations of the 120 x 120 grid of `linear_solver`'s grid test (the edge locked, so only the inner
+    /// 118 x 118 columns): COLAMD's order must give less fill than the columns' own order. Prints the fill and times of
+    /// both (`--nocapture`); before COLAMD the solver test took 2.1 s with the natural order.
+    #[test]
+    fn grid_fill_colamd_against_natural() {
+        let w = 120;
+        let inner = w - 2;
+        let at = |x: usize, y: usize| (y - 1) * inner + (x - 1);
+        let mut t = Vec::new();
+        for y in 1..w - 1 {
+            for x in 1..w - 1 {
+                let row = at(x, y);
+                t.push((row, row, 1.0));
+                for (a, b) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                    if (1..w - 1).contains(&a) && (1..w - 1).contains(&b) {
+                        t.push((row, at(a, b), -0.25));
+                    }
+                }
+            }
+        }
+        let n = inner * inner;
+        let a = SparseMatrix::from_triplets(n, n, &t).transpose_times_self();
+        let fill = |lu: &SparseLu| lu.l.iter().map(Vec::len).sum::<usize>() + lu.u.iter().map(Vec::len).sum::<usize>();
+        let start = Instant::now();
+        let natural = SparseLu::compute_in_order(&a, (0..n).collect()).unwrap();
+        let natural_time = start.elapsed();
+        let start = Instant::now();
+        let colamd = SparseLu::compute(&a).unwrap();
+        let colamd_time = start.elapsed();
+        let off_diagonal = |lu: &SparseLu| (0..n).filter(|&k| lu.step_row[k] != lu.col_order[k]).count();
+        println!(
+            "grid {inner} x {inner} normal equations: natural order fill {} in {natural_time:?} ({} pivots off the \
+             diagonal), COLAMD fill {} in {colamd_time:?} ({} off)",
+            fill(&natural),
+            off_diagonal(&natural),
+            fill(&colamd),
+            off_diagonal(&colamd)
+        );
+        assert!(fill(&colamd) < fill(&natural));
+    }
+
+    /// One case of the fixture: the matrix (as triplets, `lsq` for `M'M`), the right-hand side, and what Eigen
+    /// (commit 8a1083e9, `SparseLU` with `COLAMDOrdering<int>`) answered.
+    struct Case {
+        name: String,
+        rows: usize,
+        cols: usize,
+        lsq: bool,
+        triplets: Vec<(usize, usize, f64)>,
+        b: Vec<f64>,
+        ok: bool,
+        colamd: Vec<usize>,
+        perm: Vec<usize>,
+        x: Vec<f64>,
+    }
+
+    fn numbers<T: std::str::FromStr>(line: &str, tag: &str) -> Vec<T> {
+        line.strip_prefix(tag)
+            .map(|rest| rest.split_whitespace().filter_map(|w| w.parse().ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn cases() -> Vec<Case> {
+        let text = include_str!("../tests/data/eigen_sparse_lu.txt");
+        let mut out = Vec::new();
+        let mut lines = text.lines();
+        while let Some(head) = lines.next() {
+            let w: Vec<&str> = head.split_whitespace().collect();
+            assert_eq!(w.first(), Some(&"case"), "fixture line {head}");
+            let (rows, cols) = (w[2].parse().unwrap(), w[3].parse().unwrap());
+            let flat: Vec<f64> = numbers(lines.next().unwrap(), "A ");
+            let triplets = flat.chunks(3).map(|t| (t[0] as usize, t[1] as usize, t[2])).collect();
+            let b = numbers(lines.next().unwrap(), "b ");
+            let ok = lines.next().unwrap().trim_end() == "ok 1";
+            let colamd = numbers(lines.next().unwrap(), "colamd");
+            let perm = numbers(lines.next().unwrap(), "perm");
+            let x = numbers(lines.next().unwrap(), "x");
+            out.push(Case { name: w[1].to_string(), rows, cols, lsq: w[4] == "1", triplets, b, ok, colamd, perm, x });
+        }
+        out
+    }
+
+    /// `perm.indices()` of a column order (`order[position] = column`): `indices[column] = position`.
+    fn indices(order: &[usize]) -> Vec<usize> {
+        let mut inverse = vec![0; order.len()];
+        for (position, &column) in order.iter().enumerate() {
+            inverse[column] = position;
+        }
+        inverse
+    }
+
+    /// COLAMD's order, the postordered order of `SparseLU::analyzePattern` and the solutions equal Eigen's on seven
+    /// matrices (random with and without diagonals, grids' normal equations, one dense enough to need garbage
+    /// collections).
+    #[test]
+    fn column_order_and_solution_equal_eigens() {
+        let mut worst = 0.0f64;
+        for case in cases() {
+            let m = SparseMatrix::from_triplets(case.rows, case.cols, &case.triplets);
+            let a = if case.lsq { m.transpose_times_self() } else { m.clone() };
+            let (order, garbage) = colamd_ordering_counted(a.nrows, a.ncols, &a.cols, &a.rows).unwrap();
+            assert_eq!(indices(&order), case.colamd, "COLAMD of {}", case.name);
+            let lu = SparseLu::compute(&a);
+            assert_eq!(lu.is_ok(), case.ok, "{}", case.name);
+            let Ok(lu) = lu else { continue };
+            assert_eq!(indices(lu.column_order()), case.perm, "column order of {}", case.name);
+            let x = if case.lsq { lu.solve(&m.transpose_times(&case.b)) } else { lu.solve(&case.b) };
+            assert_eq!(x.len(), case.x.len());
+            let scale = case.x.iter().fold(1.0f64, |s, v| s.max(v.abs()));
+            let diff = x.iter().zip(&case.x).fold(0.0f64, |s, (a, b)| s.max((a - b).abs())) / scale;
+            println!("{}: {} columns, {garbage} garbage collections, solution differs by {diff:e}", case.name, a.ncols);
+            worst = worst.max(diff);
+        }
+        assert!(worst < 1e-9, "worst {worst:e}");
     }
 }
