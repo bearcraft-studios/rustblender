@@ -269,7 +269,8 @@ impl GpuScene {
             })
             .collect();
         if !missing.is_empty() {
-            let (caches, stats) = mesh_caches(&gpu.device, file, &scene.evaluated_meshes, &missing)?;
+            let (caches, stats) =
+                mesh_caches(&gpu.device, file, &scene.evaluated_meshes, &scene.evaluated_attributes, &missing)?;
             self.meshes.extend(caches);
             self.stats.read += stats.read;
             self.stats.extract += stats.extract;
@@ -383,7 +384,7 @@ pub fn extract_scene(file: &BlendFile, scene: &DisplayScene) -> (Vec<(u32, usize
     let t0 = std::time::Instant::now();
     let read = draw_cache_extract::read_meshes_with(file, &scene.evaluated_meshes, &mesh_requests(scene, &[]));
     let t1 = std::time::Instant::now();
-    let batches = draw_cache_extract::extract_meshes(file, &read);
+    let batches = draw_cache_extract::extract_meshes_with(file, &scene.evaluated_attributes, &read);
     let stats = SceneStats {
         meshes: batches.len(),
         objects: 0,

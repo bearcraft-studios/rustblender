@@ -8,10 +8,12 @@
 //! (`DRW_render_object_iter`); the scene of a file is opened, evaluated and moved to other frames
 //! by [`EvaluatedScene`].
 //!
-//! **Seams:** the evaluated mesh's colour and UV layers aren't drawn yet (the draw crate reads them
-//! from the mesh block: an evaluated mesh has none, so vertex colour and texture shading show it
-//! in its material colour), nor its custom normals unless the modifiers kept them as the
-//! `custom_normal` attribute; objects' colours and materials are the originals', not animated ones.
+//! The evaluated mesh's colour attributes and UV maps, the objects' colours and the materials' values
+//! are the evaluated ones' (animated ones included); a bone shape's `custom_tx` finds its channel in the
+//! evaluated pose (draw's `overlay_bone`).
+//!
+//! **Seams:** an evaluated mesh's custom normals unless the modifiers kept them as the `custom_normal`
+//! attribute; the bone overlay in edit mode with the graph.
 
 use crate::depsgraph::{Depsgraph, EvalMode};
 use crate::mesh_data_update::EvaluatedMesh;
@@ -20,10 +22,13 @@ use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::EvalPose;
 use blenkernel::bmain::{IdRef, Main};
 use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_MESH};
+use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
 use blenkernel::object::Object as FileObject;
 use blenkernel::object_runtime::OB_VISIBLE_SELF;
-use blenkernel::scene::{EVALUATED_MESH_KEYS, PosedBone, object_materials, world_color};
+use blenkernel::scene::{
+    EVALUATED_MESH_KEYS, EvaluatedAttributes, PosedBone, object_color, object_material_blocks, world_color,
+};
 use blenkernel::{DisplayObject, DisplayScene, Mesh};
 use blenloader::BlendFile;
 use bmesh::MeshData;
@@ -101,7 +106,7 @@ impl Blocks<'_> {
 #[must_use]
 pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> DisplayScene {
     let mut by_name = FxHashMap::default();
-    for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"SC"] {
+    for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"SC", *b"MA"] {
         let prefix = String::from_utf8_lossy(&code).into_owned();
         by_name.extend(file.ids(code).map(|b| (format!("{prefix}{}", b.id_name()), b.index)));
     }
@@ -113,10 +118,14 @@ pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> Displa
     };
     out.world_color = out.scene.and_then(|s| file.block(s)).and_then(|b| b.first()).and_then(|s| world_color(&s));
     let active = main.layer_bases(graph.scene, graph.view_layer).active;
+    // The material IDs of the file by their blocks.
+    let material_ids: FxHashMap<u32, IdRef> =
+        main.ids(*b"MA").iter().filter_map(|id| Some((blocks.of(main, *id)?, *id))).collect();
     let mut materials = FxHashMap::default();
     for shown in graph.object_iter(main, ObjectIterSettings::RENDER_ENGINE) {
         if let Some(block) = blocks.of(main, shown.ob)
-            && let Some(o) = display_object(graph, main, &blocks, &shown, block, active, &mut out, &mut materials)
+            && let Some(o) =
+                display_object(graph, main, &blocks, &material_ids, &shown, block, active, &mut out, &mut materials)
         {
             out.objects.push(o);
         }
@@ -143,6 +152,7 @@ fn display_object(
     graph: &Depsgraph,
     main: &Main,
     blocks: &Blocks<'_>,
+    material_ids: &FxHashMap<u32, IdRef>,
     shown: &DrawObject,
     block: u32,
     active: Option<IdRef>,
@@ -155,7 +165,10 @@ fn display_object(
     let ob = main.own::<dna::Object>(shown.ob)?;
     let original = out.all_objects.get(&block)?;
     let name = original.name.clone();
-    let materials = materials.entry(block).or_insert_with(|| object_materials(blocks.file, original)).clone();
+    let materials = materials
+        .entry(block)
+        .or_insert_with(|| evaluated_materials(graph, blocks.file, material_ids, original))
+        .clone();
     let eval = graph.eval(shown.id_node)?;
     let data_eval = eval.object.data_eval.as_ref();
     let kind = i64::from(ob.r#type);
@@ -165,13 +178,17 @@ fn display_object(
     {
         let key = EVALUATED_MESH_KEYS | shown.id_node;
         out.evaluated_meshes.entry(key).or_insert_with(|| Arc::new(display_mesh(changed, key, name.clone())));
+        out.evaluated_attributes.entry(key).or_insert_with(|| Arc::new(display_attributes(changed)));
         mesh = Some(key);
     }
+    // A channel for each bone, in the order of the bones: the view holds none of its own until bones change.
     let pose = (kind == i64::from(OB_ARMATURE)).then(|| EvalPose::of(data_eval)).flatten().map(|p| {
         let pose = p.pose.view();
-        pose.channels
-            .iter()
-            .map(|c| PosedBone { name: c.name.clone(), pose_mat: c.pose_mat, head: c.pose_head, tail: c.pose_tail })
+        (0..p.pose.armature.bones.len())
+            .map(|i| {
+                let c = pose.at(i);
+                PosedBone { name: c.name.clone(), pose_mat: c.pose_mat, head: c.pose_head, tail: c.pose_tail }
+            })
             .collect::<Arc<[PosedBone]>>()
     });
     Some(DisplayObject {
@@ -185,7 +202,51 @@ fn display_object(
         active: shown.dupli.is_none() && active == Some(shown.ob),
         mesh,
         pose,
+        // `Object::color` of the evaluated copy: an animated colour is in it, the original's is not.
+        color: eval.data.own::<dna::Object>().map_or_else(|| object_color(blocks.file.block(block)), |o| o.color),
     })
+}
+
+/// What an object's slots are drawn with, from the materials as the graph evaluated them
+/// (`BKE_object_material_get_eval`, then `Material::from_material`'s values): animated values are in the
+/// evaluated copy, not in the file's block. A material the graph doesn't hold is read from the file.
+fn evaluated_materials(
+    graph: &Depsgraph,
+    file: &BlendFile,
+    material_ids: &FxHashMap<u32, IdRef>,
+    ob: &FileObject,
+) -> Vec<MaterialDisplay> {
+    object_material_blocks(file, ob)
+        .into_iter()
+        .map(|block| {
+            let Some(block) = block else { return MaterialDisplay::DEFAULT };
+            let evaluated = material_ids.get(&block).and_then(|id| graph.evaluated(*id));
+            match evaluated.as_ref().and_then(|e| e.data.own::<dna::Material>()) {
+                Some(ma) => MaterialDisplay::of_evaluated(ma),
+                None => file.block(block).map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read),
+            }
+        })
+        .collect()
+}
+
+/// The colour attribute and UV map an evaluated mesh draws with, and their names
+/// (`draw_attributes::active_color_evaluated`, `active_uv_map_evaluated` read them): only these attributes
+/// are kept.
+fn display_attributes(m: &MeshData) -> EvaluatedAttributes {
+    let mut out = EvaluatedAttributes {
+        active_color: m.active_color.clone(),
+        default_color: m.default_color.clone(),
+        active_uv_map: m.active_uv_map.clone(),
+        default_uv_map: m.default_uv_map.clone(),
+        ..EvaluatedAttributes::default()
+    };
+    let names = [&m.active_color, &m.default_color, &m.active_uv_map, &m.default_uv_map];
+    for name in names.into_iter().flatten() {
+        if let Some(a) = m.attributes.lookup(name) {
+            out.storage.add(a.clone());
+        }
+    }
+    out
 }
 
 /// An evaluated mesh as the draw crate reads meshes.

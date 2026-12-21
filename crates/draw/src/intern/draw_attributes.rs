@@ -9,6 +9,8 @@
 // Seam, until the kernel has attributes with their domain and type: they are read from the file's
 // `AttributeStorage` and `CustomData` here.
 
+use blenkernel::attribute_storage::{self as storage, AttrData, AttrValues};
+use blenkernel::scene::EvaluatedAttributes;
 use blenloader::{BlockRef, StructRef};
 
 /// `bke::AttrDomain`, as far as meshes go.
@@ -220,4 +222,44 @@ fn active_layer_name(me: &StructRef<'_>, member: &str, kind: i64) -> Option<Stri
         .collect();
     let active = usize::try_from(of_kind.first()?.int("active").unwrap_or(0)).unwrap_or(0);
     of_kind.get(active).or_else(|| of_kind.first())?.string("name").map(|s| s.into_owned())
+}
+
+/// An attribute of an evaluated mesh by name (`AttributeAccessor::lookup`), as the extraction reads it: a
+/// single value stands for the whole domain.
+#[must_use]
+pub fn lookup_evaluated<'a>(attrs: &'a EvaluatedAttributes, name: &str) -> Option<MeshAttribute<'a>> {
+    if name.is_empty() {
+        return None;
+    }
+    let attribute = attrs.storage.lookup(name)?;
+    let domain = match attribute.domain {
+        storage::AttrDomain::Point => AttrDomain::Point,
+        storage::AttrDomain::Edge => AttrDomain::Edge,
+        storage::AttrDomain::Face => AttrDomain::Face,
+        storage::AttrDomain::Corner => AttrDomain::Corner,
+        _ => return None,
+    };
+    let (AttrData::Array(values) | AttrData::Single(values)) = &attribute.data;
+    let (kind, data): (AttrType, &[u8]) = match values {
+        AttrValues::ColorByte(v) => (AttrType::ColorByte, bytemuck::cast_slice(v)),
+        AttrValues::ColorFloat(v) => (AttrType::ColorFloat, bytemuck::cast_slice(v)),
+        AttrValues::Float2(v) => (AttrType::Float2, bytemuck::cast_slice(v)),
+        _ => return None,
+    };
+    Some(MeshAttribute { domain, kind, data })
+}
+
+/// `active_color` for an evaluated mesh: the active colour attribute, else the default one
+/// (`mesh_has_color_attribute`).
+#[must_use]
+pub fn active_color_evaluated(attrs: &EvaluatedAttributes) -> Option<MeshAttribute<'_>> {
+    let name = attrs.active_color.as_deref().or(attrs.default_color.as_deref())?;
+    lookup_evaluated(attrs, name).filter(MeshAttribute::is_color)
+}
+
+/// `active_uv_map` for an evaluated mesh (`Mesh::active_or_default_uv_map_name`).
+#[must_use]
+pub fn active_uv_map_evaluated(attrs: &EvaluatedAttributes) -> Option<MeshAttribute<'_>> {
+    let name = attrs.active_uv_map.as_deref().or(attrs.default_uv_map.as_deref())?;
+    lookup_evaluated(attrs, name).filter(MeshAttribute::is_uv_map)
 }

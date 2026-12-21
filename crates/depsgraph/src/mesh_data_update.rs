@@ -179,6 +179,8 @@ pub fn mesh_data_of(data: &IdData) -> MeshData {
         attributes,
         active_uv_map: name(me.active_uv_map_attribute),
         default_uv_map: name(me.default_uv_map_attribute),
+        active_color: name(me.active_color_attribute),
+        default_color: name(me.default_color_attribute),
         vertex_group_names: data
             .list::<dna::bDeformGroup>(me.vertex_group_names)
             .map(|(_, g)| str_of(&g.name).into_owned())

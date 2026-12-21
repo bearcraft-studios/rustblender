@@ -43,6 +43,8 @@ pub struct DisplayObject {
     pub mesh: Option<u32>,
     /// The evaluated pose of an armature, in place of the one saved in the file.
     pub pose: Option<Arc<[PosedBone]>>,
+    /// `Object::color`, as the object is evaluated (animated colours).
+    pub color: [f32; 4],
 }
 
 impl DisplayObject {
@@ -65,6 +67,22 @@ pub struct PosedBone {
 /// Meshes the depsgraph evaluated, by their keys.
 pub type EvaluatedMeshes = FxHashMap<u32, Arc<Mesh<'static>>>;
 
+/// The colour attributes and UV maps an evaluated mesh draws with: the attributes of the mesh by name,
+/// and the names its settings give (`Mesh::active_color_attribute`, `default_color_attribute`,
+/// `active_uv_map_attribute`, `default_uv_map_attribute`; `BKE_mesh_copy_parameters_for_eval` keeps them).
+/// Only the attributes those names can reach are held.
+#[derive(Debug, Clone, Default)]
+pub struct EvaluatedAttributes {
+    pub storage: crate::attribute_storage::AttributeStorage<'static>,
+    pub active_color: Option<String>,
+    pub default_color: Option<String>,
+    pub active_uv_map: Option<String>,
+    pub default_uv_map: Option<String>,
+}
+
+/// [`EvaluatedAttributes`] of evaluated meshes, by the same keys.
+pub type EvaluatedAttributeMap = FxHashMap<u32, Arc<EvaluatedAttributes>>;
+
 /// Keys of evaluated meshes start here, above any block index of a file.
 pub const EVALUATED_MESH_KEYS: u32 = 1 << 31;
 
@@ -80,6 +98,8 @@ pub struct DisplayScene {
     pub all_objects: FxHashMap<u32, Object>,
     /// Meshes as modifiers and shape keys left them, by [`DisplayObject::mesh`].
     pub evaluated_meshes: EvaluatedMeshes,
+    /// What colours and UV maps of those meshes are, by the same keys.
+    pub evaluated_attributes: EvaluatedAttributeMap,
     /// World matrices as the depsgraph evaluated them, by object block; they come before the
     /// file's own in [`Self::object_world`].
     pub evaluated_worlds: FxHashMap<u32, Float4x4>,
@@ -159,6 +179,7 @@ impl DisplayScene {
                 active: active_object == Some(block),
                 mesh: None,
                 pose: None,
+                color: object_color(file.block(block)),
             });
         }
 
@@ -186,13 +207,23 @@ pub fn world_color(scene: &StructRef<'_>) -> Option<[f32; 3]> {
     Some([w.float("horr")?, w.float("horg")?, w.float("horb")?])
 }
 
-/// What an object is drawn with in each of its material slots (at least one).
+/// `Object::color` of an object block (`col` in files before 2.8).
 #[must_use]
-pub fn object_materials(file: &BlendFile, ob: &Object) -> Vec<MaterialDisplay> {
+pub fn object_color(block: Option<BlockRef<'_>>) -> [f32; 4] {
+    block
+        .and_then(|b| b.first())
+        .and_then(|s| s.floats::<4>("color").or_else(|| s.floats::<4>("col")))
+        .unwrap_or([1.0; 4])
+}
+
+/// The material block of each of an object's slots (at least one slot): the object's own or its data's
+/// (`BKE_object_material_get`); meshes, point clouds and curves have materials of their own.
+#[must_use]
+pub fn object_material_blocks(file: &BlendFile, ob: &Object) -> Vec<Option<u32>> {
     let data_materials = ob
         .data
         .and_then(|d| file.block(d))
-        .filter(|b| &b.bhead().code == b"ME\0\0")
+        .filter(|b| matches!(b.bhead().code_str().as_str(), "ME" | "PT" | "CV"))
         .and_then(|b| {
             let me = b.first()?;
             let n = me.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
@@ -200,12 +231,15 @@ pub fn object_materials(file: &BlendFile, ob: &Object) -> Vec<MaterialDisplay> {
         })
         .unwrap_or_default();
     let slots = ob.materials.len().max(data_materials.len()).max(1);
-    (0..slots)
-        .map(|s| {
-            object::material_get(ob, &data_materials, s)
-                .and_then(|m| file.block(m))
-                .map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read)
-        })
+    (0..slots).map(|s| object::material_get(ob, &data_materials, s)).collect()
+}
+
+/// What an object is drawn with in each of its material slots (at least one).
+#[must_use]
+pub fn object_materials(file: &BlendFile, ob: &Object) -> Vec<MaterialDisplay> {
+    object_material_blocks(file, ob)
+        .into_iter()
+        .map(|m| m.and_then(|m| file.block(m)).map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read))
         .collect()
 }
 

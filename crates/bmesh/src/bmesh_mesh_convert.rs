@@ -56,6 +56,10 @@ pub struct MeshData {
     /// The names of the active UV map and the one for rendering.
     pub active_uv_map: Option<String>,
     pub default_uv_map: Option<String>,
+    /// The names of the active colour attribute and the default one (`Mesh::active_color_attribute`,
+    /// `Mesh::default_color_attribute`), which `BKE_mesh_copy_parameters_for_eval` passes on.
+    pub active_color: Option<String>,
+    pub default_color: Option<String>,
     /// `ME_FLAG_UV_SELECT_SYNC_VALID`.
     pub uv_select_sync_valid: bool,
     /// The names of the vertex groups, in order. A BMesh doesn't keep them.

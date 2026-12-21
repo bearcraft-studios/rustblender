@@ -359,8 +359,14 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
             // `draw_bone_update_disp_matrix_custom_shape`
             let length = if drawflag & DRAW_NO_CUSTOM_BONE_SIZE != 0 { 1.0 } else { bone.length };
             let scale = c.floats::<3>("custom_scale_xyz").unwrap_or([1.0; 3]);
+            // `bone_mat = pchan->custom_tx ? pchan->custom_tx->pose_mat : pchan->pose_mat`: the other
+            // channel's pose is the evaluated one when the depsgraph gave one (`mats`), by its name.
             let base = match c.deref("custom_tx").and_then(|b| b.first()) {
-                Some(other) => mat4(&other, "pose_mat"),
+                Some(other) => {
+                    let name = other.string("name");
+                    let at = found.iter().position(|f| f.is_some_and(|f| f.string("name") == name));
+                    at.and_then(|i| mats.get(i).copied()).unwrap_or_else(|| mat4(&other, "pose_mat"))
+                }
                 None => bone.mat,
             };
             let euler = c.floats::<3>("custom_rotation_euler").unwrap_or_default();

@@ -31,6 +31,8 @@ pub fn new_for_eval(template: &MeshData) -> MeshData {
     MeshData {
         active_uv_map: template.active_uv_map.clone(),
         default_uv_map: template.default_uv_map.clone(),
+        active_color: template.active_color.clone(),
+        default_color: template.default_color.clone(),
         vertex_group_names: template.vertex_group_names.clone(),
         materials: template.materials.clone(),
         uv_select_sync_valid: template.uv_select_sync_valid,

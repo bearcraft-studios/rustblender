@@ -130,10 +130,9 @@ impl ObjectRef {
             Some(ob) => (0..slots).map(|s| blenkernel::object::material_get(&ob, &data_slots, s)).collect(),
             None => vec![None; slots],
         };
-        let materials = material_blocks
-            .iter()
-            .map(|m| m.and_then(|m| file.block(m)).map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read))
-            .collect();
+        // The materials as the object evaluated them (animated values); a slot the object's list lacks is
+        // an empty one.
+        let materials = (0..slots).map(|s| o.materials.get(s).copied().unwrap_or(MaterialDisplay::DEFAULT)).collect();
         Self {
             object: o.object,
             // The evaluated mesh, when the depsgraph made one.
@@ -142,10 +141,7 @@ impl ObjectRef {
             library,
             ob_type: o.kind,
             object_to_world: o.world,
-            color: ob
-                .as_ref()
-                .and_then(|s| s.floats::<4>("color").or_else(|| s.floats::<4>("col")))
-                .unwrap_or([1.0; 4]),
+            color: o.color,
             dt: int("dt", draw_type::TEXTURE),
             dtx: int("dtx", 0),
             index: int("index", 0),

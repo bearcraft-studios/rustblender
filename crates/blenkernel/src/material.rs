@@ -20,6 +20,13 @@ impl MaterialDisplay {
     /// `BKE_material_default_empty`'s values (the DNA defaults of `Material`).
     pub const DEFAULT: Self = Self { color: [0.8, 0.8, 0.8], alpha: 1.0, roughness: 0.4, metallic: 0.0 };
 
+    /// The values the Workbench engine takes of a material (`Material::from_material`), from a material
+    /// as the depsgraph evaluated it.
+    #[must_use]
+    pub fn of_evaluated(ma: &dna::Material) -> Self {
+        Self { color: [ma.r, ma.g, ma.b], alpha: ma.a, roughness: ma.roughness, metallic: ma.metallic }
+    }
+
     #[must_use]
     pub fn read(block: BlockRef<'_>) -> Self {
         let Some(ma) = block.first().filter(|s| s.st.name == "Material") else { return Self::DEFAULT };

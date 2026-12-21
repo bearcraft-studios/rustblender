@@ -23,7 +23,7 @@ use crate::intern::mesh_extractors::extract_mesh_vbo_pos::extract_positions;
 use crate::intern::mesh_extractors::extract_mesh_vbo_weights::{extract_skin_roots, extract_weights};
 use blenkernel::Mesh;
 use blenkernel::mesh_geometry::mesh_geometry;
-use blenkernel::scene::EvaluatedMeshes;
+use blenkernel::scene::{EvaluatedAttributeMap, EvaluatedMeshes};
 use blenloader::{BlendFile, StructRef};
 use gpu::batch::VertexBuffer;
 use gpu::mesh_pool::{self, IndexArray, MeshArrays};
@@ -528,9 +528,26 @@ pub fn extract_meshes<'m>(
     file: &BlendFile,
     meshes: &'m [(u32, MeshBatchRequest, Mesh<'_>)],
 ) -> Vec<(u32, MeshBatchRequest, MeshBatchData<'m>)> {
+    extract_meshes_with(file, &EvaluatedAttributeMap::default(), meshes)
+}
+
+/// The same, where a key of `evaluated` has the colours and UV maps of that evaluated mesh in place of
+/// those of a block.
+#[must_use]
+pub fn extract_meshes_with<'m>(
+    file: &BlendFile,
+    evaluated: &EvaluatedAttributeMap,
+    meshes: &'m [(u32, MeshBatchRequest, Mesh<'_>)],
+) -> Vec<(u32, MeshBatchRequest, MeshBatchData<'m>)> {
     meshes
         .par_iter()
         .map(|(b, request, mesh)| {
+            // `mesh_render_data_create`'s colour and UV lookups, in the mesh the cache was made of.
+            if let Some(attrs) = evaluated.get(b) {
+                let color = draw_attributes::active_color_evaluated(attrs).filter(|_| request.color);
+                let uv = draw_attributes::active_uv_map_evaluated(attrs).filter(|_| request.uv);
+                return (*b, *request, extract_mesh(mesh, *request, color.as_ref(), uv.as_ref(), Vec::new()));
+            }
             let me =
                 file.block(*b).and_then(|b| b.first()).filter(|_| request.color || request.uv || request.visible_only);
             let color = me.as_ref().filter(|_| request.color).and_then(draw_attributes::active_color);
@@ -549,12 +566,13 @@ pub fn mesh_caches(
     device: &wgpu::Device,
     file: &BlendFile,
     evaluated: &EvaluatedMeshes,
+    attributes: &EvaluatedAttributeMap,
     wanted: &[(u32, MeshBatchRequest)],
 ) -> Result<(HashMap<u32, MeshBatchCache>, CacheStats), String> {
     let t0 = Instant::now();
     let read = read_meshes_with(file, evaluated, wanted);
     let t1 = Instant::now();
-    let extracted = extract_meshes(file, &read);
+    let extracted = extract_meshes_with(file, attributes, &read);
     let t2 = Instant::now();
     let sum = |f: fn(&ExtractTimings) -> Duration| extracted.iter().map(|(_, _, d)| f(&d.timings)).sum::<Duration>();
     log::debug!(
