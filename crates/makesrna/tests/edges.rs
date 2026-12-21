@@ -348,74 +348,119 @@ fn chars_above_127_are_read_and_written_as_positive_numbers() {
     }
 }
 
-/// A layer collection of the scene's first view layer, by its path from the scene.
-fn layer_collection(rna: &Rna, scene: &PointerRna, path: &str) -> Option<PointerRna> {
-    let found = rna.path_resolve(scene, &format!("view_layers[0].layer_collection{path}")).ok()??;
-    Some(if found.item.is_null() { found.ptr } else { found.item })
+/// The layer collections of the scene's first view layer, depth first, the scene's own before all.
+fn layer_collections(rna: &Rna, scene: &PointerRna) -> Vec<PointerRna> {
+    fn walk(rna: &Rna, scene: &PointerRna, path: &str, out: &mut Vec<PointerRna>) {
+        let Ok(Some(found)) = rna.path_resolve(scene, path) else { return };
+        let lc = if found.item.is_null() { found.ptr } else { found.item };
+        let list = lc.dna().unwrap().offset(offset_of!(dna::LayerCollection, layer_collections));
+        out.push(lc);
+        let main = rna.main().unwrap();
+        let mut link = main.follow(list).unwrap();
+        let mut i = 0;
+        while let Some(at) = link {
+            walk(rna, scene, &format!("{path}.children[{i}]"), out);
+            (link, i) = (main.follow(at.offset(offset_of!(dna::LayerCollection, next))).unwrap(), i + 1);
+        }
+    }
+    let mut out = Vec::new();
+    walk(rna, scene, "view_layers[0].layer_collection", &mut out);
+    out
 }
 
-/// The Outliner's switches of collections (`rna_LayerCollection_flag_set`,
-/// `rna_Collection_flag_set`, `layer_collection_flag_recursive_set`): never on the scene's own
-/// collection; excluding goes for those inside, and including again leaves excluded what was
-/// excluded before.
+/// The switches of collections set one after the other as Blender sets them
+/// (`tools/collection_switches_reference.py`), among them excluding a collection around others that
+/// were excluded before, and the scene's own collection, which takes none.
 #[test]
-fn collection_switches_are_the_originals() {
-    const EXCLUDE: i16 = 16;
-    const PREVIOUSLY_EXCLUDED: i16 = 1 << 8;
-    let mut data = load("v503_scene");
+fn collection_switches_match_blender() {
+    const SWITCHES: [&str; 7] = [
+        "exclude",
+        "holdout",
+        "indirect_only",
+        "hide_viewport",
+        "collection.hide_select",
+        "collection.hide_viewport",
+        "collection.hide_render",
+    ];
+    let mut data = load("v503_collections");
     let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    rna.context = Some(context(&rna));
     let at = rna.main().unwrap().ids(*b"SC")[0];
     let scene = rna.id_pointer_create(at).unwrap();
-    let flag = |rna: &Rna, p: &PointerRna| rna.dna::<dna::LayerCollection>(p).unwrap().flag;
-    // The scene's own collection takes no switch.
-    let master = layer_collection(&rna, &scene, "").unwrap();
-    let hide = prop(&rna, &master, "hide_viewport");
-    rna.boolean_set(&master, hide, true).unwrap();
-    assert_eq!(flag(&rna, &master) & 128, 0);
-    let own = rna.pointer_get(&master, prop(&rna, &master, "collection")).unwrap();
-    let hide_select = prop(&rna, &own, "hide_select");
-    rna.boolean_set(&own, hide_select, true).unwrap();
-    assert!(!rna.boolean_get(&own, hide_select).unwrap());
-    // Another collection's do, and say what the rest of the program has to do.
-    let child = layer_collection(&rna, &scene, ".children[0]").unwrap();
-    rna.boolean_set(&child, prop(&rna, &child, "hide_viewport"), true).unwrap();
-    assert_eq!(flag(&rna, &child) & 128, 128);
-    rna.property_update(&child, prop(&rna, &child, "hide_viewport")).unwrap();
-    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::ViewLayerNeedResync { .. })));
-    let collection = rna.pointer_get(&child, prop(&rna, &child, "collection")).unwrap();
-    for (name, bit) in [("hide_select", 2u8), ("hide_viewport", 1), ("hide_render", 8)] {
-        let p = prop(&rna, &collection, name);
-        rna.boolean_set(&collection, p, true).unwrap();
-        assert_eq!(rna.dna::<dna::Collection>(&collection).unwrap().flag & bit, bit, "{name}");
-        rna.property_update(&collection, p).unwrap();
-        rna.boolean_set(&collection, p, false).unwrap();
-        assert_eq!(rna.dna::<dna::Collection>(&collection).unwrap().flag & bit, 0, "{name}");
+    let all = layer_collections(&rna, &scene);
+    let owner = |rna: &Rna, lc: &PointerRna, switch: &str| match switch.strip_prefix("collection.") {
+        Some(name) => {
+            let p = rna.pointer_get(lc, prop(rna, lc, "collection")).unwrap();
+            let property = prop(rna, &p, name);
+            (p, property)
+        }
+        None => (lc.clone(), prop(rna, lc, switch)),
+    };
+    let text =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/v503_collections.txt")).unwrap();
+    let (mut checks, mut differ) = (0, Vec::new());
+    for (n, line) in text.lines().enumerate() {
+        let mut words = line.split(' ');
+        let at: usize = words.next().unwrap().parse().unwrap();
+        let switch = words.next().unwrap();
+        let on = words.next().unwrap() == "1";
+        rna.events.clear();
+        let (p, property) = owner(&rna, &all[at], switch);
+        rna.boolean_set(&p, property, on).unwrap();
+        rna.property_update(&p, property).unwrap();
+        // What the original does past the switches is told to the program.
+        assert!(rna.events.iter().any(|e| {
+            matches!(e, UpdateEvent::ViewLayerNeedResync { .. } | UpdateEvent::MainCollectionSync { remap: false })
+        }));
+        let theirs: Vec<&str> = words.collect();
+        assert_eq!(theirs.len(), all.len());
+        for (i, (lc, theirs)) in all.iter().zip(theirs).enumerate() {
+            let ours: String = SWITCHES
+                .iter()
+                .map(|s| {
+                    let (p, property) = owner(&rna, lc, s);
+                    if rna.boolean_get(&p, property).unwrap() { '1' } else { '0' }
+                })
+                .collect();
+            checks += 1;
+            if ours != theirs {
+                differ.push(format!("step {n} ({line:.40}), collection {i}: {ours}, Blender {theirs}"));
+            }
+        }
     }
-    // One inside excluded before stays excluded when the one around it is included again.
-    let inner = layer_collection(&rna, &scene, ".children[0].children[0]");
-    let exclude = prop(&rna, &child, "exclude");
-    if let Some(inner) = &inner {
-        rna.boolean_set(inner, exclude, true).unwrap();
-        rna.property_update(inner, exclude).unwrap();
-    }
-    rna.events.clear();
-    rna.boolean_set(&child, exclude, true).unwrap();
-    rna.property_update(&child, exclude).unwrap();
-    assert_eq!(flag(&rna, &child) & (EXCLUDE | PREVIOUSLY_EXCLUDED), EXCLUDE);
-    if let Some(inner) = &inner {
-        assert_eq!(flag(&rna, inner) & (EXCLUDE | PREVIOUSLY_EXCLUDED), EXCLUDE | PREVIOUSLY_EXCLUDED);
-    }
-    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::MsgPublishRnaProp { prop: "active", .. })));
-    rna.events.clear();
-    rna.boolean_set(&child, exclude, false).unwrap();
-    rna.property_update(&child, exclude).unwrap();
-    assert_eq!(flag(&rna, &child) & EXCLUDE, 0);
-    if let Some(inner) = &inner {
-        assert_eq!(flag(&rna, inner) & EXCLUDE, EXCLUDE);
-    }
-    assert!(rna.events.iter().any(|e| matches!(e, UpdateEvent::ViewLayerObjectsTagUpdate { flags: 4, .. })));
-    let seams = makesrna::blender_rna().seams();
-    for name in ["rna_LayerCollection_exclude_update", "rna_Collection_flag_update", "rna_Object_hide_update"] {
-        assert!(seams.iter().all(|(n, _)| *n != name), "{name}");
-    }
+    println!("collection switches: {checks} checks, {} differ", differ.len());
+    assert!(checks >= 3000 && differ.is_empty(), "{:#?}", differ.iter().take(8).collect::<Vec<_>>());
+}
+
+/// What hiding an object asks of the program (`rna_ObjectBase_hide_viewport_update`,
+/// `rna_Object_hide_update`), in the original's order.
+#[test]
+fn hiding_an_object_syncs_the_view_layers() {
+    let mut data = load("v503_collections");
+    let mut rna = Rna::new_mut(makesrna::blender_rna(), &mut data);
+    let c = context(&rna);
+    rna.context = Some(c);
+    let ob = id(&rna, b"OB", "In A");
+    let at = ob.owner_id.unwrap();
+    let property = prop(&rna, &ob, "hide_viewport");
+    rna.boolean_set(&ob, property, true).unwrap();
+    rna.property_update(&ob, property).unwrap();
+    assert!(rna.boolean_get(&ob, property).unwrap());
+    let told: Vec<_> = rna.events.drain(..).take(3).collect();
+    let tag = |id, flags| UpdateEvent::IdTagUpdate { id, flags };
+    assert_eq!(
+        told,
+        [UpdateEvent::MainCollectionSync { remap: true }, tag(at, 1 << 13), UpdateEvent::RelationsTagUpdate]
+    );
+    // The eye of the view layer's base: the context's view layer, whatever the pointer.
+    let t = rna.brna.struct_find("ObjectBase").unwrap();
+    let bases = c.view_layer.unwrap().offset(offset_of!(dna::ViewLayer, object_bases));
+    let base = rna.main().unwrap().follow(bases).unwrap().unwrap();
+    let base = rna.pointer_create(c.scene, t, Data::Dna(base)).unwrap();
+    rna.property_update(&base, prop(&rna, &base, "hide_viewport")).unwrap();
+    let told: Vec<_> = rna.events.drain(..).take(2).collect();
+    assert_eq!(
+        told,
+        [UpdateEvent::ViewLayerNeedResync { view_layer: c.view_layer.unwrap() }, tag(c.scene.unwrap(), 1 << 10),]
+    );
 }
