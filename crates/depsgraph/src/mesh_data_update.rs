@@ -113,6 +113,8 @@ pub fn gpu_subdiv_written(v: [f32; 4]) -> [f32; 4] {
 const R_SIMPLIFY: i32 = 1 << 24;
 /// `OB_MODIFIER_FLAG_ADD_REST_POSITION`.
 const ADD_REST_POSITION: u8 = 1 << 0;
+/// `Object.shapeflag`: the shape keys are mixed in edit mode too.
+const OB_SHAPE_EDIT_MODE: u8 = 1 << 2;
 /// `CD_MDEFORMVERT`.
 const CD_MDEFORMVERT: i32 = 2;
 /// `CD_MVERT_SKIN`, `CD_MDISPS`, `CD_GRID_PAINT_MASK`: layers that only sculpting and the Skin modifier read.
@@ -530,7 +532,18 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                     deform_verts: weights.as_ref(),
                     only: EvalObject::of(d, &ob.object).shape_only,
                 };
-                if let Some(shaped) = key.evaluate(&owner, None).filter(|s| s.len() == mesh.positions.len()) {
+                // An edit mesh holds the active shape key's points (`EDBM_mesh_make`: `BM_mesh_bm_from_me` with
+                // `object_shapenr_basis_index_ensured`, the basis when none is active), and its stack mixes the
+                // keys only when they are shown in edit mode (`BKE_modifiers_get_virtual_modifierlist`: the
+                // ShapeKey modifier is on in edit mode with `OB_SHAPE_EDIT_MODE`) and are relative
+                // (`MOD_shapekey.cc`'s `deform_verts_EM`).
+                let mixed_in_edit_mode = d.shapeflag & OB_SHAPE_EDIT_MODE != 0 && key.is_relative;
+                if is_editmode && !mixed_in_edit_mode {
+                    let active = usize::try_from(d.shapenr).unwrap_or(0).max(1) - 1;
+                    if let Some(block) = key.blocks.get(active).filter(|kb| kb.data.len() == mesh.positions.len()) {
+                        mesh.positions.clone_from(&block.data);
+                    }
+                } else if let Some(shaped) = key.evaluate(&owner, None).filter(|s| s.len() == mesh.positions.len()) {
                     mesh.positions = shaped;
                 }
             }
