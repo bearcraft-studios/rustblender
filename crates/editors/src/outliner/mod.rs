@@ -9,6 +9,7 @@
 //! users, modes and warnings wait for what they tell; names are edited once text fields are.
 
 pub mod select;
+mod stable_sort;
 pub mod tree;
 
 use crate::context::{Context, Reader};
@@ -279,6 +280,8 @@ impl Making<'_, '_, '_> {
                 m.is_some_and(|m| m.flag & ACTIVE != 0)
             }
             kind::R_LAYER => e.direct == a.view_layer,
+            // `tree_element_object_state_get`.
+            kind::LINKED_OB => e.id.is_some() && e.id == a.object,
             kind::VIEW_COLLECTION_BASE | kind::LAYER_COLLECTION => e.direct.is_some() && e.direct == a.collection,
             _ => false,
         };

@@ -617,10 +617,14 @@ impl Program {
         if let Some(s) = store {
             self.trees.insert(key, s);
         }
-        let Some((content, reach, problems)) = laid else {
+        let Some((mut content, reach, problems)) = laid else {
             self.note([("the Outliner shows only view layers yet".to_owned(), 1)]);
             return None;
         };
+        if let Content::Tree(t) = &mut content {
+            let numbers = std::mem::take(&mut t.tree.sort_numbers);
+            outliner::tree::write_sort_numbers(&mut *self.data.borrow_mut(), &numbers);
+        }
         let script_problems = self.scripts.s.problems.take();
         self.note(script_problems.into_iter().chain(problems));
         let user = self.ctx.user;

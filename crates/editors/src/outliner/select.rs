@@ -283,6 +283,10 @@ impl<'a> Select<'a> {
                 kind::R_LAYER if e.direct != self.tree.active.view_layer => {
                     self.missing.push("WM_window_set_active_view_layer");
                 }
+                kind::LINKED_OB => {
+                    let set = if extend { SetSel::Extend } else { SetSel::Normal };
+                    self.object_activate(element, set, false);
+                }
                 kind::MODIFIER => self.missing.push("tree_element_modifier_activate"),
                 kind::CONSTRAINT | kind::CONSTRAINT_BASE => self.missing.push("tree_element_constraint_activate"),
                 _ => {}

@@ -437,9 +437,6 @@ mod tests {
             println!("  {d}");
         }
         assert!(differ.is_empty(), "{} of {checks} differ", differ.len());
-        // Not ported: the lines of animation data (`TSE_ANIM_DATA`: actions, drivers and their
-        // targets) and the place of an excluded collection among the others, all in
-        // v503_depsgraph.blend; every line after the first difference counts.
-        assert!(lines_differ.len() <= 119, "{} of {lines_checked} lines differ", lines_differ.len());
+        assert!(lines_differ.is_empty(), "{} of {lines_checked} lines differ", lines_differ.len());
     }
 }
