@@ -13,24 +13,10 @@ pub fn std_sort<T>(values: &mut [T], less: impl FnMut(&T, &T) -> bool) {
     blenlib::sort::std_sort(values, less);
 }
 
-/// `qsort`: up to 8 values by moving the greatest to the end again and again, which doesn't keep the
-/// order of equal ones.
+/// The C library's `qsort` as Windows has it (`blenlib::sort::qsort`): up to 8 values by moving the greatest to the
+/// end again and again, past that its quick sort, so that equal values end where the original's tests have them.
 pub fn qsort<T>(values: &mut [T], mut cmp: impl FnMut(&T, &T) -> Ordering) {
-    if values.len() > 8 {
-        values.sort_by(cmp);
-        return;
-    }
-    for end in (1..values.len()).rev() {
-        let mut max = 0;
-        for i in 1..=end {
-            if let (Some(v), Some(m)) = (values.get(i), values.get(max))
-                && cmp(v, m) == Ordering::Greater
-            {
-                max = i;
-            }
-        }
-        values.swap(max, end);
-    }
+    blenlib::sort::qsort(values, &mut cmp);
 }
 
 #[cfg(test)]

@@ -395,13 +395,7 @@ def reference_all(path, only=None, step=1, largest=None):
             n += 1
             if (n - 1) % step:
                 continue
-            # Which of two equal vertices is merged depends on the C library's `qsort`.
-            if step > 1 and label == "ARRAY" and name == "doubled":
-                continue
             if step > 1 and needs_patches(stack, meshes[name]):
-                continue
-            # The float solver isn't ported: the full reference counts it, the sample leaves it out.
-            if step > 1 and any(kind == "BOOLEAN" and p.get("solver") == "FLOAT" for kind, p in stack):
                 continue
             main.data = meshes[name]
             main.modifiers.clear()
