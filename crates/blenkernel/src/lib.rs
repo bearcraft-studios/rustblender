@@ -44,6 +44,7 @@ mod ikplugin;
 pub mod key;
 pub mod layer;
 pub mod material;
+pub mod mball_tessellate;
 pub mod mesh;
 pub mod mesh_attributes;
 pub mod mesh_calc_edges;
