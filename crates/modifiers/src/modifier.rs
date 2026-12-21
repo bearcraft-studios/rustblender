@@ -71,6 +71,9 @@ pub struct ModifierEvalContext<'a> {
     pub objects: &'a HashMap<dna::Ptr, Object>,
     /// `MOD_APPLY_RENDER`.
     pub use_render: bool,
+    /// The mesh is an edit mesh's (`mesh->runtime->edit_mesh != nullptr`): the modifiers asked for are the ones
+    /// shown in edit mode (`editbmesh_calc_modifiers`' `required_mode`).
+    pub edit_mode: bool,
     /// The frame (`DEG_get_ctime`).
     pub ctime: f32,
     /// For the objects of each collection, and of those inside it, in the order
@@ -82,7 +85,15 @@ pub struct ModifierEvalContext<'a> {
 impl<'a> ModifierEvalContext<'a> {
     #[must_use]
     pub fn new(object: &'a Object, objects: &'a HashMap<dna::Ptr, Object>) -> Self {
-        Self { object, objects, use_render: false, ctime: 1.0, collections: HashMap::new(), error: Cell::new(None) }
+        Self {
+            object,
+            objects,
+            use_render: false,
+            edit_mode: false,
+            ctime: 1.0,
+            collections: HashMap::new(),
+            error: Cell::new(None),
+        }
     }
 
     #[must_use]
@@ -243,11 +254,21 @@ impl Modifier {
         }
     }
 
+    /// `eModifierTypeFlag_SupportsEditmode`: every type here has it but Build and Decimate (the `flags` of
+    /// their `ModifierTypeInfo`).
+    #[must_use]
+    pub fn supports_editmode(&self) -> bool {
+        !matches!(self, Self::Build(_) | Self::Decimate(_))
+    }
+
     /// `BKE_modifier_is_enabled`.
     #[must_use]
     pub fn is_enabled(&self, ctx: &ModifierEvalContext<'_>, required_mode: u32) -> bool {
         let mode = self.data().mode;
-        mode & required_mode == required_mode && mode & eModifierMode_DisableTemporary == 0 && !self.is_disabled(ctx)
+        mode & required_mode == required_mode
+            && !self.is_disabled(ctx)
+            && mode & eModifierMode_DisableTemporary == 0
+            && (required_mode & eModifierMode_Editmode == 0 || self.supports_editmode())
     }
 }
 
@@ -258,7 +279,7 @@ pub fn mesh_calc_modifiers(
     ctx: &ModifierEvalContext<'_>,
     mut mesh: MeshData,
 ) -> (MeshData, Vec<Option<&'static str>>) {
-    let required_mode = if ctx.use_render { eModifierMode_Render } else { eModifierMode_Realtime };
+    let required_mode = crate::mod_subsurf::eval_required_mode(ctx.use_render, ctx.edit_mode);
     let mut errors = Vec::with_capacity(stack.len());
     let mut prev_coords: Vec<Option<Vec<[f32; 3]>>> = vec![None; stack.len()];
     for (n, md) in stack.iter().enumerate() {
@@ -284,4 +305,45 @@ pub fn mesh_calc_modifiers(
         errors.push(ctx.error.take());
     }
     (mesh, errors)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    /// `BKE_subsurf_modifier_eval_required_mode`, and `BKE_modifier_is_enabled`'s test of Editmode: a modifier
+    /// shows in edit mode only when it is on there and its type supports it.
+    #[test]
+    fn edit_mode_asks_for_the_edit_mode_flag_and_a_type_that_supports_it() {
+        use crate::mod_subsurf::eval_required_mode;
+        assert_eq!(eval_required_mode(true, false), eModifierMode_Render);
+        assert_eq!(eval_required_mode(true, true), eModifierMode_Render, "a final render ignores edit mode");
+        assert_eq!(eval_required_mode(false, false), eModifierMode_Realtime);
+        assert_eq!(eval_required_mode(false, true), eModifierMode_Realtime | eModifierMode_Editmode);
+
+        let object = Object::default();
+        let objects = HashMap::new();
+        let ctx = ModifierEvalContext::new(&object, &objects);
+        let edit = eval_required_mode(false, true);
+        let object_mode = eval_required_mode(false, false);
+        let make = |kind: i32, mode: u32| {
+            let mut md = Modifier::new(kind).expect("a modifier of this type is ported");
+            md.data_mut().mode = mode;
+            md
+        };
+        // Subsurf (levels 1 by default) supports edit mode: on in edit mode it runs there, else it does not.
+        let on = eModifierMode_Realtime | eModifierMode_Render;
+        let subsurf = |mode| make(eModifierType_Subsurf, mode);
+        assert!(subsurf(on).is_enabled(&ctx, object_mode));
+        assert!(!subsurf(on).is_enabled(&ctx, edit), "not shown in edit mode");
+        assert!(subsurf(on | eModifierMode_Editmode).is_enabled(&ctx, edit));
+        // Build and Decimate don't support it, whatever their mode says.
+        for kind in [eModifierType_Build, eModifierType_Decimate] {
+            let md = make(kind, on | eModifierMode_Editmode);
+            assert!(!md.supports_editmode());
+            assert!(!md.is_enabled(&ctx, edit), "type {kind} has no edit mode");
+            assert!(md.is_enabled(&ctx, object_mode));
+        }
+    }
 }

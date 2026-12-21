@@ -420,7 +420,10 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
     };
     let (Some(d), Some(me)) = (ob.data.own::<dna::Object>(), data.own::<dna::Mesh>()) else { return out };
     let use_render = cx.graph.mode == EvalMode::Render;
-    let required_mode = if use_render { types::eModifierMode_Render } else { types::eModifierMode_Realtime };
+    // An object in edit mode has an edit mesh (`mesh->runtime->edit_mesh`), and shows the modifiers that are on in
+    // edit mode: `BKE_subsurf_modifier_eval_required_mode`.
+    let is_editmode = d.mode & blenkernel::dna_enums::OB_MODE_EDIT != 0;
+    let required_mode = modifiers::mod_subsurf::eval_required_mode(use_render, is_editmode);
 
     // `BKE_modifiers_get_virtual_modifierlist`: the shape keys come first, then the parent that deforms.
     let key = shape_keys(cx, me);
@@ -494,6 +497,7 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         }
         let mut ctx = ModifierEvalContext::new(&own, &objects);
         ctx.use_render = use_render;
+        ctx.edit_mode = is_editmode;
         ctx.ctime = cx.graph.ctime;
         ctx.collections = collections;
         // Those whose settings do nothing don't cost a copy of the mesh.

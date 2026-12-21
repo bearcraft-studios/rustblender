@@ -21,6 +21,18 @@ fn levels(smd: &SubsurfModifierData, ctx: &ModifierEvalContext<'_>) -> usize {
     usize::try_from(if ctx.use_render { smd.renderLevels } else { smd.levels }).unwrap_or(0)
 }
 
+/// `BKE_subsurf_modifier_eval_required_mode`: the modes a modifier must be on in to run: Render for a final
+/// render, else Realtime, with Editmode too for an edit mesh (`mesh_calc_modifiers` and
+/// `editbmesh_calc_modifiers` ask for the same, and the Subsurf modifier asks it to see whether it is the
+/// last one that runs).
+#[must_use]
+pub fn eval_required_mode(is_final_render: bool, is_edit_mode: bool) -> u32 {
+    if is_final_render {
+        return eModifierMode_Render;
+    }
+    eModifierMode_Realtime | if is_edit_mode { eModifierMode_Editmode } else { 0 }
+}
+
 #[must_use]
 pub fn is_disabled(smd: &SubsurfModifierData, ctx: &ModifierEvalContext<'_>) -> bool {
     levels(smd, ctx) == 0
