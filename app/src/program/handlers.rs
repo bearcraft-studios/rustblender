@@ -657,5 +657,6 @@ pub fn operator_types() -> OperatorTypes<Program> {
     ots.append(play);
     super::navigate::register(&mut ots);
     super::outliner_ops::register(&mut ots);
+    super::screen_ops::register(&mut ots);
     ots
 }

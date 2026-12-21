@@ -251,7 +251,7 @@ pub fn register(ots: &mut OperatorTypes<Program>) {
 /// selected or active.
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
-mod tests {
+pub(super) mod tests {
     use super::super::{window_drawn, window_paint};
     use super::*;
     use blenloader::BlendFile;
@@ -261,7 +261,7 @@ mod tests {
     use windowmanager::event_types::{EVT_LEFTCTRLKEY, EVT_LEFTSHIFTKEY, KM_NOTHING, KM_PRESS};
     use windowmanager::{AreaRef, read, userdef};
 
-    fn open(path: &Path) -> Program {
+    pub(in crate::program) fn open(path: &Path) -> Program {
         let file = BlendFile::open(path).unwrap();
         let (file, _) = read::open_ui_file(file).unwrap();
         let (mut ctx, win, own) = crate::ui::read_window(&file, true).unwrap();
@@ -274,7 +274,7 @@ mod tests {
     }
 
     /// What a drawing lays out again: every region but the 3D view's (drawn by the GPU).
-    fn lay_out(p: &mut Program) {
+    pub(in crate::program) fn lay_out(p: &mut Program) {
         for r in &window_paint(&p.ctx, p.win).regions {
             let fresh = !p.shown.contains_key(&(r.area, r.region));
             if !(r.spacetype == st::VIEW3D && r.regiontype == rgn::WINDOW) && (fresh || r.do_draw != 0) {

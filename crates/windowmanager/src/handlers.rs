@@ -356,6 +356,21 @@ pub struct Target {
     pub regions: Vec<(RegionId, Handlers)>,
 }
 
+/// `area_event_inside`: the first area of the context's window (its bars, then the screen's) the
+/// point is inside.
+fn area_event_inside(ctx: &Context, xy: [i32; 2]) -> Option<AreaRef> {
+    let win = ctx.window?;
+    ctx.area_refs(win)
+        .into_iter()
+        .find(|&a| ctx.area(win, a).is_some_and(|area| crate::rct::isect_pt(&area.totrct, xy)))
+}
+
+/// `region_event_inside`: the first region of the area the point is inside, hidden or not.
+fn region_event_inside(ctx: &Context, area: AreaRef, xy: [i32; 2]) -> Option<RegionId> {
+    let area = ctx.area(ctx.window?, area)?;
+    area.regionbase.iter_ids().find(|(_, r)| crate::rct::isect_pt(&r.winrct, xy)).map(|(id, _)| id)
+}
+
 /// `wm_event_do_handlers` for one event of a window: its modal handlers, then each area the event
 /// is inside (`wm_event_do_handlers_area_regions`: the region under the pointer, or every region
 /// for timers and the like, `wm_event_always_pass`; then the area's own handlers), then the
@@ -390,7 +405,10 @@ pub fn event_do_handlers<C: HandlerContext>(
         }
     }
     if a & action::BREAK == 0 {
-        (c.wm_mut().area, c.wm_mut().region) = (None, None);
+        // Some of the window's own handlers need the area and region under the pointer.
+        let area = area_event_inside(c.wm(), e.xy);
+        let region = area.and_then(|area| region_event_inside(c.wm(), area, e.xy));
+        (c.wm_mut().area, c.wm_mut().region) = (area, region);
         a |= handlers_do(c, events, &u, e, window);
     }
     (c.wm_mut().area, c.wm_mut().region) = (area_was, region_was);

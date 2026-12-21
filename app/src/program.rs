@@ -10,6 +10,7 @@ mod handlers;
 mod navigate;
 mod outliner_ops;
 mod popups;
+mod screen_ops;
 mod view2d_ops;
 
 use crate::scene_view::frame_settings;

@@ -1,0 +1,826 @@
+{
+"blender": "5.3.1",
+"window": [
+1920,
+1080,
+1.0
+],
+"files": [
+{
+"file": "assets/startup.blend",
+"first": "OBJECT",
+"steps": [
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PHYSICS"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "CONSTRAINT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "DATA"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MATERIAL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MATERIAL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "DATA"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "CONSTRAINT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "PHYSICS"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+}
+]
+},
+{
+"file": "tests/data/v503_scene.blend",
+"first": "OBJECT",
+"steps": [
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PHYSICS"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "CONSTRAINT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "DATA"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MATERIAL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COLLECTION"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MATERIAL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "DATA"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "CONSTRAINT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "PHYSICS"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "PARTICLES"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "MODIFIER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OBJECT"
+}
+]
+},
+{
+"file": "tests/data/v503_depsgraph.blend",
+"first": "SCENE",
+"steps": [
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "NEXT",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "OUTPUT"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "RENDER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "TOOL"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "WORLD"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "COMPOSITOR"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "VIEW_LAYER"
+},
+{
+"direction": "PREV",
+"ret": [
+"FINISHED"
+],
+"context": "SCENE"
+}
+]
+}
+]
+}
