@@ -194,6 +194,9 @@ pub struct EvalCurve {
     pub key: Ptr,
     /// The path, with the shape keys. **Until modifiers:** without those.
     pub path: Option<AnimPath>,
+    /// The splines with the shape keys (`CurveCache.deformed_nurbs` before the modifiers): what the display
+    /// lists are made of.
+    pub deformed: Curve,
 }
 
 impl EvalCurve {
@@ -206,6 +209,7 @@ impl EvalCurve {
         points_to_curve(&points, &mut curve.nurbs);
         curve.nurbs.iter_mut().for_each(|nu| nu.handles_calc(BEZT_FLAG_SELECT, true));
         self.path = AnimPath::new(&curve);
+        self.deformed = curve;
     }
 }
 
@@ -246,7 +250,7 @@ impl EvalCurve {
     pub fn of(data: &IdData, key: Option<&Key>, only: Option<usize>) -> Option<EvalCurve> {
         let cu = data.own::<dna::Curve>()?;
         let curve = Curve::read(&IdReader::of(data), cu);
-        let mut this = EvalCurve { path: AnimPath::new(&curve), key: cu.key, curve };
+        let mut this = EvalCurve { path: AnimPath::new(&curve), key: cu.key, deformed: curve.clone(), curve };
         if let Some(key) = key {
             this.shape(key, only);
         }
@@ -332,7 +336,7 @@ impl<'a> EvalObject<'a> {
         let curve = data.filter(|_| d.r#type == OB_CURVES_LEGACY).and_then(|b| {
             let cu = b.typed_first::<dna::Curve>()?;
             let curve = Curve::read(&IdReader::new(b), &cu);
-            Some(EvalCurve { path: AnimPath::new(&curve), key: cu.key, curve })
+            Some(EvalCurve { path: AnimPath::new(&curve), key: cu.key, deformed: curve.clone(), curve })
         });
         let pose = armature.as_ref().and_then(|arm| Some(Pose::read(&r, &r.one::<dna::bPose>(d.pose)?, arm)));
         Some(EvalObject {

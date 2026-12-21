@@ -35,10 +35,11 @@ fn srgb8(v: f32) -> u8 {
 /// through a pixel's centre, as in draw's tests of the solid mode.
 const ALLOWED_PER_MILLE: usize = 2;
 
-/// Pictures that are not yet the original's, and how many pixels differ in them (none now: the Subsurf cube
+/// Pictures that are not yet the original's, and how many pixels differ in them. "v503_graph_curves": the four
+/// curve meshes are drawn but differ over columns 67..=274, rows 78..=189 (not found yet). Before: the Subsurf cube
 /// with byte colours of "v503_graph_attrs_vertex" differed in 593 pixels while its colours were spread in
 /// sRGB as the CPU does, where Blender's GPU subdivision spreads them in linear space).
-const KNOWN_GAPS: [(&str, u16, usize); 0] = [];
+const KNOWN_GAPS: [(&str, u16, usize); 1] = [("v503_graph_curves", 1, 9085)];
 
 #[test]
 fn evaluated_scene_looks_like_the_original() {
@@ -65,6 +66,9 @@ fn evaluated_scene_looks_like_the_original() {
         // The materials of an evaluated object's slots (`BKE_object_material_get_eval`): a Boolean in Transfer mode
         // brings its operand's, slots the object overrides, with a material and without.
         ("v503_graph_materials", 1, true),
+        // Legacy curves and surfaces as the meshes they evaluate to (`BKE_displist_make_curveTypes`): a bevel, a
+        // fill with an extrusion, a NURBS sphere, bevel and taper objects, and a curve of lines that isn't drawn.
+        ("v503_graph_curves", 1, true),
     ];
     for (blend, frame, has_world) in cases {
         let file = Arc::new(BlendFile::open(data(&format!("{blend}.blend"))).unwrap());

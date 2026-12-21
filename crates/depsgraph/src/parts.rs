@@ -137,7 +137,7 @@ impl Geometry for DnaGeometry {
             return Some(Arc::new(crate::mesh_data_update::mesh_build_data(cx, ob, &data)));
         }
         if &data.code == b"CU"
-            && let Some(curve) = ob.data.own::<dna::Object>().and_then(|ob| EvalCurveData::new(cx, ob, &data))
+            && let Some(curve) = EvalCurveData::new(cx, &ob.data, &data)
         {
             return Some(Arc::new(curve));
         }

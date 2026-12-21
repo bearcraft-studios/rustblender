@@ -21,10 +21,18 @@ use blenkernel::armature_shared::SharedPose;
 use blenkernel::armature_update as update;
 use blenkernel::bmain::{IdData, IdRef, Main};
 use blenkernel::constraint::{Constraint, ConstraintData, ConstraintOb, constraints_read, constraints_store};
+use blenkernel::curve_bevel::BevelObject;
+use blenkernel::displist::{
+    CurveGeometry, CurveObjects, DispList, curve_displists, curve_geometry, is_converted_to_mesh, surface_displists,
+};
+use blenkernel::dna_enums::{OB_FONT, OB_SURF};
 use blenkernel::id_read::IdReader;
 use blenkernel::key::Key;
+use blenkernel::mesh_data::MeshData;
 use blenkernel::object_eval::{EvalCurve, EvalMesh, EvalObject, EvalObjects, bone_parent_matrix};
 use blenkernel::object_runtime::EvalData;
+use blenkernel::rig_enums::CU_BEV_MODE_OBJECT;
+use modifiers::dna_modifier_types as mt;
 
 use blenlib::{Float3, Float4x4};
 use dna::{Object, Ptr, str_of};
@@ -59,23 +67,90 @@ impl EvalData for EvalPose {
     }
 }
 
-/// The evaluated data of a legacy curve object: the curve with its path.
-/// **Waits for** modifiers on curves, and bevels as meshes.
+/// The evaluated data of a legacy curve or surface object: the curve with its path, its display lists and the
+/// mesh made of them (`BKE_displist_make_curveTypes`).
+/// **Waits for** modifiers on curves (`BKE_curve_calc_modifiers_pre`/`_post`), text (`BKE_vfont_to_curve_nubase`
+/// needs a font reader) and edit mode's splines (`editnurb`): each answers "not ported" in `not_ported`.
 pub struct EvalCurveData {
     pub curve: EvalCurve,
+    /// `CurveCache.disp`: what bevel and taper objects give the curves that use them.
+    pub lists: Vec<DispList>,
+    /// The mesh the Workbench engine draws (`geometry_set_eval`'s mesh): a curve with a bevel, an extrusion
+    /// or a fill, and every surface. A curve of lines alone becomes curves, which only the overlays draw.
+    pub mesh: Option<Arc<MeshData>>,
+    pub not_ported: Vec<String>,
     original: OriginalGeometry,
 }
 
 impl EvalCurveData {
-    /// `BKE_displist_make_curveTypes` as far as paths need it.
+    /// `BKE_displist_make_curveTypes`: `evaluate_surface_object` and `evaluate_curve_type_object`.
     #[must_use]
-    pub fn new(cx: &EvalContext<'_>, ob: &Object, data: &IdData) -> Option<EvalCurveData> {
-        let key = data.own::<dna::Curve>()?.key;
+    pub fn new(cx: &EvalContext<'_>, ob_data: &IdData, data: &IdData) -> Option<EvalCurveData> {
+        let ob = ob_data.own::<Object>()?;
+        let dna_cu = data.own::<dna::Curve>()?;
+        let key = dna_cu.key;
         let key = cx.main.find(key).and_then(|id| cx.graph.evaluated(id)).map(|e| e.data.clone());
         let key = key.and_then(|k| Some(Key::read(&IdReader::of(&k), k.own::<dna::Key>()?)));
         let only = EvalObject::of(ob, &Default::default()).shape_only;
+        let curve = EvalCurve::of(data, key.as_ref(), only)?;
+        let for_render = cx.graph.mode == crate::depsgraph::EvalMode::Render;
+        let required_mode = if for_render { mt::eModifierMode_Render } else { mt::eModifierMode_Realtime };
+        let mut not_ported = Vec::new();
+        let on = |md: &dna::ModifierData| {
+            md.mode & required_mode == required_mode && md.mode & mt::eModifierMode_DisableTemporary == 0
+        };
+        if ob_data.list::<dna::ModifierData>(ob.modifiers).any(|(_, md)| on(md)) {
+            not_ported.push("BKE_curve_calc_modifiers_pre/post (modifiers on curves)".to_owned());
+        }
+        let cu = &curve.deformed;
+        let (lists, mesh) = match i32::from(ob.r#type) {
+            OB_SURF => {
+                let lists = surface_displists(cu, for_render);
+                let mesh = curve_geometry(cu, &lists, true, true).and_then(CurveGeometry::into_mesh);
+                (lists, mesh)
+            }
+            OB_FONT => {
+                not_ported.push("BKE_vfont_to_curve_nubase (text objects)".to_owned());
+                (Vec::new(), None)
+            }
+            _ => {
+                // The bevel and taper objects were evaluated first (`build_object_data_geometry`'s relations).
+                let other = |p: Ptr| {
+                    let e = cx.graph.evaluated(cx.main.find(p)?)?;
+                    let scale = e.data.own::<dna::Object>()?.scale;
+                    let data = Arc::clone(e.object.data_eval.as_ref()?);
+                    data.as_any().downcast_ref::<EvalCurveData>()?;
+                    Some((data, [scale[0], scale[1]]))
+                };
+                let of = |d: &Arc<dyn EvalData>| {
+                    d.as_any().downcast_ref::<EvalCurveData>().map(|c| {
+                        (
+                            c.lists.clone(),
+                            c.curve.deformed.shape.extrude != 0.0 || c.curve.deformed.shape.bevel_radius != 0.0,
+                        )
+                    })
+                };
+                let bevel = other(dna_cu.bevobj).and_then(|(d, scale)| Some((of(&d)?, scale)));
+                let taper = other(dna_cu.taperobj).and_then(|(d, _)| of(&d)).map(|(lists, _)| lists);
+                let bevel = bevel.as_ref().filter(|_| cu.shape.bevel_mode == CU_BEV_MODE_OBJECT).map(
+                    |((lists, has_own_bevel), scale)| BevelObject {
+                        lists,
+                        scale: *scale,
+                        has_own_bevel: *has_own_bevel,
+                    },
+                );
+                let lists = curve_displists(cu, &CurveObjects { bevel, taper: taper.as_deref() }, for_render);
+                let mesh = is_converted_to_mesh(cu, false, false)
+                    .then(|| curve_geometry(cu, &lists, false, true).and_then(CurveGeometry::into_mesh))
+                    .flatten();
+                (lists, mesh)
+            }
+        };
         Some(EvalCurveData {
-            curve: EvalCurve::of(data, key.as_ref(), only)?,
+            curve,
+            lists,
+            mesh: mesh.map(Arc::new),
+            not_ported,
             original: OriginalGeometry { data: data.clone() },
         })
     }

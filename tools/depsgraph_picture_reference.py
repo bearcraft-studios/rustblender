@@ -25,6 +25,7 @@ overrides a slot, one that overrides it with no material (v503_graph_materials.b
 slots of legacy curves, metaballs and volumes, with the names Blender gives them, are in
 v503_graph_slots.json beside v503_graph_slots.blend (no picture: the Workbench engine draws what
 those evaluate to, which is not ported yet).
+With a last argument `curves`, only legacy curves and surfaces as meshes: v503_graph_curves.blend and its picture.
 """
 
 import json
@@ -474,8 +475,54 @@ def build_boneshape(out):
         json.dump(expected, f, indent=1)
 
 
+def curve_object(name, make, color, **settings):
+    """The curve or surface the operator `make` adds, with a material and the curve settings given."""
+    make()
+    ob = bpy.context.object
+    ob.name = ob.data.name = name
+    for key, value in settings.items():
+        setattr(ob.data, key, value)
+    ob.data.materials.append(material(name, color))
+    return ob
+
+
+def build_curves():
+    """Legacy curves and surfaces, which the graph evaluates to meshes (BKE_displist_make_curveTypes): a beveled
+    ring, a filled and extruded disc, a NURBS sphere, a curve shaped by a bevel and a taper object, and a curve of
+    lines alone (the Workbench engine draws nothing of it)."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.color = (0.05, 0.05, 0.05)
+    ops, srf = bpy.ops.curve, bpy.ops.surface
+    curve_object("Ring", lambda: ops.primitive_bezier_circle_add(radius=1.0, location=(-2.2, 0.0, 0.6)),
+                 (0.8, 0.2, 0.2), bevel_depth=0.2, bevel_resolution=3, resolution_u=8)
+    curve_object("Disc", lambda: ops.primitive_bezier_circle_add(radius=0.9, location=(0.3, -2.0, 0.5)),
+                 (0.2, 0.6, 0.3), dimensions="2D", fill_mode="BOTH", extrude=0.25)
+    curve_object("Sphere", lambda: srf.primitive_nurbs_surface_sphere_add(radius=0.8, location=(1.8, 1.2, 0.9)),
+                 (0.2, 0.4, 0.9), resolution_u=6, resolution_v=6)
+    profile = curve_object("Profile", lambda: ops.primitive_bezier_circle_add(radius=0.25, location=(0, 0, -5)),
+                           (0.5, 0.5, 0.5))
+    taper = curve_object("Taper", lambda: ops.primitive_bezier_curve_add(location=(0, 0, -6)), (0.5, 0.5, 0.5))
+    profile.hide_render = taper.hide_render = True
+    curve_object("Shaped", lambda: ops.primitive_bezier_curve_add(radius=1.4, location=(-0.6, 2.4, 0.7)),
+                 (0.9, 0.7, 0.1), bevel_mode="OBJECT", bevel_object=profile, taper_object=taper)
+    curve_object("Wire", lambda: ops.primitive_bezier_curve_add(radius=1.0, location=(2.6, -1.6, 0.4)),
+                 (0.9, 0.9, 0.9))
+    mesh_object("Floor", lambda: bpy.ops.mesh.primitive_plane_add(size=9.0), (0.0, 0.0, 0.0), (0.4, 0.4, 0.4))
+    finish_scene(scene)
+    return scene
+
+
 def main():
     out = sys.argv[sys.argv.index("--") + 1]
+    if sys.argv[-1] == "curves":
+        # Only the curves' file and picture (the rest stays as it is).
+        scene = build_curves()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_curves.blend"), compress=True)
+        render(scene, out, 1, "v503_graph_curves")
+        print("GRAPHPIC done")
+        return
     scene = build()
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_picture.blend"), compress=True)
     for frame in FRAMES:

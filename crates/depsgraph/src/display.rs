@@ -24,10 +24,10 @@ use crate::depsgraph::{Depsgraph, EvalMode};
 use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written};
 use crate::parts::Parts;
 use crate::query_iter::{DrawObject, ObjectIterSettings};
-use crate::rig::EvalPose;
+use crate::rig::{EvalCurveData, EvalPose};
 use blenkernel::attribute_storage::{AttrData, AttrValues, Attribute};
 use blenkernel::bmain::{IdData, IdRef, Main};
-use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_EMPTY, OB_MESH};
+use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_CURVES_LEGACY, OB_EMPTY, OB_FONT, OB_MESH, OB_SURF};
 use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
 use blenkernel::object::{Object as FileObject, material_count_eval, material_get_eval};
@@ -186,6 +186,27 @@ fn display_object(
         out.evaluated_attributes
             .entry(key)
             .or_insert_with(|| Arc::new(display_attributes(changed, evaluated.gpu_subdiv_color.as_ref())));
+        mesh = Some(key);
+    }
+    // A curve or surface is drawn as the mesh it evaluated to (the depsgraph's iterator gives a mesh object
+    // for the geometry set's mesh); its attributes are only positions and faces, its slots the curve's.
+    if matches!(i32::from(ob.r#type), OB_CURVES_LEGACY | OB_SURF | OB_FONT)
+        && let Some(curve) = data_eval.and_then(|d| d.as_any().downcast_ref::<EvalCurveData>())
+        && let Some(m) = &curve.mesh
+    {
+        let key = EVALUATED_MESH_KEYS | shown.id_node;
+        out.evaluated_meshes.entry(key).or_insert_with(|| {
+            let g = Geometry {
+                positions: &m.positions,
+                edges: &m.edges,
+                face_offsets: &m.face_offsets,
+                corner_verts: &m.corner_verts,
+                corner_edges: &m.corner_edges,
+                attributes: &m.attributes,
+            };
+            Arc::new(mesh_of_geometry(name.clone(), key, g))
+        });
+        out.evaluated_attributes.entry(key).or_insert_with(|| Arc::new(EvaluatedAttributes::default()));
         mesh = Some(key);
     }
     // A channel for each bone, in the order of the bones: the view holds none of its own until bones change.
