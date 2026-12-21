@@ -138,9 +138,10 @@ pub fn viewinv_axis(rv3d: &RegionView3D, axis: usize) -> Float3 {
     rv3d.viewinv.get(axis).map_or([0.0; 3], |c| [c[0], c[1], c[2]])
 }
 
-/// `ED_view3d_update_viewmat`'s view matrices outside camera views (`view3d_viewmatrix_set`):
-/// `viewmat` from the rotation, distance and offset, and `viewinv` its inverse. The drawing
-/// calls it before each frame.
+/// `ED_view3d_update_viewmat`'s matrices outside camera views (`view3d_viewmatrix_set`):
+/// `viewmat` from the rotation, distance and offset, `viewinv` its inverse, `persmat` and
+/// `persinv` with the `winmat` the caller set (`view3d_winmatrix_set`). The drawing calls it
+/// before each frame.
 pub fn update_viewmat(rv3d: &mut RegionView3D) {
     let q = rv3d.viewquat;
     let axes = [0usize, 1, 2].map(|k| {
@@ -163,12 +164,22 @@ pub fn update_viewmat(rv3d: &mut RegionView3D) {
             }
         }
     }
+    // Only a perspective view stands back from its centre.
+    let dist = if rv3d.persp == RV3D_PERSP { rv3d.dist } else { 0.0 };
     let r_ofs = mul_qt_v3(q, rv3d.ofs);
-    viewmat[3] = [r_ofs[0], r_ofs[1], r_ofs[2] - rv3d.dist, 1.0];
+    viewmat[3] = [r_ofs[0], r_ofs[1], r_ofs[2] - dist, 1.0];
     let z = axes[2];
-    viewinv[3] =
-        [-rv3d.ofs[0] + z[0] * rv3d.dist, -rv3d.ofs[1] + z[1] * rv3d.dist, -rv3d.ofs[2] + z[2] * rv3d.dist, 1.0];
+    viewinv[3] = [-rv3d.ofs[0] + z[0] * dist, -rv3d.ofs[1] + z[1] * dist, -rv3d.ofs[2] + z[2] * dist, 1.0];
     (rv3d.viewmat, rv3d.viewinv) = (viewmat, viewinv);
+    // `mul_m4_m4m4(persmat, winmat, viewmat)`, `invert_m4_m4(persinv, persmat)`.
+    let w = rv3d.winmat;
+    rv3d.persmat = viewmat.map(|col| {
+        [0usize, 1, 2, 3].map(|j| w.iter().zip(col).map(|(wk, c)| wk.get(j).copied().unwrap_or(0.0) * c).sum::<f32>())
+    });
+    if let Some(inv) = blenlib::eigen_inverse::invert_m4(&rv3d.persmat) {
+        rv3d.persinv = inv;
+    }
+    rv3d.is_persp = u8::from(rv3d.persp != RV3D_ORTHO);
 }
 
 /// `axis_angle_to_quat_single(q, 'Z', angle)`.
@@ -196,6 +207,8 @@ pub struct View3dRefs<'a> {
     /// `ARegion.winx`, `winy`.
     pub winx: i32,
     pub winy: i32,
+    /// `ARegion.winrct` in window pixels: `[xmin, xmax, ymin, ymax]`.
+    pub winrct: [i32; 4],
 }
 
 /// What the program keeps for these operators between calls.
@@ -276,7 +289,7 @@ fn smooth_view<C: View3dContext>(ctx: &mut C, sview: &SmoothParams) {
 }
 
 /// `view3d_orbit_calc_center` when "Orbit Around Selection" is on: the selection's middle.
-fn orbit_center<C: View3dContext>(ctx: &mut C) -> Option<Float3> {
+pub(crate) fn orbit_center<C: View3dContext>(ctx: &mut C) -> Option<Float3> {
     if ctx.userdef().uiflag & USER_ORBIT_SELECTION == 0 {
         return None;
     }
@@ -464,7 +477,7 @@ pub fn view_center_cursor_exec<C: View3dContext>(ctx: &mut C) -> bool {
 }
 
 /// `ED_view3d_dist_soft_min_get`.
-fn dist_soft_min(v: &View3dRefs<'_>, use_persp_range: bool) -> f32 {
+pub(crate) fn dist_soft_min(v: &View3dRefs<'_>, use_persp_range: bool) -> f32 {
     if use_persp_range { v.clip_start * 1.5 } else { v.grid * 0.001 }
 }
 
@@ -629,6 +642,7 @@ mod tests {
                 lock_camera: false,
                 winx: self.winx,
                 winy: self.winy,
+                winrct: [0, self.winx - 1, 0, self.winy - 1],
             })
         }
         fn userdef(&self) -> &UserDef {

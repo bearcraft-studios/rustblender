@@ -3,11 +3,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `view`: the program's window: a file's areas with their editors. The edges between areas can be
-//! dragged, regions scrolled, tabs and switches pressed. In a 3D view, as the original's defaults:
-//! middle mouse drag orbits (turntable), shift + middle mouse pans, the wheel zooms.
+//! dragged, regions scrolled, tabs and switches pressed. The 3D view is navigated by its key map's
+//! operators (middle mouse drag rotates, shift + middle mouse moves, the wheel zooms).
 
-use crate::program::{Painter, Program, RegionKey, STARTUP};
-use blenkernel::view3d::{RV3D_CAMOB, RV3D_PERSP, viewmatrix_from_rv3d};
+use crate::program::{Painter, Program, STARTUP};
 use blenloader::BlendFile;
 use draw::{Gpu, Renderer};
 use editors::screen::edit::screen_refresh;
@@ -28,45 +27,8 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 
-/// Quaternion product `a * b` (`mul_qt_qtqt`), `[w, x, y, z]`.
-fn mul_qt(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [
-        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
-        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-        a[0] * b[2] + a[2] * b[0] + a[3] * b[1] - a[1] * b[3],
-        a[0] * b[3] + a[3] * b[0] + a[1] * b[2] - a[2] * b[1],
-    ]
-}
-
-fn axis_angle_qt(axis: [f32; 3], angle: f32) -> [f32; 4] {
-    let (s, c) = (angle * 0.5).sin_cos();
-    [c, axis[0] * s, axis[1] * s, axis[2] * s]
-}
-
-/// `view3d_orbit`, turntable: around the world's Z, then around the view's X axis.
-fn orbit(v: &mut dna::RegionView3D, dx: f32, dy: f32) {
-    let s = 0.007;
-    let q = mul_qt(v.viewquat, axis_angle_qt([0.0, 0.0, 1.0], dx * s));
-    let conj = [q[0], -q[1], -q[2], -q[3]];
-    let x = mul_qt(mul_qt(conj, [0.0, 1.0, 0.0, 0.0]), q);
-    v.viewquat = mul_qt(q, axis_angle_qt([x[1], x[2], x[3]], dy * s));
-    if i64::from(v.persp) == RV3D_CAMOB {
-        v.persp = RV3D_PERSP as _;
-    }
-}
-
-fn pan(v: &mut dna::RegionView3D, dx: f32, dy: f32) {
-    let s = v.dist * 0.002;
-    let m = viewmatrix_from_rv3d(v.viewquat, v.dist, v.ofs, RV3D_PERSP).0;
-    let [right, up] = [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]]];
-    for ((o, r), u) in v.ofs.iter_mut().zip(right).zip(up) {
-        *o += r * dx * s + u * dy * s;
-    }
-}
-
 /// What the pointer is dragging.
 enum Drag {
-    View(RegionKey),
     /// With where it began.
     Edge(Box<AreaMove>, [i32; 2]),
     Region(Box<RegionScale>),
@@ -224,6 +186,8 @@ impl Viewer {
         });
         let size = (self.config.width, self.config.height);
         self.play();
+        let navigating = self.program.is_navigating();
+        self.painter.set_navigating(navigating);
         // Each picture of the window is put together anew: what was on the last but one isn't known.
         self.painter.draw(&mut self.program, &view, size, true);
         self.painter.gpu.queue.present(frame);
@@ -270,20 +234,10 @@ impl Viewer {
 
     /// The pointer moved to a place of the window.
     fn moved(&mut self, to: [i32; 2]) {
-        let by = [(to[0] - self.cursor[0]) as f32, (to[1] - self.cursor[1]) as f32];
         self.cursor = to;
         let p = &mut self.program;
         let win = p.win;
         match &mut self.drag {
-            Some(Drag::View(key)) => {
-                let key = *key;
-                let shift = self.mods.shift_key();
-                if let Some(v) = p.view(key) {
-                    if shift { pan(v, by[0], by[1]) } else { orbit(v, by[0], -by[1]) }
-                }
-                p.tag(key);
-                self.painter.set_navigating(true);
-            }
             Some(Drag::Edge(m, from)) => {
                 let delta = if m.axis == Axis::Vertical { to[0] - from[0] } else { to[1] - from[1] };
                 m.apply(&mut p.ctx, delta);
@@ -316,7 +270,7 @@ impl Viewer {
         let (at, p) = (self.cursor, &mut self.program);
         let win = p.win;
         match button {
-            MouseButton::Middle => self.drag = p.view_at(at).map(|(key, _)| Drag::View(key)),
+            MouseButton::Middle => return self.send(MIDDLEMOUSE, KM_PRESS, ""),
             MouseButton::Left if !p.popups.is_empty() => {
                 return self.send(LEFTMOUSE, KM_PRESS, "");
             }
@@ -349,10 +303,6 @@ impl Viewer {
     fn released(&mut self, button: MouseButton) {
         let p = &mut self.program;
         match self.drag.take() {
-            Some(Drag::View(key)) => {
-                self.painter.set_navigating(false);
-                p.tag(key);
-            }
             Some(Drag::Edge(m, _)) => m.finish(&mut p.ctx),
             Some(Drag::Region(r)) => r.finish(&mut p.ctx, self.cursor, 3),
             None => {
@@ -370,15 +320,8 @@ impl Viewer {
     }
 
     fn wheel(&mut self, steps: f32) {
-        let p = &mut self.program;
-        if let Some((key, v)) = p.view_at(self.cursor) {
-            v.dist = (v.dist * 1.2f32.powf(-steps)).max(1e-3);
-            p.tag(key);
-        } else if steps != 0.0 {
-            return self.send(if steps > 0.0 { WHEELUPMOUSE } else { WHEELDOWNMOUSE }, KM_PRESS, "");
-        }
-        if self.program.is_tagged() {
-            self.window.request_redraw();
+        if steps != 0.0 {
+            self.send(if steps > 0.0 { WHEELUPMOUSE } else { WHEELDOWNMOUSE }, KM_PRESS, "");
         }
     }
 }

@@ -617,5 +617,6 @@ pub fn operator_types() -> OperatorTypes<Program> {
     });
     play.props = PLAY_PROPS;
     ots.append(play);
+    super::navigate::register(&mut ots);
     ots
 }

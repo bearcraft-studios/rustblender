@@ -7,6 +7,7 @@
 //! makes pictures (`ui`) and for the real window (`view`).
 
 mod handlers;
+mod navigate;
 mod popups;
 
 use crate::scene_view::frame_settings;
@@ -120,6 +121,10 @@ pub struct Program {
     not_ported: Vec<String>,
     /// `screen.animation_play` toggled it: the window plays the timeline.
     pub animation_play: bool,
+    /// The 3D cursor until the scene's is read (`Scene.cursor.location`).
+    cursor: [f32; 3],
+    /// What the 3D view's navigation keeps between calls.
+    nav: editors::space_view3d::view3d_navigate::NavState,
 }
 
 /// What draws a program's window.
@@ -393,6 +398,8 @@ impl Program {
             window_handlers,
             not_ported: Vec::new(),
             animation_play: false,
+            cursor: [0.0; 3],
+            nav: Default::default(),
         })
     }
 
@@ -900,19 +907,6 @@ impl Program {
     pub fn tag(&mut self, key: RegionKey) {
         self.redraw_region(key, true);
     }
-
-    /// The 3D view at a place, to look around in.
-    pub fn view_at(&mut self, xy: [i32; 2]) -> Option<(RegionKey, &mut dna::RegionView3D)> {
-        let (key, _) = self.region_at(xy)?;
-        Some((key, self.view(key)?))
-    }
-
-    pub fn view(&mut self, (area, region): RegionKey) -> Option<&mut dna::RegionView3D> {
-        match &mut self.ctx.region_mut(self.win, area, region)?.data {
-            RegionData::View3D(v) => Some(v),
-            _ => None,
-        }
-    }
 }
 
 impl Painter {
@@ -938,6 +932,7 @@ impl Painter {
     /// drawn.
     pub fn draw(&mut self, p: &mut Program, view: &wgpu::TextureView, size: (u32, u32), all: bool) -> usize {
         p.layout_time = Duration::ZERO;
+        p.update_view_matrices();
         let paint = window_paint(&p.ctx, p.win);
         let mut places: Vec<Placed<PictureKey>> = paint.regions.iter().map(placed).collect();
         // Where a popup closed, what is under it shows again.

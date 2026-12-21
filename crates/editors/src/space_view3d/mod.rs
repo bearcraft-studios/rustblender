@@ -5,3 +5,4 @@
 //! The 3D view's editor code, after `source/blender/editors/space_view3d`.
 
 pub mod view3d_navigate;
+pub mod view3d_navigate_modal;
