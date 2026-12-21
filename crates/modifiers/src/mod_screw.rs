@@ -17,11 +17,11 @@ use crate::mesh_merge_verts::mesh_merge_verts;
 use crate::modifier::ModifierEvalContext;
 use blenkernel::attribute_storage::{AttrDomain, AttrValues};
 use blenlib::Float3;
-use blenlib::math_geom::{Plane, plane_from_point_normal_v3, plane_point_side_v3};
+use blenlib::math_geom::{Plane, closest_to_line_v3, plane_from_point_normal_v3, plane_point_side_v3};
 use blenlib::math_matrix::Float4x4;
 use blenlib::math_rotation::{axis_angle_normalized_to_mat3, axis_angle_single_to_mat3};
 use blenlib::math_vector::{
-    add_v3, dot_v3, len_squared_v3, len_squared_v3v3, len_v3, madd_v3_fl, normalize_v3, project_v3_normalized, sub_v3,
+    add_v3, len_squared_v3, len_squared_v3v3, len_v3, madd_v3_fl, normalize_v3, project_v3_normalized, sub_v3,
 };
 use bmesh::array::Array;
 use bmesh::bmesh_mesh_convert::MeshData;
@@ -227,7 +227,6 @@ fn order_edges_by_loops(
         }
         let (mut v_best, mut ed_loop_closed) = (SV_UNUSED, 0usize);
         let mut fl = -1.0f32;
-        // The original has it uninitialized.
         let mut ed_loop_flip = false;
 
         for j in 0..2 {
@@ -257,7 +256,8 @@ fn order_edges_by_loops(
         if vc_tot_linked <= 1 {
             continue;
         }
-        let vc_tmp = vert_connect[v_best as usize];
+        // No best vertex when the distances are NaN: the original reads outside its array then.
+        let Some(&vc_tmp) = vert_connect.at(v_best as usize) else { continue };
         let co_of = |v: u32| vert_connect[v as usize].co;
 
         if sv_is_valid(vc_tmp.v[0]) && sv_is_valid(vc_tmp.v[1]) {
@@ -391,9 +391,8 @@ pub fn modify_mesh(ltmd: &ScrewModifierData, ctx: &ModifierEvalContext<'_>, mesh
             // Find the offset along this axis relative to this object's matrix.
             let totlen = len_v3(mtx_tx.location());
             screw_ofs = if totlen != 0.0 {
-                // `closest_to_line_v3(cp, mtx_tx[3], zero, axis_vec)` without its guard for a zero line.
-                let h = mtx_tx.location();
-                dot_v3(axis_vec, h) / dot_v3(axis_vec, axis_vec)
+                // A zero axis (the axis object scaled to nothing along it) gives 0 here, not 0 / 0.
+                closest_to_line_v3(mtx_tx.location(), [0.0; 3], axis_vec).1
             } else {
                 0.0
             };
@@ -431,6 +430,14 @@ pub fn modify_mesh(ltmd: &ScrewModifierData, ctx: &ModifierEvalContext<'_>, mesh
     // The count of vertices and edges the original gets from the sizes.
     let max_verts = totvert * step_tot;
     let max_polys = if close { totedge * step_tot } else { totedge * (step_tot - 1) };
+    // The original counts in `uint` and makes a mesh of `int` sizes: past `INT_MAX` elements its counts wrap and it
+    // writes outside what it allocated. Here the modifier says so and leaves the mesh as it is.
+    let max_edges = totvert * (step_tot - usize::from(!close)) + totedge * step_tot;
+    let fits = |n: usize| i32::try_from(n).is_ok();
+    if !(fits(max_verts) && fits(max_edges) && max_polys.checked_mul(4).is_some_and(fits)) {
+        ctx.set_error("the screw would make more elements than a mesh can hold");
+        return mesh;
+    }
 
     if ltmd.flag & MOD_SCREW_UV_STRETCH_U == 0 {
         uv_u_scale = (uv_u_scale / ltmd.iter as f32) * (angle / (PI * 2.0));
@@ -718,4 +725,51 @@ pub fn modify_mesh(ltmd: &ScrewModifierData, ctx: &ModifierEvalContext<'_>, mesh
 /// An index as the arrays of a mesh hold it.
 fn idx(i: usize) -> i32 {
     i32::try_from(i).unwrap_or(i32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dna_modifier_types::DnaDefault;
+    use crate::modifier::Object;
+    use std::collections::HashMap;
+
+    fn edge() -> MeshData {
+        MeshData { positions: vec![[1.0, 0.0, 0.0], [1.0, 0.0, 1.0]], edges: vec![[0, 1]], ..MeshData::default() }
+    }
+
+    /// An axis object scaled to nothing along the axis: `closest_to_ray_v3` answers 0 for the zero axis, so the
+    /// offset is 0 and no position is NaN.
+    #[test]
+    fn object_offset_on_a_zero_axis() {
+        let own = Object::default();
+        let axis = Object {
+            object_to_world: Float4x4::from_scale([1.0, 1.0, 0.0]).with_location([1.0, 2.0, 3.0]),
+            ..Object::default()
+        };
+        let objects = HashMap::from([(dna::Ptr(8), axis)]);
+        let ctx = ModifierEvalContext::new(&own, &objects);
+        let mut md = ScrewModifierData::new();
+        md.ob_axis = dna::Ptr(8);
+        md.flag |= MOD_SCREW_OBJECT_OFFSET;
+        let result = modify_mesh(&md, &ctx, edge());
+        assert_eq!(result.positions.len(), 2 * 16);
+        assert!(result.positions.iter().flatten().all(|x| x.is_finite()), "{:?}", &result.positions[..4]);
+    }
+
+    /// More elements than a mesh's `int` counts hold: the mesh stays as it is, with a message.
+    #[test]
+    fn too_many_steps() {
+        let own = Object::default();
+        let objects = HashMap::new();
+        let ctx = ModifierEvalContext::new(&own, &objects);
+        let mut md = ScrewModifierData::new();
+        md.steps = 1 << 31;
+        let result = modify_mesh(&md, &ctx, edge());
+        assert_eq!(result.positions.len(), 2);
+        assert!(ctx.error().is_some());
+        md.steps = 1 << 20;
+        let result = modify_mesh(&md, &ctx, edge());
+        assert_eq!(result.positions.len(), 2 << 20);
+    }
 }

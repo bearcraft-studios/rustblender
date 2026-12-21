@@ -36,6 +36,8 @@ pub struct Object {
     pub materials: Vec<Option<u32>>,
     /// The armature and its pose, for objects that are one.
     pub armature: Option<Arc<PosedArmature>>,
+    /// `ob->type == OB_CAMERA`.
+    pub is_camera: bool,
 }
 
 /// An armature with the pose it is in (`Object::data` and `Object::pose`).
@@ -58,6 +60,7 @@ impl Default for Object {
             mesh: None,
             materials: Vec::new(),
             armature: None,
+            is_camera: false,
         }
     }
 }
@@ -104,6 +107,12 @@ impl<'a> ModifierEvalContext<'a> {
     /// `BKE_modifier_set_error`: what the user reads at the modifier that runs.
     pub fn set_error(&self, message: &'static str) {
         self.error.set(Some(message));
+    }
+
+    /// The message [`Self::set_error`] left, if any.
+    #[must_use]
+    pub fn error(&self) -> Option<&'static str> {
+        self.error.get()
     }
 }
 

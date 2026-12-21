@@ -391,7 +391,15 @@ fn target(cx: &EvalContext<'_>, ob: Ptr, with_mesh: bool) -> Option<modifiers::O
     let armature = EvalPose::of(e.object.data_eval.as_ref())
         .map(|p| Arc::new(modifiers::PosedArmature { armature: p.pose.armature.clone(), pose: p.pose.view() }));
     let materials = object_materials(cx, &e.data, d, &data);
-    Some(modifiers::Object { object_to_world: e.object.object_to_world, totcol: d.totcol, mesh, materials, armature })
+    let is_camera = i32::from(d.r#type) == blenkernel::dna_enums::OB_CAMERA;
+    Some(modifiers::Object {
+        object_to_world: e.object.object_to_world,
+        totcol: d.totcol,
+        mesh,
+        materials,
+        armature,
+        is_camera,
+    })
 }
 
 /// The shape keys of a mesh as the graph has them now.
@@ -475,6 +483,7 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
             mesh: None,
             materials,
             armature: None,
+            is_camera: i32::from(d.r#type) == blenkernel::dna_enums::OB_CAMERA,
         };
         let collections = boolean_collections(cx, &stack);
         let mut objects: HashMap<Ptr, modifiers::Object> = HashMap::new();

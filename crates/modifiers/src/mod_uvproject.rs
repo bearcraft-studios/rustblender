@@ -5,7 +5,7 @@
 //
 // Ported from source/blender/modifiers/intern/MOD_uvproject.cc (v5.3.1). Not ported: projectors that are cameras
 // (the modifiers' `Object` has no camera data yet: `BKE_camera_params_*` for perspective and orthographic ones,
-// `BKE_uvproject_camera_info` for panoramic ones; such a projector is used as if it were an empty), the panel,
+// `BKE_uvproject_camera_info` for panoramic ones; the modifier then answers "not ported" and leaves the mesh), the panel,
 // `update_depsgraph` and `foreach_ID_link` (the dependency graph builds those, `depsgraph/src/mesh_data_update.rs`).
 
 //! Sets the UV map of a mesh by projecting it from other objects.
@@ -29,6 +29,23 @@ struct Projector {
     normal: Float3,
 }
 
+/// Whether `name` is taken on `mesh`, and if so whether by a corner attribute of float2. Beside the attributes the
+/// mesh keeps, its accessor also answers for the topology it keeps as attributes (`position` and so on, here fields
+/// of [`MeshData`]) and for its vertex groups (point attributes of floats).
+fn lookup_meta_data(mesh: &MeshData, name: &str) -> Option<bool> {
+    if let Some(attr) = mesh.attributes.lookup(name) {
+        return Some(attr.domain == AttrDomain::Corner && matches!(attr.data.values(), AttrValues::Float2(_)));
+    }
+    let builtin = matches!(name, "position" | ".edge_verts" | ".corner_vert" | ".corner_edge");
+    (builtin || mesh.vertex_group_names.iter().any(|g| g == name)).then_some(false)
+}
+
+/// `BKE_attribute_calc_unique_name` for a mesh: `name`, or `name.001` and so on, past attributes and vertex groups.
+fn calc_unique_name(mesh: &MeshData, name: &str) -> String {
+    let name = if name.is_empty() { "Attribute" } else { name };
+    blenlib::string_utils::uniquename(name, '.', |n| lookup_meta_data(mesh, n).is_some())
+}
+
 /// `get_uv_attribute`: the name of the UV map to write, added if there is none. `None` where the original has no
 /// attribute to write.
 fn get_uv_attribute(mesh: &mut MeshData, md_name: &str) -> Option<String> {
@@ -39,15 +56,11 @@ fn get_uv_attribute(mesh: &mut MeshData, md_name: &str) -> Option<String> {
         md_name.to_owned()
     };
     // `lookup_or_add_for_write_span<float2>`: what is there has to be a corner attribute of float2.
-    if let Some(attr) = mesh.attributes.lookup(&name) {
-        let right = attr.domain == AttrDomain::Corner && matches!(attr.data.values(), AttrValues::Float2(_));
-        if right {
-            return Some(name);
-        }
-        if md_name.is_empty() {
-            return None;
-        }
-        name = mesh.attributes.unique_name(md_name);
+    match lookup_meta_data(mesh, &name) {
+        Some(true) => return Some(name),
+        Some(false) if md_name.is_empty() => return None,
+        Some(false) => name = calc_unique_name(mesh, md_name),
+        None => {}
     }
     let zeros = vec![[0.0f32; 2]; mesh.corner_verts.len()];
     let data = AttrData::Array(AttrValues::Float2(Cow::Owned(zeros)));
@@ -62,6 +75,10 @@ fn uvproject_modifier_do(umd: &UVProjectModifierData, ctx: &ModifierEvalContext<
     let objects: Vec<_> = umd.projectors.iter().take(count).filter_map(|&p| ctx.object_at(p)).collect();
     let projectors_num = objects.len();
     if projectors_num == 0 {
+        return mesh;
+    }
+    if objects.iter().any(|ob| ob.is_camera) {
+        ctx.set_error("not ported: cameras as projectors of the UV Project modifier");
         return mesh;
     }
 
@@ -145,4 +162,27 @@ fn uvproject_modifier_do(umd: &UVProjectModifierData, ctx: &ModifierEvalContext<
 #[must_use]
 pub fn modify_mesh(umd: &UVProjectModifierData, ctx: &ModifierEvalContext<'_>, mesh: MeshData) -> MeshData {
     uvproject_modifier_do(umd, ctx, mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name taken by a vertex group or by the positions is no UV map to write: the original adds `name.001`.
+    #[test]
+    fn uv_layer_named_like_a_vertex_group_or_the_positions() {
+        let mut mesh = MeshData {
+            positions: vec![[0.0; 3]; 3],
+            face_offsets: vec![0, 3],
+            corner_verts: vec![0, 1, 2],
+            vertex_group_names: vec!["Group".to_owned()],
+            ..MeshData::default()
+        };
+        assert_eq!(get_uv_attribute(&mut mesh, "Group").as_deref(), Some("Group.001"));
+        assert_eq!(get_uv_attribute(&mut mesh, "position").as_deref(), Some("position.001"));
+        assert_eq!(get_uv_attribute(&mut mesh, "Group").as_deref(), Some("Group.002"));
+        assert_eq!(get_uv_attribute(&mut mesh, "Group.001").as_deref(), Some("Group.001"));
+        mesh.active_uv_map = Some("Group".to_owned());
+        assert_eq!(get_uv_attribute(&mut mesh, ""), None);
+    }
 }
