@@ -7,3 +7,4 @@
 pub mod view3d_navigate;
 pub mod view3d_navigate_modal;
 pub mod view3d_navigate_smoothview;
+pub mod view3d_navigate_view_all;

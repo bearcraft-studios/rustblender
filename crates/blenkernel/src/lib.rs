@@ -58,6 +58,7 @@ pub mod mesh_tessellate;
 pub mod mesh_validate;
 pub mod nla;
 pub mod object;
+pub mod object_bounds;
 pub mod object_eval;
 pub mod object_runtime;
 pub mod object_update;

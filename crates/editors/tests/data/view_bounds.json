@@ -1,0 +1,933 @@
+{
+"picture": {
+"clip": [
+0.009999999776482582,
+1000.0
+],
+"lens": 50.0,
+"objects": {
+"Arrayed": {
+"bound_box": [
+[
+-0.25,
+-0.25,
+-0.25
+],
+[
+1.55,
+0.25,
+0.25
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+-1.2
+],
+[
+0.0,
+1.0,
+0.0,
+-1.5
+],
+[
+0.0,
+0.0,
+1.0,
+0.25
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 2.887316,
+"view_location": [
+-0.55,
+-1.5,
+0.25
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Ball": {
+"bound_box": [
+[
+-0.209233,
+-0.22,
+-0.22
+],
+[
+0.209233,
+0.22,
+0.22
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+2.6
+],
+[
+0.0,
+1.0,
+0.0,
+1.2
+],
+[
+0.0,
+0.0,
+1.0,
+0.4
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 0.705789,
+"view_location": [
+2.6,
+1.2,
+0.4
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Camera": {
+"bound_box": null,
+"matrix_world": [
+[
+0.707107,
+-0.353553,
+0.612372,
+7.5
+],
+[
+0.707107,
+0.353553,
+-0.612372,
+-7.5
+],
+[
+0.0,
+0.866025,
+0.5,
+6.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "CAMERA",
+"view_selected": {
+"view_distance": 3.208129,
+"view_location": [
+7.5,
+-7.5,
+6.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Floor": {
+"bound_box": [
+[
+-4.5,
+-4.5,
+0.0
+],
+[
+4.5,
+4.5,
+0.0
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+0.0
+],
+[
+0.0,
+1.0,
+0.0,
+0.0
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": true,
+"type": "MESH",
+"view_selected": {
+"view_distance": 14.436582,
+"view_location": [
+0.0,
+0.0,
+0.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Instance0": {
+"bound_box": null,
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+2.2
+],
+[
+0.0,
+1.0,
+0.0,
+-1.4
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "EMPTY",
+"view_selected": {
+"view_distance": 1.283252,
+"view_location": [
+2.2,
+-1.4,
+0.4
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Instance1": {
+"bound_box": null,
+"matrix_world": [
+[
+0.825336,
+-0.564642,
+0.0,
+3.4
+],
+[
+0.564642,
+0.825336,
+0.0,
+-0.6
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "EMPTY",
+"view_selected": {
+"view_distance": 1.56073,
+"view_location": [
+3.4,
+-0.6,
+0.4
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Instancer": {
+"bound_box": [
+[
+-0.7,
+-0.7,
+0.0
+],
+[
+0.7,
+0.7,
+0.0
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+2.6
+],
+[
+0.0,
+1.0,
+0.0,
+1.2
+],
+[
+0.0,
+0.0,
+1.0,
+0.4
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 2.951479,
+"view_location": [
+2.6,
+1.2,
+0.4
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Mover": {
+"bound_box": [
+[
+-0.3,
+-0.3,
+-0.3
+],
+[
+0.3,
+0.3,
+0.3
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+-2.0
+],
+[
+0.0,
+1.0,
+0.0,
+2.0
+],
+[
+0.0,
+0.0,
+1.0,
+0.3
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 0.962439,
+"view_location": [
+-2.0,
+2.0,
+0.3
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"OnBone": {
+"bound_box": [
+[
+-0.2,
+-0.2,
+-0.2
+],
+[
+0.2,
+0.2,
+0.2
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+0.8
+],
+[
+0.0,
+0.0,
+-1.0,
+-0.4
+],
+[
+0.0,
+1.0,
+0.0,
+2.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 0.641626,
+"view_location": [
+0.8,
+-0.4,
+2.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Rig": {
+"bound_box": [
+[
+0.0,
+0.0,
+0.0
+],
+[
+0.0,
+0.0,
+1.8
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+0.8
+],
+[
+0.0,
+1.0,
+0.0,
+-0.4
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "ARMATURE",
+"view_selected": {
+"view_distance": 2.887316,
+"view_location": [
+0.8,
+-0.4,
+0.9
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Subsurf": {
+"bound_box": [
+[
+-0.6,
+-0.6,
+-0.6
+],
+[
+0.6,
+0.6,
+0.6
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+-3.0
+],
+[
+0.0,
+1.0,
+0.0,
+0.0
+],
+[
+0.0,
+0.0,
+1.0,
+0.6
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 1.924878,
+"view_location": [
+-3.0,
+0.0,
+0.6
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Waved": {
+"bound_box": [
+[
+-1.2,
+-1.2,
+-0.08
+],
+[
+1.2,
+1.2,
+0.228922
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+0.0
+],
+[
+0.0,
+1.0,
+0.0,
+2.2
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "MESH",
+"view_selected": {
+"view_distance": 3.849755,
+"view_location": [
+0.0,
+2.2,
+0.074461
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+}
+},
+"region": [
+1574,
+954
+],
+"start": {
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_all": {
+"view_distance": 20.85284,
+"view_location": [
+2.0,
+-2.0,
+3.46
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_selected": {
+"view_distance": 14.436582,
+"view_location": [
+0.0,
+0.0,
+0.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+}
+},
+"startup": {
+"clip": [
+0.009999999776482582,
+1000.0
+],
+"lens": 50.0,
+"objects": {
+"Camera": {
+"bound_box": null,
+"matrix_world": [
+[
+0.685921,
+-0.324013,
+0.651558,
+7.358891
+],
+[
+0.727676,
+0.305421,
+-0.61417,
+-6.925791
+],
+[
+0.0,
+0.895396,
+0.445271,
+4.958309
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "CAMERA",
+"view_selected": {
+"view_distance": 3.208129,
+"view_location": [
+7.358891,
+-6.925791,
+4.958309
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Cube": {
+"bound_box": [
+[
+-1.0,
+-1.0,
+-1.0
+],
+[
+1.0,
+1.0,
+1.0
+]
+],
+"matrix_world": [
+[
+1.0,
+0.0,
+0.0,
+0.0
+],
+[
+0.0,
+1.0,
+0.0,
+0.0
+],
+[
+0.0,
+0.0,
+1.0,
+0.0
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": true,
+"type": "MESH",
+"view_selected": {
+"view_distance": 3.208129,
+"view_location": [
+0.0,
+0.0,
+0.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+},
+"Light": {
+"bound_box": null,
+"matrix_world": [
+[
+-0.290865,
+-0.771101,
+0.566393,
+4.076245
+],
+[
+0.955171,
+-0.199883,
+0.218391,
+1.005454
+],
+[
+-0.055189,
+0.604525,
+0.794672,
+5.903862
+],
+[
+0.0,
+0.0,
+0.0,
+1.0
+]
+],
+"selected": false,
+"type": "LIGHT",
+"view_selected": {
+"view_distance": 3.208129,
+"view_location": [
+4.076245,
+1.005454,
+5.903862
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"visible": true
+}
+},
+"region": [
+1574,
+954
+],
+"start": {
+"view_distance": 18.388048,
+"view_location": [
+-0.020693,
+-0.046025,
+0.000669
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_all": {
+"view_distance": 15.930359,
+"view_location": [
+3.679446,
+-2.960168,
+2.951931
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+},
+"view_selected": {
+"view_distance": 3.208129,
+"view_location": [
+0.0,
+0.0,
+0.0
+],
+"view_perspective": "PERSP",
+"view_rotation": [
+0.712376,
+0.441062,
+0.287358,
+0.464123
+]
+}
+}
+}

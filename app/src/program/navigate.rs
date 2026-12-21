@@ -9,14 +9,14 @@
 //! editors/space_view3d/view3d_navigate_*.cc and view3d_edit.cc (v5.3.1).
 //!
 //! Waiting for other parts, logged "not ported: <name>": the scene's 3D cursor (the cursor is
-//! kept here, at the origin when a file opens), the objects' bounds (`BKE_object_minmax`) and the
-//! active object's rotation.
+//! kept here, at the origin when a file opens) and the active object's rotation.
 
 use super::Program;
 use blenlib::Float3;
 use editors::space_view3d::view3d_navigate::{self as nav, NavState, View3dContext, View3dRefs, lock_flags};
 use editors::space_view3d::view3d_navigate_modal::{NavType, ViewOpsData, navigate_invoke, navigate_modal, poll_lock};
 use editors::space_view3d::view3d_navigate_smoothview::smoothview_invoke;
+use editors::space_view3d::view3d_navigate_view_all as view_all;
 use windowmanager::event::Event;
 use windowmanager::event_types::EventType;
 use windowmanager::handlers::{self as wmh, HandlerContext};
@@ -31,7 +31,7 @@ use windowmanager::timer::TimerId;
 const USER_REDUCE_MOTION: u32 = 1 << 1;
 
 /// `V3D_LOCK_CAMERA` of `View3D.flag2`.
-const V3D_LOCK_CAMERA: i64 = 1 << 1;
+const V3D_LOCK_CAMERA: i64 = 1 << 5;
 
 impl View3dContext for Program {
     fn view3d(&mut self) -> Option<View3dRefs<'_>> {
@@ -71,13 +71,11 @@ impl View3dContext for Program {
     }
 
     fn minmax_visible(&mut self) -> Option<(Float3, Float3)> {
-        HandlerContext::not_ported(self, "BKE_object_minmax");
-        None
+        self.view_bounds(|s, missing| view_all::calc_minmax_visible(s, false, true, missing))
     }
 
     fn minmax_selected(&mut self) -> Option<(Float3, Float3)> {
-        HandlerContext::not_ported(self, "BKE_object_minmax");
-        None
+        self.view_bounds(|s, missing| view_all::calc_minmax_selected(s, false, true, missing).map(|(b, _)| b))
     }
 
     fn active_rotation(&mut self) -> Option<[[f32; 3]; 3]> {
@@ -114,6 +112,30 @@ impl View3dContext for Program {
 
     fn time_now(&self) -> f64 {
         self.clock.elapsed().as_secs_f64()
+    }
+}
+
+impl Program {
+    /// The bounds View All and View Selected frame in the 3D view of the event's region, from the
+    /// evaluated scene; what they leave out is logged.
+    fn view_bounds(
+        &mut self,
+        calc: impl FnOnce(&view_all::ViewScene<'_>, &mut Vec<String>) -> Option<(Float3, Float3)>,
+    ) -> Option<(Float3, Float3)> {
+        let (area, region) = (self.ctx.area?, self.ctx.region?);
+        let mut missing = Vec::new();
+        let bounds = {
+            let evaluated = self.evaluated.as_ref()?;
+            let a = self.ctx.area(self.win, area)?;
+            let Some(SpaceData::View3D(v3d)) = a.spacedata.first().map(|s| &s.data) else { return None };
+            let RegionData::View3D(rv3d) = &a.regionbase.get(region)?.data else { return None };
+            let s = view_all::ViewScene { graph: &evaluated.graph, main: &evaluated.main, v3d, rv3d };
+            calc(&s, &mut missing)
+        };
+        for what in missing {
+            HandlerContext::not_ported(self, &what);
+        }
+        bounds
     }
 }
 

@@ -29,6 +29,7 @@ mod geometry;
 mod idprop;
 pub mod mesh_data_update;
 pub mod node;
+pub mod object_bounds;
 pub mod object_dupli;
 pub mod parts;
 pub mod query;

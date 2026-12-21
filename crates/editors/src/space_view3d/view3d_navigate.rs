@@ -497,7 +497,13 @@ fn radius_to_dist(v: &View3dRefs<'_>, persp: u8, radius: f32) -> f32 {
 }
 
 /// `view3d_from_minmax`.
-fn from_minmax<C: View3dContext>(ctx: &mut C, min: Float3, max: Float3, mut do_zoom: bool, smooth_viewtx: i32) {
+pub(crate) fn from_minmax<C: View3dContext>(
+    ctx: &mut C,
+    min: Float3,
+    max: Float3,
+    mut do_zoom: bool,
+    smooth_viewtx: i32,
+) {
     smooth_view_force_finish(ctx);
     let Some(v) = ctx.view3d() else { return };
     let size = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]);
@@ -611,15 +617,15 @@ pub fn view_dolly_exec<C: View3dContext>(ctx: &mut C, delta: i32, use_cursor_ini
 
 #[cfg(test)]
 #[allow(clippy::panic, clippy::indexing_slicing, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use dna::DnaDefault;
 
-    /// The start-up file's 3D view as the referee gives it, with its objects' bounds where the
-    /// operators need them (`BKE_object_minmax` isn't ported: those calls are counted apart).
-    struct Ctx {
-        rv3d: RegionView3D,
-        user: UserDef,
+    /// A 3D view as the referee gives it, with the bounds of what it shows and of what is
+    /// selected where a test gave them (else those calls are counted apart).
+    pub(crate) struct Ctx {
+        pub(crate) rv3d: RegionView3D,
+        pub(crate) user: UserDef,
         nav: NavState,
         winx: i32,
         winy: i32,
@@ -629,6 +635,29 @@ mod tests {
         smooth_timer: Option<TimerId>,
         timers: windowmanager::timer::Timers,
         now: f64,
+        visible: Option<Option<(Float3, Float3)>>,
+        selected: Option<Option<(Float3, Float3)>>,
+    }
+
+    impl Ctx {
+        /// A view of `winx` by `winy` with a lens, nothing animated, no bounds given.
+        pub(crate) fn for_view(rv3d: RegionView3D, winx: i32, winy: i32, lens: f32) -> Ctx {
+            Ctx {
+                rv3d,
+                user: UserDef::dna_default(),
+                nav: NavState::default(),
+                winx,
+                winy,
+                lens,
+                missing: Vec::new(),
+                sms: None,
+                smooth_timer: None,
+                timers: Default::default(),
+                now: 0.0,
+                visible: None,
+                selected: None,
+            }
+        }
     }
 
     impl View3dContext for Ctx {
@@ -656,12 +685,16 @@ mod tests {
         }
         fn cursor_reset(&mut self) {}
         fn minmax_visible(&mut self) -> Option<(Float3, Float3)> {
-            self.missing.push("BKE_object_minmax".into());
-            None
+            self.visible.unwrap_or_else(|| {
+                self.missing.push("bounds of what is shown".into());
+                None
+            })
         }
         fn minmax_selected(&mut self) -> Option<(Float3, Float3)> {
-            self.missing.push("BKE_object_minmax".into());
-            None
+            self.selected.unwrap_or_else(|| {
+                self.missing.push("bounds of what is selected".into());
+                None
+            })
         }
         fn active_rotation(&mut self) -> Option<[[f32; 3]; 3]> {
             // The start-up cube isn't rotated.
@@ -693,7 +726,7 @@ mod tests {
 
     type Call = dyn Fn(&mut Ctx) -> bool;
 
-    fn f3(v: &serde_json::Value) -> Vec<f32> {
+    pub(crate) fn f3(v: &serde_json::Value) -> Vec<f32> {
         v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap() as f32).collect()
     }
 
@@ -720,19 +753,12 @@ mod tests {
             rv3d.viewinv[k] = [row[0], row[1], row[2], 0.0];
         }
         let region = f3(&views["region"]);
-        let mut ctx = Ctx {
-            rv3d,
-            user: UserDef::dna_default(),
-            nav: NavState::default(),
-            winx: region[0] as i32,
-            winy: region[1] as i32,
-            lens: views["lens"].as_f64().unwrap() as f32,
-            missing: Vec::new(),
-            sms: None,
-            smooth_timer: None,
-            timers: Default::default(),
-            now: 0.0,
-        };
+        let lens = views["lens"].as_f64().unwrap() as f32;
+        let mut ctx = Ctx::for_view(rv3d, region[0] as i32, region[1] as i32, lens);
+        // The start-up file's bounds, as View All and View Selected find them.
+        let (visible, selected) = super::super::view3d_navigate_view_all::tests::startup_bounds();
+        ctx.visible = Some(visible);
+        ctx.selected = Some(selected);
         // The referee turns smooth view off.
         ctx.user.smooth_viewtx = 0;
         let calls: &[(&str, &Call)] = &[
@@ -817,19 +843,7 @@ mod tests {
         rv3d.dist = 10.0;
         rv3d.persp = RV3D_PERSP;
         rv3d.is_persp = 1;
-        let mut ctx = Ctx {
-            rv3d,
-            user: UserDef::dna_default(),
-            nav: NavState::default(),
-            winx: 400,
-            winy: 300,
-            lens: 50.0,
-            missing: Vec::new(),
-            sms: None,
-            smooth_timer: None,
-            timers: Default::default(),
-            now: 0.0,
-        };
+        let mut ctx = Ctx::for_view(rv3d, 400, 300, 50.0);
         ctx.user.uiflag &= !(USER_AUTOPERSP | USER_ORBIT_SELECTION);
         let start = ctx.rv3d.viewquat;
         assert!(view_axis_exec(&mut ctx, RV3D_VIEW_FRONT, false, false, 200));
