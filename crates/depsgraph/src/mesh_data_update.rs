@@ -33,6 +33,82 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The name the drawn colour attribute's linear values go through the subdivision under (a name with a
+/// dot, which no file's attribute has).
+const GPU_SUBDIV_COLOR: &str = ".gpu_subdiv_color";
+
+/// `BKE_subsurf_modifier_can_do_gpu_subdiv`: no split normals (`BKE_subsurf_modifier_has_split_normals`).
+/// **Seam:** the user's preference (`USER_GPU_FLAG_SUBDIVISION_EVALUATION`, on by default) and
+/// `is_subdivision_evaluation_possible_on_gpu` are taken as true: the 3D view always has a GPU.
+fn can_do_gpu_subdiv(smd: &dna::SubsurfModifierData, mesh: &MeshData) -> bool {
+    use blenkernel::mesh_normals::{NormalsDomain, normals_domain};
+    // `BKE_subsurf_modifier_use_custom_loop_normals`.
+    let custom_loop_normals = smd.flags & types::eSubsurfModifierFlag_UseCustomNormals != 0
+        && mesh.attributes.lookup("custom_normal").is_some_and(|a| {
+            a.domain == AttrDomain::Corner
+                && matches!(
+                    &a.data,
+                    AttrData::Array(AttrValues::Int16_2D(_)) | AttrData::Single(AttrValues::Int16_2D(_))
+                )
+        });
+    !custom_loop_normals && normals_domain(&mesh.as_mesh()) != NormalsDomain::Corner
+}
+
+/// `AttributeConverter<ColorGeometry4b>::convert`: an 8-bit sRGB colour in linear space, as 16 bits a
+/// channel (alpha stays as it is).
+fn color_byte_to_u16(c: [u8; 4]) -> [u16; 4] {
+    // `unit_float_to_ushort_clamp`.
+    let to_u16 = |v: f32| {
+        if v <= 0.0 {
+            0
+        } else if v > 1.0 - 0.5 / 65535.0 {
+            65535
+        } else {
+            (65535.0 * v + 0.5) as u16
+        }
+    };
+    let [r, g, b] =
+        blenlib::math_color::srgb_to_linearrgb_v3([c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0)).map(to_u16);
+    [r, g, b, u16::from(c[3]) * 257]
+}
+
+/// The mesh's drawn colour attribute (`mesh_has_color_attribute`'s: the active one, else the default one)
+/// when it has 8 bits a channel, put on the corners in linear space as the draw code's coarse buffer has
+/// it, under [`GPU_SUBDIV_COLOR`]; the subdivision then spreads it as the GPU does
+/// (`subdiv_attrib_interp`'s bilinear mix in each face, the same weights as the CPU's). Float colours
+/// spread the same way on both, so they are left as they are. Returns the attribute's name.
+fn add_gpu_subdiv_color(mesh: &mut MeshData) -> Option<String> {
+    let name = mesh.active_color.as_deref().or(mesh.default_color.as_deref())?.to_owned();
+    let attr = mesh.attributes.lookup(&name)?;
+    let (single, values) = match &attr.data {
+        AttrData::Array(AttrValues::ColorByte(v)) => (false, v),
+        AttrData::Single(AttrValues::ColorByte(v)) => (true, v),
+        _ => return None,
+    };
+    let linear = |c: &[u8; 4]| color_byte_to_u16(*c).map(|v| f32::from(v) / 65535.0);
+    let data = match attr.domain {
+        _ if single => AttrData::Single(AttrValues::ColorFloat(values.iter().map(linear).collect())),
+        AttrDomain::Corner => AttrData::Array(AttrValues::ColorFloat(values.iter().map(linear).collect())),
+        // `extract_attribute_data` puts a point's colour on its corners.
+        AttrDomain::Point => AttrData::Array(AttrValues::ColorFloat(
+            mesh.corner_verts
+                .iter()
+                .map(|&v| usize::try_from(v).ok().and_then(|v| values.get(v)).map_or([0.0; 4], linear))
+                .collect(),
+        )),
+        _ => return None,
+    };
+    mesh.attributes.add(Attribute { name: GPU_SUBDIV_COLOR.to_owned(), domain: AttrDomain::Corner, data });
+    Some(name)
+}
+
+/// What the GPU writes of a spread value (`subdiv_attrib_interp`'s `write`: 16 bits, cut, not rounded),
+/// as the vertex shader reads it back.
+#[must_use]
+pub fn gpu_subdiv_written(v: [f32; 4]) -> [f32; 4] {
+    v.map(|c| f32::from((c * 65535.0) as u16) / 65535.0)
+}
+
 /// `R_SIMPLIFY`.
 const R_SIMPLIFY: i32 = 1 << 24;
 /// `OB_MODIFIER_FLAG_ADD_REST_POSITION`.
@@ -54,6 +130,9 @@ pub struct EvaluatedMesh {
     pub errors: Vec<(String, &'static str)>,
     /// What the stack asks for and this port doesn't have yet. It was left out.
     pub not_ported: Vec<String>,
+    /// The colour attribute as Blender draws it when it subdivides on the GPU ([`gpu_subdiv_color`]): its
+    /// name and the linear values of the changed mesh's corners, in place of its 8-bit ones.
+    pub gpu_subdiv_color: Option<(String, Attribute<'static>)>,
 }
 
 impl EvaluatedMesh {
@@ -337,6 +416,7 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
         deformed_only: true,
         errors: Vec::new(),
         not_ported: Vec::new(),
+        gpu_subdiv_color: None,
     };
     let (Some(d), Some(me)) = (ob.data.own::<dna::Object>(), data.own::<dna::Mesh>()) else { return out };
     let use_render = cx.graph.mode == EvalMode::Render;
@@ -359,11 +439,15 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
     // The modifiers with their names, also those that are off: an Armature modifier looks past them for the
     // ones it is mixed with (`MOD_previous_vcos_store`), and `mesh_calc_modifiers` skips them.
     let mut stack: Vec<(String, Modifier)> = Vec::new();
+    let mut left_out = false;
     for (at, md) in ob.data.list::<ModifierData>(d.modifiers) {
         let is_on = md.mode & required_mode == required_mode && md.mode & types::eModifierMode_DisableTemporary == 0;
         match ob.data.bytes_at(at).and_then(|bytes| Modifier::from_bytes(md.r#type, bytes)) {
             Some(m) => stack.push((str_of(&md.name).into_owned(), m)),
-            None if is_on => out.not_ported.push(kind_name(md.r#type)),
+            None if is_on => {
+                out.not_ported.push(kind_name(md.r#type));
+                left_out = true;
+            }
             None => {}
         }
     }
@@ -448,7 +532,25 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
             }
             let (names, stack): (Vec<String>, Vec<Modifier>) = stack.into_iter().unzip();
             out.deformed_only = stack.iter().filter(|md| enabled(md)).all(Modifier::only_deforms);
-            let (mesh, errors) = mesh_calc_modifiers(&stack, &ctx, mesh);
+            // `MOD_subsurf.cc`'s `modify_mesh`: a Subsurf modifier last in the stack leaves the subdivision to
+            // the draw code when the GPU can do it, which spreads the drawn attributes from the corners of
+            // the mesh before it (`extract_attribute_subdiv`). Its corners are made here as the CPU makes them.
+            let last = stack.iter().rposition(enabled).filter(|_| !left_out);
+            let (mesh, errors) = match last.and_then(|i| Some((i, stack.get(i)?))) {
+                Some((i, Modifier::Subsurf(smd))) => {
+                    let (before, rest) = stack.split_at(i);
+                    let (mut coarse, mut errors) = mesh_calc_modifiers(before, &ctx, mesh);
+                    let color = can_do_gpu_subdiv(smd, &coarse).then(|| add_gpu_subdiv_color(&mut coarse)).flatten();
+                    let (mut mesh, more) = mesh_calc_modifiers(rest, &ctx, coarse);
+                    errors.extend(more);
+                    out.gpu_subdiv_color = color.and_then(|name| {
+                        let values = mesh.attributes.remove(GPU_SUBDIV_COLOR)?;
+                        Some((name, values))
+                    });
+                    (mesh, errors)
+                }
+                _ => mesh_calc_modifiers(&stack, &ctx, mesh),
+            };
             out.errors = names.into_iter().zip(errors).filter_map(|(n, e)| Some((n, e?))).collect();
             out.changed = Some(Arc::new(mesh));
         }

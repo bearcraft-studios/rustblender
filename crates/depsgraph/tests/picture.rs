@@ -35,12 +35,10 @@ fn srgb8(v: f32) -> u8 {
 /// through a pixel's centre, as in draw's tests of the solid mode.
 const ALLOWED_PER_MILLE: usize = 2;
 
-/// Pictures that are not yet the original's, and how many pixels differ in them. "v503_graph_attrs_vertex": the
-/// cube made by the Subsurf modifier has the original's colour attribute value for value (96 corners, equal
-/// positions and triangles), yet its gradient across a face drawn from byte colours (`Unorm16x4`) comes out
-/// darker than the original's in the red and blue channels; the other nine objects of that picture match
-/// exactly. Not found yet.
-const KNOWN_GAPS: [(&str, u16, usize); 1] = [("v503_graph_attrs_vertex", 1, 593)];
+/// Pictures that are not yet the original's, and how many pixels differ in them (none now: the Subsurf cube
+/// with byte colours of "v503_graph_attrs_vertex" differed in 593 pixels while its colours were spread in
+/// sRGB as the CPU does, where Blender's GPU subdivision spreads them in linear space).
+const KNOWN_GAPS: [(&str, u16, usize); 0] = [];
 
 #[test]
 fn evaluated_scene_looks_like_the_original() {

@@ -16,10 +16,11 @@
 //! attribute; the bone overlay in edit mode with the graph.
 
 use crate::depsgraph::{Depsgraph, EvalMode};
-use crate::mesh_data_update::EvaluatedMesh;
+use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written};
 use crate::parts::Parts;
 use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::EvalPose;
+use blenkernel::attribute_storage::{AttrData, AttrValues, Attribute};
 use blenkernel::bmain::{IdRef, Main};
 use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_MESH};
 use blenkernel::material::MaterialDisplay;
@@ -174,11 +175,14 @@ fn display_object(
     let kind = i64::from(ob.r#type);
     let mut mesh = None;
     if kind == i64::from(OB_MESH)
-        && let Some(changed) = EvaluatedMesh::of(data_eval).and_then(EvaluatedMesh::changed)
+        && let Some(evaluated) = EvaluatedMesh::of(data_eval)
+        && let Some(changed) = evaluated.changed()
     {
         let key = EVALUATED_MESH_KEYS | shown.id_node;
         out.evaluated_meshes.entry(key).or_insert_with(|| Arc::new(display_mesh(changed, key, name.clone())));
-        out.evaluated_attributes.entry(key).or_insert_with(|| Arc::new(display_attributes(changed)));
+        out.evaluated_attributes
+            .entry(key)
+            .or_insert_with(|| Arc::new(display_attributes(changed, evaluated.gpu_subdiv_color.as_ref())));
         mesh = Some(key);
     }
     // A channel for each bone, in the order of the bones: the view holds none of its own until bones change.
@@ -231,8 +235,9 @@ fn evaluated_materials(
 
 /// The colour attribute and UV map an evaluated mesh draws with, and their names
 /// (`draw_attributes::active_color_evaluated`, `active_uv_map_evaluated` read them): only these attributes
-/// are kept.
-fn display_attributes(m: &MeshData) -> EvaluatedAttributes {
+/// are kept. A colour that Blender subdivides on the GPU is drawn with the values the GPU makes
+/// (`EvaluatedMesh::gpu_subdiv_color`).
+fn display_attributes(m: &MeshData, gpu_subdiv_color: Option<&(String, Attribute<'static>)>) -> EvaluatedAttributes {
     let mut out = EvaluatedAttributes {
         active_color: m.active_color.clone(),
         default_color: m.default_color.clone(),
@@ -242,8 +247,24 @@ fn display_attributes(m: &MeshData) -> EvaluatedAttributes {
     };
     let names = [&m.active_color, &m.default_color, &m.active_uv_map, &m.default_uv_map];
     for name in names.into_iter().flatten() {
-        if let Some(a) = m.attributes.lookup(name) {
-            out.storage.add(a.clone());
+        match gpu_subdiv_color {
+            Some((color, a)) if color == name => {
+                let data = match &a.data {
+                    AttrData::Array(AttrValues::ColorFloat(v)) => {
+                        AttrData::Array(AttrValues::ColorFloat(v.iter().map(|c| gpu_subdiv_written(*c)).collect()))
+                    }
+                    AttrData::Single(AttrValues::ColorFloat(v)) => {
+                        AttrData::Single(AttrValues::ColorFloat(v.iter().map(|c| gpu_subdiv_written(*c)).collect()))
+                    }
+                    other => other.clone(),
+                };
+                out.storage.add(Attribute { name: name.clone(), domain: a.domain, data });
+            }
+            _ => {
+                if let Some(a) = m.attributes.lookup(name) {
+                    out.storage.add(a.clone());
+                }
+            }
         }
     }
     out
