@@ -40,7 +40,9 @@ pub mod keeptot {
 
 /// `eView2D_Flag`.
 pub mod flag {
+    pub const VIEWSYNC_SCREEN_TIME: i16 = 1 << 0;
     pub const VIEWSYNC_AREA_VERTICAL: i16 = 1 << 1;
+    pub const IS_NAVIGATING: i16 = 1 << 9;
     pub const IS_INIT: i16 = 1 << 10;
     pub const SNAP_TO_PAGESIZE_Y: i16 = 1 << 11;
     pub const ZOOM_IGNORE_KEEPOFS: i16 = 1 << 12;
@@ -523,10 +525,16 @@ pub fn tot_rect_set(u: &UserDef, v2d: &mut View2D, width: i32, height: i32) {
     tot_rect_set_resize(u, v2d, width, height, false);
 }
 
+/// `view2d_page_size_y`: the view's page, or the height of its mask.
+#[must_use]
+pub fn page_size_y(v2d: &View2D) -> f32 {
+    if v2d.page_size_y != 0.0 { v2d.page_size_y } else { rct::size_y(&v2d.mask) as f32 }
+}
+
 /// `view2d_offset_y_snap_to_closest_page`.
 pub fn offset_y_snap_to_closest_page(u: &UserDef, v2d: &mut View2D) {
     let cur_size_y = rct::size_yf(&v2d.cur);
-    let page = if v2d.page_size_y != 0.0 { v2d.page_size_y } else { rct::size_y(&v2d.mask) as f32 };
+    let page = page_size_y(v2d);
     v2d.cur.ymax = (v2d.cur.ymax / page).round() * page;
     v2d.cur.ymin = v2d.cur.ymax - cur_size_y;
     cur_rect_validate(u, v2d);

@@ -140,6 +140,11 @@ pub fn run(path: Option<&Path>, args: &Args, started: Instant) -> Result<(), Str
             "CTRL" => Some(EVT_LEFTCTRLKEY),
             "SPACE" => Some(EVT_SPACEKEY),
             "MIDDLEMOUSE" => Some(MIDDLEMOUSE),
+            "PAGE_UP" => Some(EVT_PAGEUPKEY),
+            "PAGE_DOWN" => Some(EVT_PAGEDOWNKEY),
+            "HOME" => Some(EVT_HOMEKEY),
+            "NUMPAD_PLUS" => Some(EVT_PADPLUSKEY),
+            "NUMPAD_MINUS" => Some(EVT_PADMINUS),
             _ => None,
         };
         let done = match verb {

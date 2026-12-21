@@ -639,37 +639,14 @@ impl HandlerContext for Program {
     }
 }
 
-/// `VIEW2D_OT_scroll_up` and `VIEW2D_OT_scroll_down` for the wheel, as far as View2D's operators
-/// are ported: a step of the region's view under the pointer.
-fn view2d_scroll(p: &mut Program, op: &mut Operator, e: &Event, steps: f32) -> i32 {
-    if op.boolean("page") {
-        p.not_ported("view2d.scroll_up/down page");
-        return status::PASS_THROUGH;
-    }
-    if p.scroll(e.xy, steps) { status::FINISHED } else { status::PASS_THROUGH }
-}
-
 const PLAY_PROPS: &[PropDef] =
     &[PropDef::new("reverse", PropDefault::Bool(false)), PropDef::new("sync", PropDefault::Bool(false))];
-
-const SCROLL_PROPS: &[PropDef] = &[
-    PropDef::new("deltax", PropDefault::Int(0)),
-    PropDef::new("deltay", PropDefault::Int(0)),
-    PropDef::new("page", PropDefault::Bool(false)),
-];
 
 /// The operator types the program registers so far (`wm_operatortypes_register` and each
 /// editor's `*_operatortypes`).
 pub fn operator_types() -> OperatorTypes<Program> {
     let mut ots = OperatorTypes::default();
-    let mut up = OperatorType::new("view2d.scroll_up", "Scroll Up");
-    up.invoke = Some(|p: &mut Program, op: &mut Operator, e: &Event| view2d_scroll(p, op, e, 1.0));
-    up.props = SCROLL_PROPS;
-    ots.append(up);
-    let mut down = OperatorType::new("view2d.scroll_down", "Scroll Down");
-    down.invoke = Some(|p: &mut Program, op: &mut Operator, e: &Event| view2d_scroll(p, op, e, -1.0));
-    down.props = SCROLL_PROPS;
-    ots.append(down);
+    super::view2d_ops::register(&mut ots);
     // `SCREEN_OT_animation_play`: playing starts or stops; the window steps the frames.
     let mut play = OperatorType::new("screen.animation_play", "Play Animation");
     play.exec = Some(|p: &mut Program, _: &mut Operator| {

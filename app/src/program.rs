@@ -9,6 +9,7 @@
 mod handlers;
 mod navigate;
 mod popups;
+mod view2d_ops;
 
 use crate::scene_view::frame_settings;
 use blenkernel::DisplayScene;
@@ -858,32 +859,6 @@ impl Program {
         if let Some(p) = found.and_then(|p| data.dna_mut::<dna::Panel>(p).ok()) {
             p.flag = if open { p.flag & !CLOSED } else { p.flag | CLOSED };
         }
-    }
-
-    /// Scrolls the region at a place; whether it could.
-    pub fn scroll(&mut self, xy: [i32; 2], steps: f32) -> bool {
-        let Some((key, _)) = self.region_at(xy) else { return false };
-        let user = self.ctx.user;
-        let across = matches!(self.shown.get(&key).map(|s| &s.content), Some(Content::Header(_)));
-        let by = steps * windowmanager::userdef::unit(&user) as f32 * 2.0;
-        let Some(r) = self.ctx.region_mut(self.win, key.0, key.1) else { return false };
-        if !self.shown.contains_key(&key) {
-            return false;
-        }
-        let before = r.v2d.cur;
-        if across {
-            r.v2d.cur.xmin -= by;
-            r.v2d.cur.xmax -= by;
-        } else {
-            r.v2d.cur.ymin += by;
-            r.v2d.cur.ymax += by;
-        }
-        view2d::cur_rect_validate(&user, &mut r.v2d);
-        if (before.xmin, before.ymin) == (r.v2d.cur.xmin, r.v2d.cur.ymin) {
-            return false;
-        }
-        r.tag_redraw();
-        true
     }
 
     /// Playback (`screen.animation_play`'s step): the scene's next frame, evaluated; `None` when

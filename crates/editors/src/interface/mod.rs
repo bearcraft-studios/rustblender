@@ -24,6 +24,7 @@ pub mod theme_default;
 pub mod units;
 mod units_table;
 pub mod view2d;
+pub mod view2d_ops;
 pub mod widgets;
 
 use windowmanager::context::round_fl_to_int;
