@@ -167,6 +167,8 @@ pub(super) fn convert(main: &mut Main<'_>) {
         main.modify::<dna::Object>(ob, 0, |o| o.r#type = e::OB_GREASE_PENCIL as i16);
         // `legacy_object_modifiers`, while the old data is still there.
         super::grease_pencil_modifiers::convert(main, ob);
+        // `legacy_object_thickness_modifier_thickness_anim`.
+        super::grease_pencil_modifiers::thickness_animation(main, ob);
     }
 
     // `BKE_libblock_remap_multiple`: every use of the old IDs. Those are in structs only, and raw

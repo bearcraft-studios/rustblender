@@ -11,8 +11,8 @@
 //! The modifiers of grease pencil objects of before 4.3 (`Object.greasepencil_modifiers`)
 //! becoming modifiers of the new kind, in the same order, their animation following them.
 //!
-//! Ported kinds: armature, array, color, lattice, length, thickness and tint. Any other kind
-//! stays in the old list, told by [`Main::miss`].
+//! Every kind is ported; kinds that are none of them (or kind 0) are dropped, as the original
+//! drops them.
 
 use super::anim::{all_fcurves, all_nla_strips, animdata, escape, path_block, set_string};
 use super::attributes::unique_name_with;
@@ -24,6 +24,8 @@ use core::mem::offset_of;
 use dna::{DnaDefault, DnaStruct, GpencilModifierData, GreasePencilModifierInfluenceData, ModifierData, Ptr};
 
 // `GpencilModifierType` (DNA_grease_pencil_modifier_types.h).
+const GP_NOISE: i32 = 1;
+const GP_SUBDIV: i32 = 2;
 const GP_THICK: i32 = 3;
 const GP_TINT: i32 = 4;
 const GP_ARRAY: i32 = 5;
@@ -31,6 +33,23 @@ const GP_COLOR: i32 = 8;
 const GP_LATTICE: i32 = 9;
 const GP_ARMATURE: i32 = 15;
 const GP_LENGTH: i32 = 20;
+const GP_SIMPLIFY: i32 = 10;
+const GP_SMOOTH: i32 = 11;
+const GP_HOOK: i32 = 12;
+const GP_OFFSET: i32 = 13;
+const GP_MIRROR: i32 = 14;
+const GP_TIME: i32 = 16;
+const GP_MULTIPLY: i32 = 17;
+const GP_TEXTURE: i32 = 18;
+const GP_LINEART: i32 = 19;
+const GP_WEIGHT_PROXIMITY: i32 = 21;
+const GP_DASH: i32 = 22;
+const GP_WEIGHT_ANGLE: i32 = 23;
+const GP_SHRINKWRAP: i32 = 24;
+const GP_ENVELOPE: i32 = 25;
+const GP_OUTLINE: i32 = 26;
+const GP_BUILD: i32 = 6;
+const GP_OPACITY: i32 = 7;
 
 // `ModifierType` (DNA_modifier_types.h).
 const MOD_COLOR: i32 = 63;
@@ -40,6 +59,25 @@ const MOD_LATTICE: i32 = 70;
 const MOD_LENGTH: i32 = 73;
 const MOD_ARRAY: i32 = 75;
 const MOD_ARMATURE: i32 = 79;
+const MOD_OPACITY: i32 = 61;
+const MOD_SUBDIV: i32 = 62;
+const MOD_SMOOTH: i32 = 65;
+const MOD_OFFSET: i32 = 66;
+const MOD_NOISE: i32 = 67;
+const MOD_MIRROR: i32 = 68;
+const MOD_DASH: i32 = 71;
+const MOD_MULTIPLY: i32 = 72;
+const MOD_WEIGHT_ANGLE: i32 = 74;
+const MOD_WEIGHT_PROXIMITY: i32 = 76;
+const MOD_HOOK: i32 = 77;
+const MOD_LINEART: i32 = 78;
+const MOD_TIME: i32 = 80;
+const MOD_ENVELOPE: i32 = 81;
+const MOD_OUTLINE: i32 = 82;
+const MOD_SHRINKWRAP: i32 = 83;
+const MOD_BUILD: i32 = 84;
+const MOD_SIMPLIFY: i32 = 85;
+const MOD_TEXTURE: i32 = 86;
 
 const MODIFIER_FLAG_OVERRIDE_LIBRARY_LOCAL: i16 = 1;
 const MODIFIER_FLAG_ACTIVE: i16 = 1 << 2;
@@ -102,6 +140,29 @@ const MOD_GREASE_PENCIL_ARRAY_UNIFORM_RANDOM_SCALE: i32 = 1 << 10;
 const MOD_GREASE_PENCIL_THICK_NORMALIZE: i32 = 1;
 const MOD_GREASE_PENCIL_THICK_WEIGHT_FACTOR: i32 = 1 << 1;
 const MOD_GREASE_PENCIL_TINT_USE_WEIGHT_AS_FACTOR: i16 = 1;
+const MOD_GREASE_PENCIL_DASH_USE_CYCLIC: i32 = 1;
+const MOD_GREASE_PENCIL_HOOK_UNIFORM_SPACE: i32 = 1;
+const MOD_GREASE_PENCIL_MIRROR_AXIS_X: i32 = 1;
+const MOD_GREASE_PENCIL_MIRROR_AXIS_Y: i32 = 1 << 1;
+const MOD_GREASE_PENCIL_MIRROR_AXIS_Z: i32 = 1 << 2;
+const MOD_GREASE_PENCIL_MULTIPLY_ENABLE_FADING: i32 = 1 << 2;
+const MOD_GREASE_PENCIL_OFFSET_UNIFORM_RANDOM_SCALE: i32 = 1;
+const MOD_GREASE_PENCIL_OPACITY_USE_WEIGHT_AS_FACTOR: i32 = 1;
+const MOD_GREASE_PENCIL_OPACITY_USE_UNIFORM_OPACITY: i32 = 1 << 1;
+const MOD_GREASE_PENCIL_OUTLINE_KEEP_SHAPE: i32 = 1;
+const MOD_GREASE_PENCIL_SMOOTH_MOD_LOCATION: i32 = 1;
+const MOD_GREASE_PENCIL_SMOOTH_MOD_STRENGTH: i32 = 1 << 1;
+const MOD_GREASE_PENCIL_SMOOTH_MOD_THICKNESS: i32 = 1 << 2;
+const MOD_GREASE_PENCIL_SMOOTH_MOD_UV: i32 = 1 << 3;
+const MOD_GREASE_PENCIL_SMOOTH_KEEP_SHAPE: i32 = 1 << 4;
+const MOD_GREASE_PENCIL_TIME_KEEP_LOOP: i32 = 1;
+const MOD_GREASE_PENCIL_TIME_CUSTOM_RANGE: i32 = 1 << 1;
+const MOD_GREASE_PENCIL_WEIGHT_ANGLE_MULTIPLY_DATA: i32 = 1 << 5;
+const MOD_GREASE_PENCIL_WEIGHT_ANGLE_INVERT_OUTPUT: i32 = 1 << 6;
+const MOD_GREASE_PENCIL_WEIGHT_PROXIMITY_INVERT_OUTPUT: i32 = 1;
+const MOD_GREASE_PENCIL_WEIGHT_PROXIMITY_MULTIPLY_DATA: i32 = 1 << 1;
+const MOD_GREASE_PENCIL_BUILD_RESTRICT_TIME: i16 = 1;
+const MOD_GREASE_PENCIL_BUILD_USE_FADING: i16 = 1 << 14;
 
 /// `LEGACY_RADIUS_CONVERSION_FACTOR`: one old "pixel" of thickness as a radius.
 const LEGACY_RADIUS_CONVERSION_FACTOR: f32 = 1.0 / 2000.0;
@@ -120,12 +181,27 @@ pub(super) fn convert(main: &mut Main<'_>, ob: usize) {
             GP_LENGTH => length(main, ob, old, &legacy),
             GP_THICK => thickness(main, ob, old, &legacy),
             GP_TINT => tint(main, ob, old, &legacy),
+            GP_DASH => dash(main, ob, old, &legacy),
+            GP_ENVELOPE => envelope(main, ob, old, &legacy),
+            GP_HOOK => hook(main, ob, old, &legacy),
+            GP_MIRROR => mirror(main, ob, old, &legacy),
+            GP_MULTIPLY => multiply(main, ob, old, &legacy),
+            GP_NOISE => noise(main, ob, old, &legacy),
+            GP_OFFSET => offset(main, ob, old, &legacy),
+            GP_OPACITY => opacity(main, ob, old, &legacy),
+            GP_OUTLINE => outline(main, ob, old, &legacy),
+            GP_SHRINKWRAP => shrinkwrap(main, ob, old, &legacy),
+            GP_SMOOTH => smooth(main, ob, old, &legacy),
+            GP_SUBDIV => subdiv(main, ob, old, &legacy),
+            GP_TEXTURE => texture(main, ob, old, &legacy),
+            GP_TIME => time(main, ob, old, &legacy),
+            GP_WEIGHT_ANGLE => weight_angle(main, ob, old, &legacy),
+            GP_WEIGHT_PROXIMITY => weight_proximity(main, ob, old, &legacy),
+            GP_LINEART => lineart(main, ob, old, &legacy),
+            GP_BUILD => build(main, ob, old, &legacy),
+            GP_SIMPLIFY => simplify(main, ob, old, &legacy),
             // `eGpencilModifierType_None` and unknown kinds: the original drops them.
-            t if t <= 0 || t >= 27 => true,
-            _ => {
-                main.miss("4.3.3 modifiers of grease pencil objects of before 4.3 (some kinds)");
-                false
-            }
+            _ => true,
         };
         if converted {
             // What the old one owned (curves, color ramps) the new one has now.
@@ -204,7 +280,7 @@ fn add_common<T: DnaStruct>(
     kind: i32,
     kind_name: &str,
     legacy: &GpencilModifierData,
-) {
+) -> (usize, String) {
     let others: Vec<ModifierData> = modifiers(main, ob).into_iter().filter_map(|m| head(main, m)).collect();
     let b = main.add_struct(ob, md);
     main.addtail(ListAt { block: ob, offset: offset_of!(dna::Object, modifiers) }, b);
@@ -225,6 +301,7 @@ fn add_common<T: DnaStruct>(
     let src = format!("grease_pencil_modifiers[\"{}\"]", escape(&legacy_name));
     let dst = format!("modifiers[\"{}\"]", escape(&name));
     rename_root_paths(main, ob, &src, &dst);
+    (b, name)
 }
 
 /// `AnimDataConvertor` within one ID without converters (`fcurves_convert` and
@@ -472,4 +549,887 @@ fn tint(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierDa
     .apply(&mut md.influence);
     add_common(main, ob, &md, MOD_TINT, "Tint", legacy);
     true
+}
+
+/// Whether `bit` is set in `value`.
+fn has(value: i32, bit: i32) -> bool {
+    value & bit != 0
+}
+
+/// `STRNCPY` between two `char` arrays.
+fn copy_str(dst: &mut [u8], src: &[u8]) {
+    dna::set_str(dst, &dna::str_of(src));
+}
+
+/// The new kind's value for an old enum value; a value the original's `switch` has no case for
+/// leaves what it had (`keep`).
+fn mapped<T: Copy>(value: i32, table: &[(i32, T)], keep: T) -> T {
+    table.iter().find(|(from, _)| *from == value).map_or(keep, |&(_, to)| to)
+}
+
+/// The curve `init_influence_data(.., true)` makes, for kinds whose conversion does not pass the
+/// old modifier's curve on (`legacy_object_modifier_influence` with no `custom_curve`).
+fn init_influence_curve<T: DnaStruct>(main: &mut Main<'_>, ob: usize, block: usize, set: impl FnOnce(&mut T, Ptr)) {
+    let curve = super::common::line_curve(main, ob, true, |_| {});
+    modify_head::<T>(main, block, |m| set(m, curve));
+}
+
+/// The first `n` of an array of old segments, as far as the file has them.
+fn old_segments<T: DnaStruct>(main: &Main<'_>, block: usize, segments: Ptr, n: i32) -> Vec<T> {
+    let all = main.resolve(block, segments).map(|b| main.get_all::<T>(b)).unwrap_or_default();
+    all.into_iter().take(usize::try_from(n).unwrap_or(0)).collect()
+}
+
+/// `AnimDataConvertor::fcurves_convert` of a convertor with complete paths (`fcurve_convertors`):
+/// each F-curve whose path is `root_src` + a `from` of `pairs` gets `root_dst` + its `to`, and
+/// `callback` runs on it. Only the ID's own action and temporary action and its drivers are
+/// looked at (`animation_fcurve_is_valid`), not its NLA strips' actions.
+fn convert_paths(
+    main: &mut Main<'_>,
+    id: usize,
+    root_src: &str,
+    root_dst: &str,
+    pairs: &[(&str, &str)],
+    mut callback: impl FnMut(&mut Main<'_>, usize, usize),
+) {
+    let Some(adt) = animdata(main, (id, id)).and_then(|b| main.get::<dna::AnimData>(b, 0)) else { return };
+    // (the block the F-curve's pointers are relative to, the F-curve): action, temporary action,
+    // then drivers.
+    let mut curves: Vec<(usize, usize)> = Vec::new();
+    for a in [adt.action, adt.tmpact].into_iter().filter_map(|a| main.resolve(id, a)) {
+        curves.extend(all_fcurves(main, a).into_iter().map(|f| (a, f)));
+    }
+    curves.extend(main.list(id, adt.drivers.first_).into_iter().map(|f| (id, f)));
+    for (owner, f) in curves {
+        let Some(p) = path_block(main, owner, f) else { continue };
+        let path = dna::str_of(main.data(p)).into_owned();
+        for (from, to) in pairs {
+            if path == format!("{root_src}{from}") {
+                set_string(main, p, &format!("{root_dst}{to}"));
+                callback(main, owner, f);
+                break;
+            }
+        }
+    }
+}
+
+/// `legacy_object_modifier_dash`.
+fn dash(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 2;
+    const INVERT_MATERIAL: i32 = 1 << 3;
+    const USE_CYCLIC: i32 = 1 << 7;
+    let Some(l) = old::<dna::DashGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilDashModifierData::dna_default();
+    md.dash_offset = l.dash_offset;
+    md.segment_active_index = l.segment_active_index;
+    // The array `init_data` made is replaced by one segment per old segment.
+    let segments: Vec<dna::GreasePencilDashModifierSegment> =
+        old_segments::<dna::DashGpencilModifierSegment>(main, block, l.segments, l.segments_len)
+            .iter()
+            .map(|src| {
+                let mut dst: dna::GreasePencilDashModifierSegment = bytemuck::Zeroable::zeroed();
+                copy_str(&mut dst.name, &src.name);
+                dst.flag = if has(src.flag, USE_CYCLIC) { MOD_GREASE_PENCIL_DASH_USE_CYCLIC } else { 0 };
+                dst.dash = src.dash;
+                dst.gap = src.gap;
+                dst.opacity = src.opacity;
+                dst.radius = src.radius;
+                dst.mat_nr = src.mat_nr;
+                dst
+            })
+            .collect();
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    let (b, _) = add_common(main, ob, &md, MOD_DASH, "Dot Dash", legacy);
+    let array = if segments.is_empty() { Ptr::NULL } else { main.add_data(ob, &segments) };
+    modify_head::<dna::GreasePencilDashModifierData>(main, b, |m| {
+        m.segments_array = array;
+        m.segments_num = segments.len() as i32;
+    });
+    true
+}
+
+/// `legacy_object_modifier_envelope`.
+fn envelope(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_VGROUP: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    let Some(l) = old::<dna::EnvelopeGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilEnvelopeModifierData::dna_default();
+    // `GP_ENVELOPE_DEFORM/SEGMENTS/FILLS` -> `MOD_GREASE_PENCIL_ENVELOPE_*`.
+    md.mode = mapped(l.mode, &[(0, 0), (1, 1), (2, 2)], md.mode);
+    md.mat_nr = l.mat_nr;
+    md.thickness = l.thickness;
+    md.strength = l.strength;
+    md.skip = l.skip;
+    md.spread = l.spread;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_ENVELOPE, "Envelope", legacy);
+    true
+}
+
+/// `legacy_object_modifier_hook`.
+fn hook(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_VGROUP: i32 = 1 << 2;
+    const UNIFORM_SPACE: i32 = 1 << 3;
+    const INVERT_LAYERPASS: i32 = 1 << 4;
+    const INVERT_MATERIAL: i32 = 1 << 5;
+    let Some(l) = old::<dna::HookGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilHookModifierData::dna_default();
+    md.flag = if has(l.flag, UNIFORM_SPACE) { MOD_GREASE_PENCIL_HOOK_UNIFORM_SPACE } else { 0 };
+    // `eGPHook_Falloff_*` -> `MOD_GREASE_PENCIL_HOOK_Falloff_*`: None, Curve, Sharp, Smooth,
+    // Root, Linear, Const, Sphere, InvSquare, in the same order.
+    md.falloff_type = mapped(
+        i32::from(l.falloff_type),
+        &[(0, 0u8), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8)],
+        md.falloff_type,
+    );
+    md.object = l.object;
+    copy_str(&mut md.subtarget, &l.subtarget);
+    md.parentinv = l.parentinv;
+    md.cent = l.cent;
+    md.falloff = l.falloff;
+    md.force = l.force;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        custom_curve: Some(l.curfalloff),
+        use_custom_curve: true,
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_HOOK, "Hook", legacy);
+    true
+}
+
+/// `legacy_object_modifier_mirror`.
+fn mirror(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const AXIS_X: i32 = 1 << 3;
+    const AXIS_Y: i32 = 1 << 4;
+    const AXIS_Z: i32 = 1 << 5;
+    const INVERT_LAYERPASS: i32 = 1 << 6;
+    const INVERT_MATERIAL: i32 = 1 << 7;
+    let Some(l) = old::<dna::MirrorGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilMirrorModifierData::dna_default();
+    md.object = l.object;
+    md.flag = 0;
+    for (from, to) in [
+        (AXIS_X, MOD_GREASE_PENCIL_MIRROR_AXIS_X),
+        (AXIS_Y, MOD_GREASE_PENCIL_MIRROR_AXIS_Y),
+        (AXIS_Z, MOD_GREASE_PENCIL_MIRROR_AXIS_Z),
+    ] {
+        if has(l.flag, from) {
+            md.flag |= to;
+        }
+    }
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_MIRROR, "Mirror", legacy);
+    true
+}
+
+/// `legacy_object_modifier_multiply`.
+fn multiply(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    // The original's `flag` holds the mirror modifier's flags (a quirk it notes), its own go in
+    // `flags`.
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 6;
+    const INVERT_MATERIAL: i32 = 1 << 7;
+    const ENABLE_FADING: i32 = 1 << 2;
+    let Some(l) = old::<dna::MultiplyGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilMultiModifierData::dna_default();
+    md.flag = if has(l.flags, ENABLE_FADING) { MOD_GREASE_PENCIL_MULTIPLY_ENABLE_FADING } else { 0 };
+    md.duplications = l.duplications;
+    md.distance = l.distance;
+    md.offset = l.offset;
+    md.fading_center = l.fading_center;
+    md.fading_thickness = l.fading_thickness;
+    md.fading_opacity = l.fading_opacity;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    let (b, _) = add_common(main, ob, &md, MOD_MULTIPLY, "Multiple Strokes", legacy);
+    // No curve is passed on: the one `init_data` made stays.
+    init_influence_curve::<dna::GreasePencilMultiModifierData>(main, ob, b, |m, c| m.influence.custom_curve = c);
+    true
+}
+
+/// `legacy_object_modifier_noise`.
+fn noise(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const CUSTOM_CURVE: i32 = 1 << 5;
+    const INVERT_LAYER: i32 = 1 << 6;
+    const INVERT_PASS: i32 = 1 << 7;
+    const INVERT_VGROUP: i32 = 1 << 8;
+    const INVERT_LAYERPASS: i32 = 1 << 10;
+    const INVERT_MATERIAL: i32 = 1 << 11;
+    let Some(l) = old::<dna::NoiseGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilNoiseModifierData::dna_default();
+    md.flag = l.flag;
+    md.factor = l.factor;
+    md.factor_strength = l.factor_strength;
+    md.factor_thickness = l.factor_thickness;
+    md.factor_uvs = l.factor_uvs;
+    md.noise_scale = l.noise_scale;
+    md.noise_offset = l.noise_offset;
+    md.noise_mode = l.noise_mode;
+    md.step = l.step;
+    md.seed = l.seed;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        custom_curve: Some(l.curve_intensity),
+        use_custom_curve: has(l.flag, CUSTOM_CURVE),
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_NOISE, "Noise", legacy);
+    true
+}
+
+/// `legacy_object_modifier_offset`.
+fn offset(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_VGROUP: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    const UNIFORM_RANDOM_SCALE: i32 = 1 << 5;
+    let Some(l) = old::<dna::OffsetGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilOffsetModifierData::dna_default();
+    md.flag = if has(l.flag, UNIFORM_RANDOM_SCALE) { MOD_GREASE_PENCIL_OFFSET_UNIFORM_RANDOM_SCALE } else { 0 };
+    // `GP_OFFSET_RANDOM/LAYER/MATERIAL/STROKE` -> `MOD_GREASE_PENCIL_OFFSET_*`.
+    md.offset_mode = mapped(l.mode, &[(0, 0), (1, 1), (2, 2), (3, 3)], md.offset_mode);
+    md.loc = l.loc;
+    md.rot = l.rot;
+    md.scale = l.scale;
+    md.stroke_loc = l.rnd_offset;
+    md.stroke_rot = l.rnd_rot;
+    md.stroke_scale = l.rnd_scale;
+    md.seed = l.seed;
+    md.stroke_step = l.stroke_step;
+    md.stroke_start_offset = l.stroke_start_offset;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_OFFSET, "Offset", legacy);
+    true
+}
+
+/// `legacy_object_modifier_opacity`, with its two `AnimDataConvertor`s for the properties it
+/// renamed (`factor` to `color_factor`, `hardness` to `hardness_factor`).
+fn opacity(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_VGROUP: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 4;
+    const INVERT_MATERIAL: i32 = 1 << 5;
+    const CUSTOM_CURVE: i32 = 1 << 6;
+    const NORMALIZE: i32 = 1 << 7;
+    const WEIGHT_FACTOR: i32 = 1 << 8;
+    let Some(l) = old::<dna::OpacityGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilOpacityModifierData::dna_default();
+    md.flag = 0;
+    if has(l.flag, NORMALIZE) {
+        md.flag |= MOD_GREASE_PENCIL_OPACITY_USE_UNIFORM_OPACITY;
+    }
+    if has(l.flag, WEIGHT_FACTOR) {
+        md.flag |= MOD_GREASE_PENCIL_OPACITY_USE_WEIGHT_AS_FACTOR;
+    }
+    // `GP_MODIFY_COLOR_BOTH/STROKE/FILL/HARDNESS` -> `MOD_GREASE_PENCIL_COLOR_*`.
+    md.color_mode = mapped(i32::from(l.modify_color), &[(0, 2u8), (1, 0), (2, 1), (3, 3)], md.color_mode);
+    md.color_factor = l.factor;
+    md.hardness_factor = l.hardness;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        custom_curve: Some(l.curve_intensity),
+        use_custom_curve: has(l.flag, CUSTOM_CURVE),
+    }
+    .apply(&mut md.influence);
+    let (_, name) = add_common(main, ob, &md, MOD_OPACITY, "Opacity", legacy);
+    let root = format!("modifiers[\"{}\"]", escape(&name));
+    convert_paths(main, ob, &root, &root, &[(".factor", ".color_factor")], |_, _, _| {});
+    convert_paths(main, ob, &root, &root, &[(".hardness", ".hardness_factor")], |_, _, _| {});
+    true
+}
+
+/// `legacy_object_modifier_outline`.
+fn outline(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 2;
+    const INVERT_MATERIAL: i32 = 1 << 3;
+    const KEEP_SHAPE: i32 = 1 << 4;
+    let Some(l) = old::<dna::OutlineGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilOutlineModifierData::dna_default();
+    md.flag = if has(l.flag, KEEP_SHAPE) { MOD_GREASE_PENCIL_OUTLINE_KEEP_SHAPE } else { 0 };
+    md.object = l.object;
+    md.outline_material = l.outline_material;
+    md.sample_length = l.sample_length;
+    md.subdiv = l.subdiv;
+    md.thickness = l.thickness;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_OUTLINE, "Outline", legacy);
+    true
+}
+
+/// `legacy_object_modifier_shrinkwrap`.
+fn shrinkwrap(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    const INVERT_VGROUP: i32 = 1 << 6;
+    let Some(l) = old::<dna::ShrinkwrapGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilShrinkwrapModifierData::dna_default();
+    // Shrinkwrap's enums and flags have no types of their own: copied as they are.
+    md.shrink_type = l.shrink_type;
+    md.shrink_opts = l.shrink_opts;
+    md.shrink_mode = l.shrink_mode;
+    md.proj_axis = l.proj_axis;
+    md.target = l.target;
+    md.aux_target = l.aux_target;
+    md.keep_dist = l.keep_dist;
+    md.proj_limit = l.proj_limit;
+    md.subsurf_levels = l.subsurf_levels;
+    md.smooth_factor = l.smooth_factor;
+    md.smooth_step = l.smooth_step;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_SHRINKWRAP, "Shrinkwrap", legacy);
+    true
+}
+
+/// `legacy_object_modifier_smooth`.
+fn smooth(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const MOD_LOCATION: i32 = 1;
+    const MOD_STRENGTH: i32 = 1 << 1;
+    const MOD_THICKNESS: i32 = 1 << 2;
+    const INVERT_LAYER: i32 = 1 << 3;
+    const INVERT_PASS: i32 = 1 << 4;
+    const INVERT_VGROUP: i32 = 1 << 5;
+    const MOD_UV: i32 = 1 << 6;
+    const INVERT_LAYERPASS: i32 = 1 << 7;
+    // The original's own value: the same bit as `INVERT_PASS`.
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    const CUSTOM_CURVE: i32 = 1 << 8;
+    const KEEP_SHAPE: i32 = 1 << 9;
+    let Some(l) = old::<dna::SmoothGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilSmoothModifierData::dna_default();
+    md.flag = 0;
+    for (from, to) in [
+        (MOD_LOCATION, MOD_GREASE_PENCIL_SMOOTH_MOD_LOCATION),
+        (MOD_STRENGTH, MOD_GREASE_PENCIL_SMOOTH_MOD_STRENGTH),
+        (MOD_THICKNESS, MOD_GREASE_PENCIL_SMOOTH_MOD_THICKNESS),
+        (MOD_UV, MOD_GREASE_PENCIL_SMOOTH_MOD_UV),
+        (KEEP_SHAPE, MOD_GREASE_PENCIL_SMOOTH_KEEP_SHAPE),
+    ] {
+        if has(l.flag, from) {
+            md.flag |= to;
+        }
+    }
+    md.factor = l.factor;
+    md.step = l.step;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        custom_curve: Some(l.curve_intensity),
+        use_custom_curve: has(l.flag, CUSTOM_CURVE),
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_SMOOTH, "Smooth", legacy);
+    true
+}
+
+/// `legacy_object_modifier_subdiv`.
+fn subdiv(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1 << 1;
+    const INVERT_PASS: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    let Some(l) = old::<dna::SubdivGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilSubdivModifierData::dna_default();
+    // `GP_SUBDIV_CATMULL/SIMPLE` -> `MOD_GREASE_PENCIL_SUBDIV_*`.
+    md.r#type = mapped(i32::from(l.r#type), &[(0, 0), (1, 1)], md.r#type);
+    md.level = l.level;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_SUBDIV, "Subdivide", legacy);
+    true
+}
+
+/// `legacy_object_modifier_texture`.
+fn texture(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_VGROUP: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const INVERT_MATERIAL: i32 = 1 << 4;
+    let Some(l) = old::<dna::TextureGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilTextureModifierData::dna_default();
+    // `STROKE/FILL/STROKE_AND_FILL` -> `MOD_GREASE_PENCIL_TEXTURE_*`.
+    md.mode = mapped(i32::from(l.mode), &[(0, 0i16), (1, 1), (2, 2)], md.mode);
+    // `GP_TEX_FIT_STROKE/CONSTANT_LENGTH` -> `MOD_GREASE_PENCIL_TEXTURE_FIT_STROKE/CONSTANT_LENGTH`.
+    md.fit_method = mapped(i32::from(l.fit_method), &[(0, 0i16), (1, 1)], md.fit_method);
+    md.uv_offset = l.uv_offset;
+    md.uv_scale = l.uv_scale;
+    md.fill_rotation = l.fill_rotation;
+    md.fill_offset = l.fill_offset;
+    md.fill_scale = l.fill_scale;
+    md.layer_pass = l.layer_pass;
+    md.alignment_rotation = l.alignment_rotation;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_TEXTURE, "TextureMapping", legacy);
+    true
+}
+
+/// `legacy_object_modifier_time`.
+fn time(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const KEEP_LOOP: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 2;
+    const CUSTOM_RANGE: i32 = 1 << 3;
+    let Some(l) = old::<dna::TimeGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilTimeModifierData::dna_default();
+    md.flag = 0;
+    if has(l.flag, CUSTOM_RANGE) {
+        md.flag |= MOD_GREASE_PENCIL_TIME_CUSTOM_RANGE;
+    }
+    if has(l.flag, KEEP_LOOP) {
+        md.flag |= MOD_GREASE_PENCIL_TIME_KEEP_LOOP;
+    }
+    // `GP_TIME_MODE_NORMAL/REVERSE/FIX/PINGPONG/CHAIN` -> `MOD_GREASE_PENCIL_TIME_MODE_*`.
+    md.mode = mapped(l.mode, &[(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)], md.mode);
+    md.offset = l.offset;
+    md.frame_scale = l.frame_scale;
+    md.sfra = l.sfra;
+    md.efra = l.efra;
+    md.segment_active_index = l.segment_active_index;
+    // The array `init_data` made is replaced by one segment per old segment.
+    let segments: Vec<dna::GreasePencilTimeModifierSegment> =
+        old_segments::<dna::TimeGpencilModifierSegment>(main, block, l.segments, l.segments_len)
+            .iter()
+            .map(|src| {
+                let mut dst: dna::GreasePencilTimeModifierSegment = bytemuck::Zeroable::zeroed();
+                copy_str(&mut dst.name, &src.name);
+                // `GP_TIME_SEG_MODE_NORMAL/REVERSE/PINGPONG` -> `MOD_GREASE_PENCIL_TIME_SEG_MODE_*`.
+                dst.segment_mode = mapped(src.seg_mode, &[(0, 0), (1, 1), (2, 2)], 0);
+                dst.segment_start = src.seg_start;
+                dst.segment_end = src.seg_end;
+                dst.segment_repeat = src.seg_repeat;
+                dst
+            })
+            .collect();
+    // The old modifier has a material pointer, which it never uses.
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    let (b, _) = add_common(main, ob, &md, MOD_TIME, "TimeOffset", legacy);
+    let array = if segments.is_empty() { Ptr::NULL } else { main.add_data(ob, &segments) };
+    modify_head::<dna::GreasePencilTimeModifierData>(main, b, |m| {
+        m.segments_array = array;
+        m.segments_num = segments.len() as i32;
+    });
+    true
+}
+
+// The old weight modifiers' flags (`eWeightGpencil_Flag`).
+const GP_WEIGHT_INVERT_LAYER: i32 = 1;
+const GP_WEIGHT_INVERT_PASS: i32 = 1 << 1;
+const GP_WEIGHT_INVERT_VGROUP: i32 = 1 << 2;
+const GP_WEIGHT_INVERT_LAYERPASS: i32 = 1 << 3;
+const GP_WEIGHT_INVERT_MATERIAL: i32 = 1 << 4;
+const GP_WEIGHT_MULTIPLY_DATA: i32 = 1 << 5;
+const GP_WEIGHT_INVERT_OUTPUT: i32 = 1 << 6;
+
+/// `legacy_object_modifier_weight_angle`.
+fn weight_angle(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    let Some(l) = old::<dna::WeightAngleGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilWeightAngleModifierData::dna_default();
+    md.flag = 0;
+    if has(l.flag, GP_WEIGHT_MULTIPLY_DATA) {
+        md.flag |= MOD_GREASE_PENCIL_WEIGHT_ANGLE_MULTIPLY_DATA;
+    }
+    if has(l.flag, GP_WEIGHT_INVERT_OUTPUT) {
+        md.flag |= MOD_GREASE_PENCIL_WEIGHT_ANGLE_INVERT_OUTPUT;
+    }
+    // `GP_SPACE_LOCAL/WORLD` -> `MOD_GREASE_PENCIL_WEIGHT_ANGLE_SPACE_*`.
+    md.space = mapped(i32::from(l.space), &[(0, 0i16), (1, 1)], md.space);
+    md.axis = l.axis;
+    copy_str(&mut md.target_vgname, &l.target_vgname);
+    md.min_weight = l.min_weight;
+    md.angle = l.angle;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, GP_WEIGHT_INVERT_LAYER),
+        invert_layer_pass: has(l.flag, GP_WEIGHT_INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, GP_WEIGHT_INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, GP_WEIGHT_INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, GP_WEIGHT_INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_WEIGHT_ANGLE, "Weight Angle", legacy);
+    true
+}
+
+/// `legacy_object_modifier_weight_proximity`.
+fn weight_proximity(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    let Some(l) = old::<dna::WeightProxGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilWeightProximityModifierData::dna_default();
+    md.flag = 0;
+    if has(l.flag, GP_WEIGHT_MULTIPLY_DATA) {
+        md.flag |= MOD_GREASE_PENCIL_WEIGHT_PROXIMITY_MULTIPLY_DATA;
+    }
+    if has(l.flag, GP_WEIGHT_INVERT_OUTPUT) {
+        md.flag |= MOD_GREASE_PENCIL_WEIGHT_PROXIMITY_INVERT_OUTPUT;
+    }
+    copy_str(&mut md.target_vgname, &l.target_vgname);
+    md.min_weight = l.min_weight;
+    md.dist_start = l.dist_start;
+    md.dist_end = l.dist_end;
+    md.object = l.object;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, GP_WEIGHT_INVERT_LAYER),
+        invert_layer_pass: has(l.flag, GP_WEIGHT_INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, GP_WEIGHT_INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, GP_WEIGHT_INVERT_PASS),
+        vertex_group: &l.vgname,
+        invert_vertex_group: has(l.flag, GP_WEIGHT_INVERT_VGROUP),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_WEIGHT_PROXIMITY, "Weight Proximity", legacy);
+    true
+}
+
+/// `legacy_object_modifier_lineart`, with `greasepencil::convert::lineart_wrap_v3` (same file):
+/// the old modifier's settings, its thickness (in pixels) as a radius.
+fn lineart(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    let Some(l) = old::<dna::LineartGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilLineartModifierData::dna_default();
+    md.edge_types = l.edge_types;
+    md.source_type = l.source_type;
+    md.use_multiple_levels = l.use_multiple_levels;
+    md.level_start = l.level_start;
+    md.level_end = l.level_end;
+    md.source_camera = l.source_camera;
+    md.light_contour_object = l.light_contour_object;
+    md.source_object = l.source_object;
+    md.source_collection = l.source_collection;
+    md.target_material = l.target_material;
+    copy_str(&mut md.target_layer, &l.target_layer);
+    copy_str(&mut md.source_vertex_group, &l.source_vertex_group);
+    copy_str(&mut md.vgname, &l.vgname);
+    md.overscan = l.overscan;
+    md.shadow_camera_fov = l.shadow_camera_fov;
+    md.shadow_camera_size = l.shadow_camera_size;
+    md.shadow_camera_near = l.shadow_camera_near;
+    md.shadow_camera_far = l.shadow_camera_far;
+    md.opacity = l.opacity;
+    md.radius = f32::from(l.thickness) * LEGACY_RADIUS_CONVERSION_FACTOR;
+    md.mask_switches = l.mask_switches;
+    md.material_mask_bits = l.material_mask_bits;
+    md.intersection_mask = l.intersection_mask;
+    md.shadow_selection = l.shadow_selection;
+    md.silhouette_selection = l.silhouette_selection;
+    md.crease_threshold = l.crease_threshold;
+    md.angle_splitting_threshold = l.angle_splitting_threshold;
+    md.chain_smooth_tolerance = l.chain_smooth_tolerance;
+    md.chaining_image_threshold = l.chaining_image_threshold;
+    md.calculation_flags = l.calculation_flags;
+    md.flags = l.flags;
+    md.stroke_depth_offset = l.stroke_depth_offset;
+    md.level_start_override = l.level_start_override;
+    md.level_end_override = l.level_end_override;
+    md.edge_types_override = l.edge_types_override;
+    md.shadow_selection_override = l.shadow_selection_override;
+    md.shadow_use_silhouette_override = l.shadow_use_silhouette_override;
+    md.cache = l.cache;
+    md.la_data_ptr = l.la_data_ptr;
+    add_common(main, ob, &md, MOD_LINEART, "Lineart", legacy);
+    true
+}
+
+/// `legacy_object_modifier_build`.
+fn build(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const RESTRICT_TIME: i32 = 1 << 2;
+    const INVERT_LAYERPASS: i32 = 1 << 3;
+    const USE_FADING: i32 = 1 << 4;
+    let Some(l) = old::<dna::BuildGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilBuildModifierData::dna_default();
+    let flag = i32::from(l.flag);
+    md.flag = 0;
+    if has(flag, RESTRICT_TIME) {
+        md.flag |= MOD_GREASE_PENCIL_BUILD_RESTRICT_TIME;
+    }
+    if has(flag, USE_FADING) {
+        md.flag |= MOD_GREASE_PENCIL_BUILD_USE_FADING;
+    }
+    // Each `switch` has a default case: sequential, start, frames, grow.
+    md.mode = mapped(i32::from(l.mode), &[(1, 1i16), (2, 2)], 0);
+    md.time_alignment = mapped(i32::from(l.time_alignment), &[(1, 1i16)], 0);
+    md.time_mode = mapped(i32::from(l.time_mode), &[(1, 1i16), (2, 2)], 0);
+    md.transition = mapped(i32::from(l.transition), &[(1, 1i16), (2, 2)], 0);
+    md.start_frame = l.start_frame;
+    md.end_frame = l.end_frame;
+    md.start_delay = l.start_delay;
+    md.length = l.length;
+    md.fade_fac = l.fade_fac;
+    md.fade_opacity_strength = l.fade_opacity_strength;
+    md.fade_thickness_strength = l.fade_thickness_strength;
+    md.percentage_fac = l.percentage_fac;
+    md.speed_fac = l.speed_fac;
+    md.speed_maxgap = l.speed_maxgap;
+    md.object = l.object;
+    copy_str(&mut md.target_vgname, &l.target_vgname);
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(flag, INVERT_LAYER),
+        invert_layer_pass: has(flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: false,
+        invert_material_pass: has(flag, INVERT_PASS),
+        vertex_group: &l.target_vgname,
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    add_common(main, ob, &md, MOD_BUILD, "Build", legacy);
+    true
+}
+
+/// `legacy_object_modifier_simplify`.
+fn simplify(main: &mut Main<'_>, ob: usize, block: usize, legacy: &GpencilModifierData) -> bool {
+    const INVERT_LAYER: i32 = 1;
+    const INVERT_PASS: i32 = 1 << 1;
+    const INVERT_LAYERPASS: i32 = 1 << 2;
+    const INVERT_MATERIAL: i32 = 1 << 3;
+    let Some(l) = old::<dna::SimplifyGpencilModifierData>(main, block) else { return false };
+    let mut md = dna::GreasePencilSimplifyModifierData::dna_default();
+    // `GP_SIMPLIFY_FIXED/ADAPTIVE/SAMPLE/MERGE` -> `MOD_GREASE_PENCIL_SIMPLIFY_*`.
+    md.mode = mapped(i32::from(l.mode), &[(0, 0i16), (1, 1), (2, 2), (3, 3)], md.mode);
+    md.step = l.step;
+    md.factor = l.factor;
+    md.length = l.length;
+    md.sharp_threshold = l.sharp_threshold;
+    md.distance = l.distance;
+    Influence {
+        layer: &l.layername,
+        layer_pass: l.layer_pass,
+        invert_layer: has(l.flag, INVERT_LAYER),
+        invert_layer_pass: has(l.flag, INVERT_LAYERPASS),
+        material: l.material,
+        material_pass: l.pass_index,
+        invert_material: has(l.flag, INVERT_MATERIAL),
+        invert_material_pass: has(l.flag, INVERT_PASS),
+        ..Influence::default()
+    }
+    .apply(&mut md.influence);
+    let (b, _) = add_common(main, ob, &md, MOD_SIMPLIFY, "Simplify", legacy);
+    // No curve is passed on: the one `init_data` made stays.
+    init_influence_curve::<dna::GreasePencilSimplifyModifierData>(main, ob, b, |m, c| m.influence.custom_curve = c);
+    true
+}
+
+/// `legacy_object_thickness_modifier_thickness_anim`: the animation of the thickness modifiers'
+/// "uniform thickness", which now is a radius, scaled to it (`fcurve_convert_thickness_cb`).
+pub(super) fn thickness_animation(main: &mut Main<'_>, ob: usize) {
+    let mut handles_stale = false;
+    for md in modifiers(main, ob) {
+        let Some(m) = head::<ModifierData>(main, md).filter(|m| m.r#type == MOD_THICKNESS) else { continue };
+        let root = format!("modifiers[\"{}\"]", escape(&dna::str_of(&m.name)));
+        // The path stays; `fcurves_convert` finds the F-curves by their complete path.
+        convert_paths(main, ob, &root, &root, &[(".thickness", ".thickness")], |main, owner, f| {
+            handles_stale |= scale_fcurve_values(main, owner, f, LEGACY_RADIUS_CONVERSION_FACTOR);
+        });
+    }
+    if handles_stale {
+        main.miss(
+            "4.3.3 thickness modifier's animation: handles recalculated after scaling (BKE_fcurve_handles_recalc)",
+        );
+    }
+}
+
+/// `fcurve_convert_thickness_cb` without its last line: every key's values (handles too) and
+/// every sample times `factor`, the "int values" flag off. Returns whether there were keys,
+/// whose handles the original recalculates (`BKE_fcurve_handles_recalc`, which is in blenkernel,
+/// above this crate).
+fn scale_fcurve_values(main: &mut Main<'_>, owner: usize, f: usize, factor: f32) -> bool {
+    const FCURVE_INT_VALUES: i16 = 1 << 11;
+    let Some(c) = main.get::<dna::FCurve>(f, 0) else { return false };
+    let mut keys_changed = false;
+    if let Some(b) = main.resolve(owner, c.bezt) {
+        let mut keys = main.get_all::<dna::BezTriple>(b);
+        for k in keys.iter_mut().take(c.totvert as usize) {
+            for v in &mut k.vec {
+                v[1] *= factor;
+            }
+            keys_changed = true;
+        }
+        main.set_array(b, &keys);
+    }
+    if let Some(b) = main.resolve(owner, c.fpt) {
+        let mut points = main.get_all::<dna::FPoint>(b);
+        for p in points.iter_mut().take(c.totvert as usize) {
+            p.vec[1] *= factor;
+        }
+        main.set_array(b, &points);
+    }
+    main.modify::<dna::FCurve>(f, 0, |c| c.flag &= !FCURVE_INT_VALUES);
+    keys_changed
 }
