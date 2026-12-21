@@ -18,6 +18,13 @@ Then what the evaluated objects are drawn with, one file and pictures for each w
 that modifiers rebuild, an object colour and a material animated by keys. Last, a rig whose bone
 shape follows another bone (custom_tx) in v503_graph_boneshape.blend, and the matrices Blender
 posed it with in v503_graph_boneshape.json (no picture: the Workbench engine does not draw bones).
+
+Then the material of each slot, which an evaluated object takes from its evaluated data
+(BKE_object_material_get_eval): a Boolean in Transfer mode brings its operand's materials, an object that
+overrides a slot, one that overrides it with no material (v503_graph_materials.blend and its picture). The
+slots of legacy curves, metaballs and volumes, with the names Blender gives them, are in
+v503_graph_slots.json beside v503_graph_slots.blend (no picture: the Workbench engine draws what
+those evaluate to, which is not ported yet).
 """
 
 import json
@@ -289,6 +296,131 @@ def build_attributes():
     return scene
 
 
+def finish_scene(scene):
+    """Camera and Workbench settings of the scenes above."""
+    cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+    scene.collection.objects.link(cam)
+    cam.location = (7.5, -7.5, 6.0)
+    cam.rotation_euler = (math.radians(60.0), 0.0, math.radians(45.0))
+    scene.camera = cam
+    scene.render.engine = "BLENDER_WORKBENCH"
+    scene.render.resolution_x, scene.render.resolution_y = WIDTH, HEIGHT
+    scene.render.resolution_percentage = 100
+    scene.render.dither_intensity = 0.0
+    scene.display.render_aa = "OFF"
+    scene.display.shading.light = "STUDIO"
+    scene.frame_set(1)
+
+
+def build_materials():
+    """Meshes whose slots the evaluated data decides."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, 24
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.color = (0.05, 0.05, 0.05)
+    ops = bpy.ops.mesh
+
+    # A cube with a sphere cut out of one corner; the faces the sphere made keep the sphere's material.
+    cube = mesh_object("Cube", lambda: ops.primitive_cube_add(size=1.3), (-2.4, 0.0, 0.65), (0.8, 0.2, 0.2))
+    operand = mesh_object("Operand", lambda: ops.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.55),
+                          (-2.0, -0.4, 1.1), (0.2, 0.3, 0.9))
+    operand.hide_render = True
+    b = cube.modifiers.new("Boolean", "BOOLEAN")
+    b.operation, b.object, b.solver, b.material_mode = "DIFFERENCE", operand, "EXACT", "TRANSFER"
+
+    # The same with the faces told apart by index, which brings the cube's own materials only.
+    index = mesh_object("Index", lambda: ops.primitive_cube_add(size=1.3), (-2.4, 2.6, 0.65), (0.8, 0.5, 0.1))
+    cutter = mesh_object("Cutter", lambda: ops.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.55),
+                         (-2.0, 2.2, 1.1), (0.1, 0.8, 0.8))
+    cutter.hide_render = True
+    b = index.modifiers.new("Boolean", "BOOLEAN")
+    b.operation, b.object, b.solver, b.material_mode = "DIFFERENCE", cutter, "EXACT", "INDEX"
+
+    # A slot the object overrides, and one it overrides with no material (the data's shows).
+    over = mesh_object("Override", lambda: ops.primitive_cube_add(size=0.9), (0.4, -1.2, 0.45), (0.3, 0.7, 0.3))
+    over.material_slots[0].link = "OBJECT"
+    over.material_slots[0].material = material("Yellow", (0.9, 0.8, 0.1))
+    empty = mesh_object("OverrideEmpty", lambda: ops.primitive_cube_add(size=0.9), (1.8, -1.2, 0.45), (0.2, 0.6, 0.7))
+    empty.material_slots[0].link = "OBJECT"
+    empty.material_slots[0].material = None
+
+    mesh_object("Floor", lambda: ops.primitive_plane_add(size=9.0), (0.0, 0.0, 0.0), (0.4, 0.4, 0.4))
+    finish_scene(scene)
+    return scene
+
+
+def build_slots(out):
+    """Legacy curves, a metaball and a volume with materials, and what Blender says their slots are."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    red, green = material("Red", (0.8, 0.2, 0.2)), material("Green", (0.2, 0.7, 0.3))
+    blue, yellow = material("Blue", (0.2, 0.3, 0.9)), material("Yellow", (0.9, 0.8, 0.1))
+
+    def link(name, data):
+        ob = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(ob)
+        return ob
+
+    def curve(name):
+        cu = bpy.data.curves.new(name, "CURVE")
+        sp = cu.splines.new("POLY")
+        sp.points.add(2)
+        for point, co in zip(sp.points, [(0, 0, 0, 1), (1, 0, 1, 1), (2, 0, 0, 1)]):
+            point.co = co
+        return cu
+
+    two = curve("Two")
+    two.materials.append(red)
+    two.materials.append(green)
+    link("CurveTwo", two)
+    over = curve("Over")
+    over.materials.append(red)
+    over.materials.append(green)
+    ob = link("CurveOverride", over)
+    ob.material_slots[0].link = "OBJECT"
+    ob.material_slots[0].material = yellow
+    hole = curve("Hole")
+    hole.materials.append(blue)
+    ob = link("CurveOverrideEmpty", hole)
+    ob.material_slots[0].link = "OBJECT"
+    ob.material_slots[0].material = None
+    surface = bpy.data.curves.new("Surf", "SURFACE")
+    surface.materials.append(green)
+    link("Surface", surface)
+    ball = bpy.data.metaballs.new("Ball")
+    ball.elements.new()
+    ball.materials.append(blue)
+    link("Meta", ball)
+    link("MetaTwo", ball)
+    vol = bpy.data.volumes.new("Vol")
+    vol.materials.append(yellow)
+    link("Volume", vol)
+    bare = bpy.data.volumes.new("Bare")
+    link("VolumeNone", bare)
+    # Meshes for the Boolean modes as well.
+    bpy.ops.mesh.primitive_cube_add(size=1.0)
+    cube = bpy.context.active_object
+    cube.name = "Cube"
+    cube.data.materials.append(red)
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.6, location=(0.3, 0.3, 0.3))
+    sph = bpy.context.active_object
+    sph.name = "Sphere"
+    sph.data.materials.append(blue)
+    sph.data.materials.append(green)
+    b = cube.modifiers.new("Boolean", "BOOLEAN")
+    b.operation, b.object, b.solver, b.material_mode = "DIFFERENCE", sph, "EXACT", "TRANSFER"
+    scene.frame_set(1)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_slots.blend"), compress=True)
+    graph = bpy.context.evaluated_depsgraph_get()
+    slots = {}
+    for ob in scene.objects:
+        ev = ob.evaluated_get(graph)
+        slots[ob.name] = [s.material.name if s.material else None for s in ev.material_slots]
+    with open(os.path.join(out, "v503_graph_slots.json"), "w") as f:
+        json.dump(slots, f, indent=1, sort_keys=True)
+
+
 def build_boneshape(out):
     """A bone drawn as an object shape that follows another bone; what Blender posed them with."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -362,6 +494,10 @@ def main():
         for frame in frames:
             render(scene, out, frame, "v503_graph_attrs_%s" % kind)
     build_boneshape(out)
+    scene = build_materials()
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "v503_graph_materials.blend"), compress=True)
+    render(scene, out, 1, "v503_graph_materials")
+    build_slots(out)
     print("GRAPHPIC done")
 
 

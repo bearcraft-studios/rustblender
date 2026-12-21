@@ -114,22 +114,11 @@ impl ObjectRef {
             .and_then(|id| id.deref("lib"))
             .and_then(|l| l.first())
             .and_then(|l| l.string("filepath").or_else(|| l.string("name")).map(|s| s.into_owned()));
-        // Materials of the data (meshes, point clouds and curves), or the object's own in their place.
-        let data_slots = o
-            .data
-            .and_then(|d| file.block(d))
-            .filter(|b| matches!(b.bhead().code_str().as_str(), "ME" | "PT" | "CV"))
-            .and_then(|b| b.first())
-            .map(|data| {
-                let n = data.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-                blenkernel::mesh::material_slots(file, &data, "mat", n)
-            })
-            .unwrap_or_default();
-        let slots = o.materials.len().max(data_slots.len());
-        let material_blocks: Vec<Option<u32>> = match file.block(o.object).and_then(blenkernel::object::Object::read) {
-            Some(ob) => (0..slots).map(|s| blenkernel::object::material_get(&ob, &data_slots, s)).collect(),
-            None => vec![None; slots],
-        };
+        // The material blocks as the object evaluated them (`BKE_object_material_get_eval`: its own slots, else
+        // its evaluated data's), a slot the object's list lacks is an empty one.
+        let slots = o.materials.len().max(o.material_blocks.len());
+        let material_blocks: Vec<Option<u32>> =
+            (0..slots).map(|s| o.material_blocks.get(s).copied().flatten()).collect();
         // The materials as the object evaluated them (animated values); a slot the object's list lacks is
         // an empty one.
         let materials = (0..slots).map(|s| o.materials.get(s).copied().unwrap_or(MaterialDisplay::DEFAULT)).collect();

@@ -62,6 +62,9 @@ fn evaluated_scene_looks_like_the_original() {
         ("v503_graph_attrs_object", 12, true),
         ("v503_graph_attrs_material", 1, true),
         ("v503_graph_attrs_material", 12, true),
+        // The materials of an evaluated object's slots (`BKE_object_material_get_eval`): a Boolean in Transfer mode
+        // brings its operand's, slots the object overrides, with a material and without.
+        ("v503_graph_materials", 1, true),
     ];
     for (blend, frame, has_world) in cases {
         let file = Arc::new(BlendFile::open(data(&format!("{blend}.blend"))).unwrap());

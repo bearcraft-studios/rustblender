@@ -1,0 +1,35 @@
+{
+ "Cube": [
+  "Red",
+  "Blue",
+  "Green"
+ ],
+ "CurveOverride": [
+  "Yellow",
+  "Green"
+ ],
+ "CurveOverrideEmpty": [
+  "Blue"
+ ],
+ "CurveTwo": [
+  "Red",
+  "Green"
+ ],
+ "Meta": [
+  "Blue"
+ ],
+ "MetaTwo": [
+  "Blue"
+ ],
+ "Sphere": [
+  "Blue",
+  "Green"
+ ],
+ "Surface": [
+  "Green"
+ ],
+ "Volume": [
+  "Yellow"
+ ],
+ "VolumeNone": []
+}

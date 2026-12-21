@@ -12,27 +12,31 @@
 //! are the evaluated ones' (animated ones included); a bone shape's `custom_tx` finds its channel in the
 //! evaluated pose (draw's `overlay_bone`).
 //!
+//! The material of each slot is `BKE_object_material_get_eval`'s: the evaluated object's own, else the
+//! slot of its evaluated data (a Boolean in Transfer mode brings its operand's materials).
+//!
 //! **Seams:** an evaluated mesh's custom normals unless the modifiers kept them as the `custom_normal`
-//! attribute; the bone overlay in edit mode with the graph.
+//! attribute; the bone overlay in edit mode with the graph; the evaluated edit mesh's materials of a mesh in
+//! edit mode (`get_evaluated_object_data_with_materials`); Grease Pencil's materials.
 
+use crate::builder::lookup::data_materials;
 use crate::depsgraph::{Depsgraph, EvalMode};
 use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written};
 use crate::parts::Parts;
 use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::EvalPose;
 use blenkernel::attribute_storage::{AttrData, AttrValues, Attribute};
-use blenkernel::bmain::{IdRef, Main};
-use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_MESH};
+use blenkernel::bmain::{IdData, IdRef, Main};
+use blenkernel::dna_enums::{BASE_SELECTED, OB_ARMATURE, OB_EMPTY, OB_MESH};
 use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
-use blenkernel::object::Object as FileObject;
-use blenkernel::object_runtime::OB_VISIBLE_SELF;
-use blenkernel::scene::{
-    EVALUATED_MESH_KEYS, EvaluatedAttributes, PosedBone, object_color, object_material_blocks, world_color,
-};
+use blenkernel::object::{Object as FileObject, material_count_eval, material_get_eval};
+use blenkernel::object_runtime::{EvalData, OB_VISIBLE_SELF};
+use blenkernel::scene::{EVALUATED_MESH_KEYS, EvaluatedAttributes, PosedBone, object_color, world_color};
 use blenkernel::{DisplayObject, DisplayScene, Mesh};
 use blenloader::BlendFile;
 use bmesh::MeshData;
+use dna::Ptr;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -107,7 +111,7 @@ impl Blocks<'_> {
 #[must_use]
 pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> DisplayScene {
     let mut by_name = FxHashMap::default();
-    for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"SC", *b"MA"] {
+    for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"CU", *b"MB", *b"VO", *b"SC", *b"MA"] {
         let prefix = String::from_utf8_lossy(&code).into_owned();
         by_name.extend(file.ids(code).map(|b| (format!("{prefix}{}", b.id_name()), b.index)));
     }
@@ -166,12 +170,11 @@ fn display_object(
     let ob = main.own::<dna::Object>(shown.ob)?;
     let original = out.all_objects.get(&block)?;
     let name = original.name.clone();
-    let materials = materials
-        .entry(block)
-        .or_insert_with(|| evaluated_materials(graph, blocks.file, material_ids, original))
-        .clone();
     let eval = graph.eval(shown.id_node)?;
     let data_eval = eval.object.data_eval.as_ref();
+    let slots = evaluated_material_blocks(graph, main, blocks, shown, &eval.data, data_eval);
+    let materials =
+        materials.entry(block).or_insert_with(|| evaluated_materials(graph, blocks.file, material_ids, &slots)).clone();
     let kind = i64::from(ob.r#type);
     let mut mesh = None;
     if kind == i64::from(OB_MESH)
@@ -202,6 +205,7 @@ fn display_object(
         data: shown.ob_data.and_then(|d| blocks.of(main, d)),
         world: shown.object_to_world,
         materials,
+        material_blocks: slots,
         selected: shown.base_flag & BASE_SELECTED != 0,
         active: shown.dupli.is_none() && active == Some(shown.ob),
         mesh,
@@ -211,19 +215,51 @@ fn display_object(
     })
 }
 
-/// What an object's slots are drawn with, from the materials as the graph evaluated them
-/// (`BKE_object_material_get_eval`, then `Material::from_material`'s values): animated values are in the
-/// evaluated copy, not in the file's block. A material the graph doesn't hold is read from the file.
+/// The material block of each slot of an evaluated object (at least one), as `BKE_object_material_get_eval`
+/// takes them: the evaluated object's own materials where it overrides a slot, else the slots of its
+/// evaluated data. The evaluated data of a mesh the modifiers changed is that mesh, with the materials
+/// they gave it (a Boolean in Transfer mode adds its operand's, as Main ID indices); of any other data the
+/// graph's copy.
+fn evaluated_material_blocks(
+    graph: &Depsgraph,
+    main: &Main,
+    blocks: &Blocks<'_>,
+    shown: &DrawObject,
+    eval: &IdData,
+    data_eval: Option<&Arc<dyn EvalData>>,
+) -> Vec<Option<u32>> {
+    let Some(d) = eval.own::<dna::Object>() else { return vec![None] };
+    let block_of = |p: Ptr| main.find(p).and_then(|id| blocks.of(main, id));
+    let own: Vec<Option<u32>> = eval.array::<Ptr>(d.mat, d.totcol).iter().map(|&p| block_of(p)).collect();
+    let bits: Vec<bool> = eval.array::<u8>(d.matbits, d.totcol).iter().map(|&b| b != 0).collect();
+    let data: Vec<Option<u32>> = match EvaluatedMesh::of(data_eval).and_then(EvaluatedMesh::changed) {
+        Some(changed) => changed.materials.iter().map(|m| m.and_then(|m| blocks.of(main, IdRef(m)))).collect(),
+        None => shown
+            .ob_data
+            .and_then(|id| graph.evaluated(id))
+            .map(|e| data_materials(&e.data).into_iter().map(block_of).collect())
+            .unwrap_or_default(),
+    };
+    let is_empty = i32::from(d.r#type) == OB_EMPTY;
+    let slots = material_count_eval(is_empty, own.len(), data.len()).max(1);
+    (1..=slots)
+        .map(|act| material_get_eval(is_empty, &own, &bits, &data, i32::try_from(act).unwrap_or(i32::MAX)))
+        .collect()
+}
+
+/// What each slot is drawn with, from the materials as the graph evaluated them (`Material::from_material`'s
+/// values): animated values are in the evaluated copy, not in the file's block. A material the graph doesn't
+/// hold is read from the file.
 fn evaluated_materials(
     graph: &Depsgraph,
     file: &BlendFile,
     material_ids: &FxHashMap<u32, IdRef>,
-    ob: &FileObject,
+    slots: &[Option<u32>],
 ) -> Vec<MaterialDisplay> {
-    object_material_blocks(file, ob)
-        .into_iter()
+    slots
+        .iter()
         .map(|block| {
-            let Some(block) = block else { return MaterialDisplay::DEFAULT };
+            let Some(block) = *block else { return MaterialDisplay::DEFAULT };
             let evaluated = material_ids.get(&block).and_then(|id| graph.evaluated(*id));
             match evaluated.as_ref().and_then(|e| e.data.own::<dna::Material>()) {
                 Some(ma) => MaterialDisplay::of_evaluated(ma),

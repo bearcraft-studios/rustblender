@@ -4,8 +4,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/blenkernel/intern/object.cc (v5.3.1): `BKE_object_to_mat4`,
-// `BKE_object_rot_to_mat3`, `BKE_object_scale_to_mat3`, `solve_parenting` and
-// `BKE_object_material_get`.
+// `BKE_object_rot_to_mat3`, `BKE_object_scale_to_mat3`, `solve_parenting`,
+// `BKE_object_material_get`, and from material.cc `BKE_object_material_count_eval` and
+// `BKE_object_material_get_eval`.
 
 use blenlib::math_rotation::{axis_angle_to_mat3, eulo_to_mat3, normalize_qt, quat_to_mat3};
 use blenlib::{Float3x3, Float4x4, mul_v3_v3};
@@ -208,5 +209,66 @@ pub fn material_get(ob: &Object, data_materials: &[Option<u32>], slot: usize) ->
         ob.materials.get(slot).copied().flatten()
     } else {
         data_materials.get(slot).copied().flatten()
+    }
+}
+
+/// `BKE_object_material_count_eval(ob, data)`: the slots an evaluated object has, the larger of its own
+/// (`totcol`) and its evaluated data's (`BKE_id_material_len_p`); an empty has none.
+#[must_use]
+pub fn material_count_eval(is_empty: bool, ob_totcol: usize, data_slots: usize) -> usize {
+    if is_empty { 0 } else { ob_totcol.max(data_slots) }
+}
+
+/// `BKE_object_material_get_eval(ob, data, act)` with `act` 1-based as Blender's callers give it: the
+/// material of an evaluated object's slot. A slot the object overrides (`matbits`) with a material is
+/// its own; otherwise (also an override that holds none) the slot of the evaluated `data`'s materials
+/// (`BKE_id_material_array_p`), whose length is its `totcol`. A slot out of range is the last one; an
+/// object without slots has no material.
+///
+/// `T` is how the caller names a material: a block of a file, an ID.
+#[must_use]
+pub fn material_get_eval<T: Copy>(
+    is_empty: bool,
+    ob_materials: &[Option<T>],
+    ob_matbits: &[bool],
+    data_materials: &[Option<T>],
+    act: i32,
+) -> Option<T> {
+    let slots_num = material_count_eval(is_empty, ob_materials.len(), data_materials.len());
+    if slots_num == 0 {
+        return None;
+    }
+    // `clamp_i(act - 1, 0, slots_num - 1)`.
+    let slot = usize::try_from(act.saturating_sub(1)).unwrap_or(0).min(slots_num - 1);
+    // Check if the slot is overwritten by the object.
+    if ob_matbits.get(slot).copied().unwrap_or(false)
+        && let Some(material) = ob_materials.get(slot).copied().flatten()
+    {
+        return Some(material);
+    }
+    // Otherwise the object data's.
+    data_materials.get(slot).copied().flatten()
+}
+
+#[cfg(test)]
+mod material_eval_tests {
+    use super::*;
+
+    #[test]
+    fn evaluated_object_takes_slots_from_the_data_it_is_given() {
+        // Blender's order: the object's own where it overrides with a material, else the data's.
+        let own = [Some(10_u32), None, Some(12)];
+        let bits = [true, true, false];
+        let data = [Some(1_u32), Some(2), Some(3), Some(4)];
+        let get = |act| material_get_eval(false, &own, &bits, &data, act);
+        assert_eq!(get(1), Some(10), "an override with a material");
+        assert_eq!(get(2), Some(2), "an override without one falls to the data's");
+        assert_eq!(get(3), Some(3), "no override");
+        assert_eq!(get(4), Some(4), "a slot only the data has");
+        assert_eq!(get(9), Some(4), "out of range is the last slot");
+        assert_eq!(get(0), Some(10), "slot 0 clamps to the first");
+        assert_eq!(material_get_eval(true, &own, &bits, &data, 1), None, "an empty has none");
+        assert_eq!(material_get_eval::<u32>(false, &[], &[], &[], 1), None, "no slots");
+        assert_eq!(material_count_eval(false, 3, 4), 4);
     }
 }

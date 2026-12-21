@@ -36,6 +36,8 @@ pub struct DisplayObject {
     pub world: Float4x4,
     /// Per material slot (at least one).
     pub materials: Vec<MaterialDisplay>,
+    /// The material block of each slot, as many as `materials` (`BKE_object_material_get_eval`).
+    pub material_blocks: Vec<Option<u32>>,
     pub selected: bool,
     pub active: bool,
     /// The evaluated mesh to draw, a key of [`DisplayScene::evaluated_meshes`]; `None` draws the
@@ -167,7 +169,8 @@ impl DisplayScene {
             if hidden_by_collection || ob.hide_viewport || base_flag & BASE_HIDDEN != 0 {
                 continue;
             }
-            let materials = object_materials(file, ob);
+            let material_blocks = object_material_blocks(file, ob);
+            let materials = materials_of_blocks(file, &material_blocks);
             objects.push(DisplayObject {
                 object: block,
                 name: ob.name.clone(),
@@ -175,6 +178,7 @@ impl DisplayScene {
                 data: ob.data,
                 world: object::world_matrix(&all_objects, block),
                 materials,
+                material_blocks,
                 selected: base_flag & BASE_SELECTED != 0,
                 active: active_object == Some(block),
                 mesh: None,
@@ -216,31 +220,47 @@ pub fn object_color(block: Option<BlockRef<'_>>) -> [f32; 4] {
         .unwrap_or([1.0; 4])
 }
 
+/// The materials of object data in a file (`BKE_id_material_array_p` with `BKE_id_material_len_p`): the
+/// block of each slot of a mesh, legacy curve (also text and surface), metaball, curves, point cloud or
+/// volume. **Not ported:** Grease Pencil (`material_array`, whose materials must carry Grease Pencil
+/// settings): it has none here.
+#[must_use]
+pub fn data_material_blocks(file: &BlendFile, data: u32) -> Vec<Option<u32>> {
+    let Some(block) = file.block(data) else { return Vec::new() };
+    if !matches!(block.bhead().code_str().as_str(), "ME" | "CU" | "MB" | "CV" | "PT" | "VO") {
+        return Vec::new();
+    }
+    block
+        .first()
+        .map(|d| {
+            let n = d.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
+            crate::mesh::material_slots(file, &d, "mat", n)
+        })
+        .unwrap_or_default()
+}
+
 /// The material block of each of an object's slots (at least one slot): the object's own or its data's
-/// (`BKE_object_material_get`); meshes, point clouds and curves have materials of their own.
+/// (`BKE_object_material_get`).
 #[must_use]
 pub fn object_material_blocks(file: &BlendFile, ob: &Object) -> Vec<Option<u32>> {
-    let data_materials = ob
-        .data
-        .and_then(|d| file.block(d))
-        .filter(|b| matches!(b.bhead().code_str().as_str(), "ME" | "PT" | "CV"))
-        .and_then(|b| {
-            let me = b.first()?;
-            let n = me.int("totcol").and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-            Some(crate::mesh::material_slots(file, &me, "mat", n))
-        })
-        .unwrap_or_default();
+    let data_materials = ob.data.map(|d| data_material_blocks(file, d)).unwrap_or_default();
     let slots = ob.materials.len().max(data_materials.len()).max(1);
     (0..slots).map(|s| object::material_get(ob, &data_materials, s)).collect()
+}
+
+/// What each of the material blocks is drawn with.
+#[must_use]
+pub fn materials_of_blocks(file: &BlendFile, blocks: &[Option<u32>]) -> Vec<MaterialDisplay> {
+    blocks
+        .iter()
+        .map(|m| m.and_then(|m| file.block(m)).map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read))
+        .collect()
 }
 
 /// What an object is drawn with in each of its material slots (at least one).
 #[must_use]
 pub fn object_materials(file: &BlendFile, ob: &Object) -> Vec<MaterialDisplay> {
-    object_material_blocks(file, ob)
-        .into_iter()
-        .map(|m| m.and_then(|m| file.block(m)).map_or(MaterialDisplay::DEFAULT, MaterialDisplay::read))
-        .collect()
+    materials_of_blocks(file, &object_material_blocks(file, ob))
 }
 
 fn push_objects(coll: &StructRef<'_>, hidden: bool, out: &mut Vec<(u32, bool)>, seen: &mut FxHashSet<u32>) {

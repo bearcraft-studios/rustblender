@@ -15,7 +15,7 @@ pub(crate) mod anim_data;
 mod constraints;
 mod cycle;
 mod foreach_id;
-mod lookup;
+pub(crate) mod lookup;
 mod modifiers;
 mod nodes;
 mod nodes_rig;
