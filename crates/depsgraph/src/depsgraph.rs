@@ -88,6 +88,13 @@ impl EvalId {
     pub(crate) fn new(data: IdData) -> EvalId {
         EvalId { data, is_expanded: false, copied_at: 0, object: ObjectRuntime::default(), runtime: None, anim: None }
     }
+
+    /// As it is now, to work with after the lock is given back; without what other parts keep in it. The
+    /// data is shared.
+    fn snapshot(&self) -> EvalId {
+        let (data, object) = (self.data.clone(), self.object.clone());
+        EvalId { data, is_expanded: self.is_expanded, copied_at: self.copied_at, object, runtime: None, anim: None }
+    }
 }
 
 /// An evaluated ID while it is read.
@@ -471,6 +478,17 @@ impl Depsgraph {
 
     pub(crate) fn eval_mut(&self, id_node: u32) -> Option<RwLockWriteGuard<'_, EvalId>> {
         self.eval.get(id_node as usize).map(|e| e.write().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// [`EvalId::snapshot`] of an ID node: what steps of the evaluation read that do more than look something
+    /// up.
+    pub(crate) fn eval_snapshot(&self, id_node: u32) -> Option<EvalId> {
+        self.eval(id_node).map(|e| e.snapshot())
+    }
+
+    /// [`Self::eval_snapshot`] of an original ID.
+    pub(crate) fn evaluated_snapshot(&self, id: IdRef) -> Option<EvalId> {
+        self.eval_snapshot(self.find_id_node(id)?)
     }
 
     /// The evaluated copy of an original ID (`DEG_get_evaluated`).

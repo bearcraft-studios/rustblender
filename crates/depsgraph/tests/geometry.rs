@@ -13,10 +13,11 @@
 mod common;
 
 use blenkernel::bmain::Main;
+use blenkernel::object_runtime::EvalData;
 use common::{Diff, Report, compare_mesh, fixture};
 use depsgraph::mesh_data_update::EvaluatedMesh;
-use depsgraph::parts::Parts;
-use depsgraph::{Depsgraph, EvalMode};
+use depsgraph::parts::{EvalContext, Geometry, OriginalGeometry, Parts};
+use depsgraph::{Depsgraph, EvalId, EvalMode};
 use dna::Ptr;
 use modifiers::dna_modifier_types::{MOD_SDEF_BIND, MOD_SDEF_MODE_NGONS, eModifierType_CorrectiveSmooth};
 use modifiers::modifier::Bound;
@@ -24,9 +25,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn graph_of(main: &Main) -> Depsgraph {
+    graph_with(main, Parts::default())
+}
+
+fn graph_with(main: &Main, parts: Parts) -> Depsgraph {
     let scene = main.curscene.unwrap();
     let layer = blenkernel::layer::view_layers(main, scene).next().unwrap().0;
-    let mut graph = Depsgraph::new(main, scene, layer, EvalMode::Viewport, Parts::default());
+    let mut graph = Depsgraph::new(main, scene, layer, EvalMode::Viewport, parts);
     graph.is_active = true;
     graph.tag_on_visible_update(true);
     graph
@@ -309,4 +314,60 @@ fn a_fresh_bind_is_blenders() {
         assert!(mesh.bound.is_empty() && mesh.errors.is_empty(), "{name}: {:?}", mesh.errors);
     }
     assert_near(&stored_bind(&main, "OBBoundSmooth").1, &blenders);
+}
+
+/// Fails when `f` isn't done in two minutes.
+fn in_time(f: impl FnOnce() + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        f();
+        tx.send(()).unwrap();
+    });
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(120)).is_ok(), "the evaluation hangs, or failed");
+}
+
+/// Geometry whose thread takes up other operations while it works, as it does where a modifier is parallel.
+struct Interrupted;
+
+impl Geometry for Interrupted {
+    fn object_geometry(&self, _: &EvalContext<'_>, _: &EvalId, data: Option<&EvalId>) -> Option<Arc<dyn EvalData>> {
+        while rayon::yield_now() == Some(rayon::Yield::Executed) {}
+        Some(Arc::new(OriginalGeometry { data: data?.data.clone() }))
+    }
+}
+
+/// The transform of an object is evaluated beside its geometry: whichever thread comes to it, also the one that
+/// is at the geometry.
+#[test]
+fn geometry_holds_no_lock_while_it_works() {
+    in_time(|| {
+        let mut main = open();
+        for threads in [2, 4] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            for _ in 0..200 {
+                let mut graph = graph_with(&main, Parts { geometry: Arc::new(Interrupted), ..Parts::default() });
+                pool.install(|| graph.update_for_newframe(&mut main));
+                assert!(graph.operations.len() > 512, "it is evaluated on one thread");
+            }
+        }
+    });
+}
+
+/// The same with the modifiers themselves, two scenes side by side.
+#[test]
+fn scenes_side_by_side_end() {
+    in_time(|| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(16).build().unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    let mut main = open();
+                    for _ in 0..300 {
+                        let mut graph = graph_of(&main);
+                        pool.install(|| graph.update_for_newframe(&mut main));
+                    }
+                });
+            }
+        });
+    });
 }

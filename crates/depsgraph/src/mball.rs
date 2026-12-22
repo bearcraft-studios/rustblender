@@ -107,7 +107,8 @@ fn init_meta(
     let (obname, _) = split_name_number(name_of(ob), '.');
     // `invert_m4_m4` leaves zeros where there is no inverse.
     let obinv = world.inverted().unwrap_or(Float4x4([[0.0; 4]; 4]));
-    let evaluated = |id: IdRef| cx.graph.evaluated(id);
+    // Copies: `object_duplilist` looks at the same objects again.
+    let evaluated = |id: IdRef| cx.graph.evaluated_snapshot(id);
     // The original used for instancing is only part of it when its instancer is seen itself.
     let parent = cx.main.find(dna_ob.parent);
     let hidden_by_instancer = parent.and_then(evaluated).is_some_and(|p| {

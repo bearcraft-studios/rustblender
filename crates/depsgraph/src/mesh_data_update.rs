@@ -469,7 +469,7 @@ fn object_materials(cx: &EvalContext<'_>, ob: &IdData, d: &dna::Object, data: &[
 /// An evaluated object as modifiers see it. Its mesh only `with_mesh` (see `meshes_read`); its pose when it is
 /// an armature.
 fn target(cx: &EvalContext<'_>, ob: Ptr, with_mesh: bool) -> Option<modifiers::Object> {
-    let e = cx.graph.evaluated(cx.main.find(ob)?)?;
+    let e = cx.graph.evaluated_snapshot(cx.main.find(ob)?)?;
     let d = e.data.own::<dna::Object>()?;
     let data = cx.main.find(d.data).and_then(|r| cx.main.id(r)).map(|id| data_materials(cx, &id.data));
     let data = data.unwrap_or_default();

@@ -11,6 +11,11 @@
 //! An operation only ever waits for one lock at a time: where it needs two IDs, it takes what it needs
 //! from one before it looks at the other. So operations that depend on each other in a circle can't
 //! stop the program.
+//!
+//! And none holds a lock over parallel work: a thread that waits for a part of that takes up other
+//! operations meanwhile, and one of them can want the same lock. Geometry works with a copy of what it
+//! reads (`Depsgraph::eval_snapshot`); animation, which writes, isolates its parallel part
+//! (`blenlib::threading::isolate_task`).
 
 use super::copy_on_eval::SceneRuntime;
 use crate::depsgraph::{Depsgraph, EvalMode};
@@ -179,10 +184,10 @@ impl Depsgraph {
         let Some(node) = self.id_nodes.get(id_node as usize) else { return };
         let data = cx.main.own::<Object>(node.id).and_then(|ob| cx.main.find(ob.data));
         let geometry = {
-            let Some(ob) = self.eval(id_node) else { return };
-            // The data isn't written to any more: whoever needs it waits for it, not the other way round.
-            let data = data.and_then(|d| self.evaluated(d));
-            self.parts.geometry.object_geometry(cx, &ob, data.as_deref())
+            // Other operations write to the object meanwhile, its transform for one.
+            let Some(ob) = self.eval_snapshot(id_node) else { return };
+            let data = data.and_then(|d| self.evaluated_snapshot(d));
+            self.parts.geometry.object_geometry(cx, &ob, data.as_ref())
         };
         if let Some(mut e) = self.eval_mut(id_node) {
             e.object.data_eval = geometry;
