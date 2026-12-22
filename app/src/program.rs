@@ -17,6 +17,9 @@ mod outliner_ops;
 mod popups;
 mod screen_ops;
 mod updates;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod upload_tests;
 mod view2d_ops;
 
 use crate::scene_view::frame_settings;
@@ -938,7 +941,7 @@ impl Program {
     pub fn frame_step(&mut self) -> Option<i32> {
         let e = self.evaluated.as_mut()?;
         let frame = e.frame_step();
-        self.display = e.display_scene(&self.file);
+        self.display = e.display_scene();
         Some(frame)
     }
 

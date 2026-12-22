@@ -34,7 +34,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wgpu::util::DeviceExt;
 
 /// What is wanted of a mesh besides its surface (`DRWBatchFlag`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -368,7 +367,7 @@ impl EditMeshBatches {
             // A buffer of no size cannot be bound.
             let contents = if contents.is_empty() { &[0u8; 16][..] } else { contents };
             let usage = usage | wgpu::BufferUsages::STORAGE;
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+            gpu::uploads::buffer_init(device, &wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
         };
         let vertex = |name: &str, format, contents: &[u8]| VertexBuffer {
             buffer: buffer("edit mesh", contents, wgpu::BufferUsages::VERTEX),
@@ -430,7 +429,7 @@ fn upload_loose(device: &wgpu::Device, made: &[MeshLines]) -> Vec<(Option<Batch>
     }
     let buffer = |label: &'static str, contents: &[u8], usage: wgpu::BufferUsages| {
         let usage = usage | wgpu::BufferUsages::STORAGE;
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
+        gpu::uploads::buffer_init(device, &wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
     };
     let verts = buffer("loose vertices", bytemuck::cast_slice(&pos), wgpu::BufferUsages::VERTEX);
     if elem.is_empty() {

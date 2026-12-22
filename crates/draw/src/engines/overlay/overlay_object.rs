@@ -140,6 +140,9 @@ pub enum OverlayData {
 /// What an object has for the overlays besides what every engine uses.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OverlayObject {
+    /// Something of it is where another object is (a parent, a target, what a camera focuses on), so it is
+    /// read again when any of them changes.
+    pub shows_others: bool,
     pub empty_drawtype: i64,
     pub empty_drawsize: f32,
     pub boundtype: i64,
@@ -339,7 +342,7 @@ impl OverlayObject {
             });
         // Only parents that are shown get a line.
         let parent = ob.deref("parent").map(|b| b.index);
-        let parent = parent.filter(|p| scene.objects.iter().any(|o| o.object == *p));
+        let parent = parent.filter(|p| scene.shown_objects.contains(p));
         const ARMATURE: i64 = 25;
         const OB_MODE_EDIT: i64 = 1 << 0;
         let armature = data.as_ref().filter(|_| o.kind == ARMATURE);
@@ -347,7 +350,11 @@ impl OverlayObject {
             let is_edit = i(&ob, "mode") & OB_MODE_EDIT != 0;
             Box::new(ArmatureData::read(file, &ob, arm, is_edit, o.pose.as_deref()))
         });
+        let focus = |d: &StructRef<'_>| d.sub("dof").and_then(|d| d.deref("focus_object")).is_some();
         Self {
+            shows_others: ob.deref("parent").is_some()
+                || ob.list("constraints").next().is_some()
+                || (o.kind == CAMERA && data.as_ref().is_some_and(focus)),
             has_edit_cage: has_edit_cage(&ob),
             armature,
             empty_drawtype,

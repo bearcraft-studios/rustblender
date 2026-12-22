@@ -25,6 +25,7 @@ pub mod state;
 pub mod storage_buffer;
 pub mod texture;
 pub mod uniform_buffer;
+pub mod uploads;
 pub mod vertex_format;
 
 pub use batch::{Batch, BatchBuffers, PrimType};

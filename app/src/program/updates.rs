@@ -334,17 +334,22 @@ impl Program {
             }
             let scene = address(&e.main, e.graph.scene);
             let is_frame = |n: &Notifier| n.category == NC_SCENE && n.data == ND_FRAME;
-            if notes.iter().any(|n| is_frame(n) && (n.reference.is_null() || n.reference == scene)) {
+            let is_new_frame = notes.iter().any(|n| is_frame(n) && (n.reference.is_null() || n.reference == scene));
+            if is_new_frame {
                 // `ED_update_for_newframe`.
                 e.graph.update_for_newframe(&mut e.main);
                 is_tagged = true;
             }
             if is_tagged || resync {
                 // `wm_event_do_refresh_wm_and_depsgraph`.
+                let before = e.graph.update_count();
                 e.graph.relations_update(&mut e.main);
                 e.graph.update_tagged(&mut e.main);
-                self.display = e.display_scene(&self.file);
-                self.display_changed = true;
+                // What didn't make the depsgraph evaluate anything leaves the picture's scene as it is.
+                if resync || is_new_frame || e.graph.update_count() != before {
+                    self.display = e.display_scene();
+                    self.display_changed = true;
+                }
             }
         }
         let evaluated = self.evaluated.as_ref().map(|e| address(&e.main, e.graph.scene));

@@ -15,7 +15,6 @@ use blenloader::BlendFile;
 use gpu::batch::VertexBuffer;
 use gpu::vertex_format::VertexAttribute;
 use gpu::{Batch, BatchBuffers, PrimType};
-use wgpu::util::DeviceExt;
 
 /// `OB_POINTCLOUD`.
 pub const OB_POINTCLOUD: i64 = 28;
@@ -75,11 +74,14 @@ impl PointCloudData {
     #[must_use]
     pub fn upload(&self, device: &wgpu::Device) -> PointCloudBatchCache {
         let surface = (!self.pos_rad.is_empty()).then(|| {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("point cloud"),
-                contents: bytemuck::cast_slice(&self.pos_rad),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
-            });
+            let buffer = gpu::uploads::buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("point cloud"),
+                    contents: bytemuck::cast_slice(&self.pos_rad),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                },
+            );
             let attribute = VertexAttribute::new("pos", wgpu::VertexFormat::Float32x4).alias("pos_rad");
             let buffers = BatchBuffers::new(vec![VertexBuffer { buffer, attribute }], None);
             Batch::new(PrimType::Points, buffers, 0, self.pos_rad.len() as u32)
@@ -90,11 +92,14 @@ impl PointCloudData {
             if index.is_empty() {
                 return None;
             }
-            let elem = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("point cloud selection"),
-                contents: bytemuck::cast_slice(&index),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
-            });
+            let elem = gpu::uploads::buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("point cloud selection"),
+                    contents: bytemuck::cast_slice(&index),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
+                },
+            );
             let buffers = BatchBuffers::new(points.verts.clone(), Some(elem));
             Some(Batch::new(PrimType::Points, buffers, 0, index.len() as u32))
         });

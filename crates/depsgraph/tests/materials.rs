@@ -25,8 +25,8 @@ fn slots_hold_the_materials_blender_gives_them() {
     let expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(data("v503_graph_slots.json")).unwrap()).unwrap();
     let file = Arc::new(BlendFile::open(data("v503_graph_slots.blend")).unwrap());
-    let evaluated = EvaluatedScene::new(&file, EvalMode::Viewport).unwrap().unwrap();
-    let scene = evaluated.display_scene(&file);
+    let mut evaluated = EvaluatedScene::new(&file, EvalMode::Viewport).unwrap().unwrap();
+    let scene = evaluated.display_scene();
     let raw = blenkernel::DisplayScene::read(&file);
     let names = |blocks: &[Option<u32>]| -> Vec<Option<String>> {
         blocks.iter().map(|b| b.and_then(|b| file.block(b)).map(|b| b.id_name().to_string())).collect()

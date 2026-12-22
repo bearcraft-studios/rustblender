@@ -115,6 +115,7 @@ impl Texture {
     /// Writes `layer` of level 0 from tightly packed rows, bottom row first.
     pub fn update(&self, queue: &wgpu::Queue, layer: u32, data: &[u8]) {
         let bytes = self.format.block_copy_size(None).unwrap_or(4);
+        crate::uploads::add(data.len());
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.raw,

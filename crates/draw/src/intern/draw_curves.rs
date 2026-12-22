@@ -23,7 +23,6 @@ use gpu::vertex_format::VertexAttribute;
 use gpu::{Batch, BatchBuffers, Context, PrimType, ShaderCreateInfo};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use wgpu::util::DeviceExt;
 
 /// `OB_CURVES`.
 pub const OB_CURVES: i64 = 27;
@@ -304,11 +303,14 @@ impl CurvesData {
     pub fn upload(&self, device: &wgpu::Device) -> CurvesEvalCache {
         let input = |label: &str, bytes: &[u8]| {
             let empty = [0u8; 16];
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: if bytes.is_empty() { &empty } else { bytes },
-                usage: wgpu::BufferUsages::STORAGE,
-            })
+            gpu::uploads::buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: if bytes.is_empty() { &empty } else { bytes },
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            )
         };
         let output = |label: &str, size: u64, usage: wgpu::BufferUsages| {
             device.create_buffer(&wgpu::BufferDescriptor {

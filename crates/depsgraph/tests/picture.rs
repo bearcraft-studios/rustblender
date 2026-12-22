@@ -78,7 +78,7 @@ fn evaluated_scene_looks_like_the_original() {
         let file = Arc::new(BlendFile::open(data(&format!("{blend}.blend"))).unwrap());
         let mut evaluated = EvaluatedScene::new(&file, EvalMode::Render).unwrap().unwrap();
         evaluated.frame_set(f32::from(frame));
-        let scene = evaluated.display_scene(&file);
+        let scene = evaluated.display_scene();
         let raw = blenkernel::DisplayScene::read(&file);
         let gpu_scene = GpuScene::build(&gpu, &file, &scene).unwrap();
         let (world, camera) = scene.camera.unwrap();

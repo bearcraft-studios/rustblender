@@ -44,7 +44,7 @@ fn a_bone_shape_follows_the_evaluated_pose_of_its_transform_bone() {
     let (mut checked, mut off, mut unposed_off) = (0, 0, 0);
     for frame in [1_u16, 12, 24] {
         evaluated.frame_set(f32::from(frame));
-        let scene = evaluated.display_scene(&file);
+        let scene = evaluated.display_scene();
         let rig = scene.objects.iter().find(|o| o.name == "Rig").unwrap();
         let ob = file.block(rig.object).unwrap().first().unwrap();
         let arm = file.block(rig.data.unwrap()).unwrap().first().unwrap();

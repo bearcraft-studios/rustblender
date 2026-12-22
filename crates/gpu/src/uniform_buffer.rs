@@ -31,6 +31,7 @@ impl<T: Pod> UniformBuffer<T> {
     }
 
     pub fn push_update(&self, queue: &wgpu::Queue) {
+        crate::uploads::add(size_of::<T>());
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&*self.data));
     }
 

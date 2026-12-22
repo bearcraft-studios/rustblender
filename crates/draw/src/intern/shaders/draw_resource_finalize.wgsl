@@ -14,7 +14,8 @@ fn reduce_add(v: vec3<f32>) -> f32 {
 
 @compute @workgroup_size(64)
 fn resource_finalize(@builtin(global_invocation_id) global_id: vec3<u32>) {
-    let resource_id = global_id.x;
+    // Only the resources that were sent again.
+    let resource_id = global_id.x + u32(push.resource_first);
     if (resource_id >= u32(push.resource_len)) {
         return;
     }

@@ -26,7 +26,7 @@ const LAYER_COLLECTION_HIDE: i64 = 1 << 7;
 const COLLECTION_HIDE_VIEWPORT: i64 = 1 << 0;
 
 /// One object to draw.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DisplayObject {
     pub object: u32,
     pub name: String,
@@ -58,7 +58,7 @@ impl DisplayObject {
 }
 
 /// A bone of an evaluated pose, in the armature object's space.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PosedBone {
     pub name: String,
     pub pose_mat: Float4x4,
@@ -97,7 +97,9 @@ pub struct DisplayScene {
     pub camera: Option<(Float4x4, Option<u32>)>,
     /// The world's colour (linear), the render background. Without a world a render is transparent black.
     pub world_color: Option<[f32; 3]>,
-    pub all_objects: FxHashMap<u32, Object>,
+    pub all_objects: Arc<FxHashMap<u32, Object>>,
+    /// The blocks of `objects`.
+    pub shown_objects: FxHashSet<u32>,
     /// Meshes as modifiers and shape keys left them, by [`DisplayObject::mesh`].
     pub evaluated_meshes: EvaluatedMeshes,
     /// What colours and UV maps of those meshes are, by the same keys.
@@ -132,8 +134,8 @@ impl DisplayScene {
     /// Gathers the active scene of `file`.
     #[must_use]
     pub fn read(file: &BlendFile) -> Self {
-        let all_objects: FxHashMap<u32, Object> =
-            file.ids(*b"OB").filter_map(|b| Object::read(b).map(|o| (b.index, o))).collect();
+        let all_objects: Arc<FxHashMap<u32, Object>> =
+            Arc::new(file.ids(*b"OB").filter_map(|b| Object::read(b).map(|o| (b.index, o))).collect());
         let Some(scene_block) = view3d::active_scene(file) else {
             return Self { all_objects, ..Default::default() };
         };
@@ -193,6 +195,7 @@ impl DisplayScene {
         });
         Self {
             scene: Some(scene_block.index),
+            shown_objects: objects.iter().map(|o| o.object).collect(),
             objects,
             camera,
             world_color: world_color(&scene),

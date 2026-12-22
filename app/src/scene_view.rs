@@ -79,7 +79,7 @@ pub fn evaluated_scene(
         e.frame_set(f);
     }
     // A file without a scene still shows what DisplayScene finds in it.
-    let scene = evaluated.as_ref().map_or_else(|| DisplayScene::read(file), |e| e.display_scene(file));
+    let scene = evaluated.as_mut().map_or_else(|| DisplayScene::read(file), EvaluatedScene::display_scene);
     Ok((evaluated, scene))
 }
 

@@ -20,14 +20,14 @@ use crate::intern::draw_curves::{CurveShape, CurvesData, CurvesEvalCache, OB_CUR
 use crate::intern::draw_lines::QUAD_LINES_MAX;
 use crate::intern::draw_manager_text::PlacedText;
 use crate::intern::draw_pointcloud::{OB_POINTCLOUD, PointCloudBatchCache, PointCloudData};
-use blenkernel::DisplayScene;
 use blenkernel::view3d::{Shading, find_view3d};
+use blenkernel::{DisplayObject, DisplayScene};
 use blenlib::Float4x4;
 use blenloader::{BlendFile, StructRef};
 use dna::bTheme;
 use gpu::Context;
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -76,6 +76,8 @@ pub struct SceneStats {
 #[derive(Debug)]
 pub struct GpuScene {
     pub objects: Vec<ObjectRef>,
+    /// What `objects` were read of, one each.
+    shown: Vec<DisplayObject>,
     meshes: HashMap<u32, MeshBatchCache>,
     pointclouds: HashMap<u32, PointCloudBatchCache>,
     curves: HashMap<u32, CurvesEvalCache>,
@@ -203,6 +205,7 @@ impl GpuScene {
             .unwrap_or_default();
         let mut s = GpuScene {
             objects: scene.objects.par_iter().map(|o| ObjectRef::read(file, scene, o)).collect(),
+            shown: scene.objects.clone(),
             meshes: HashMap::new(),
             pointclouds: HashMap::new(),
             curves: HashMap::new(),
@@ -253,8 +256,9 @@ impl GpuScene {
                 wanted.push((mesh, MeshBatchRequest { materials: 1, ..MeshBatchRequest::default() }));
             }
         }
+        let edited: HashSet<u32> = self.objects.iter().filter(|o| o.is_in_edit_mode()).filter_map(|o| o.data).collect();
         for (mesh, request) in &mut wanted {
-            request.visible_only = self.objects.iter().any(|o| o.data == Some(*mesh) && o.is_in_edit_mode());
+            request.visible_only = edited.contains(mesh);
         }
         // Lines are added to meshes that are there already, so a mesh without some keeps its buffers.
         let missing: Vec<(u32, MeshBatchRequest)> = wanted
@@ -300,11 +304,26 @@ impl GpuScene {
         Ok(())
     }
 
-    /// Takes the objects of `scene` in place of those there, as the depsgraph evaluated them for
-    /// another frame: evaluated meshes are extracted again, the file's meshes are kept.
+    /// Takes the objects of `scene` in place of those there, as the depsgraph evaluated them since. Only
+    /// what it evaluated again is read, extracted and uploaded: an evaluated mesh that is still the same
+    /// has the same key.
     pub fn set_objects(&mut self, gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<(), String> {
-        self.objects = scene.objects.par_iter().map(|o| ObjectRef::read(file, scene, o)).collect();
-        self.meshes.retain(|key, _| key & blenkernel::scene::EVALUATED_MESH_KEYS == 0);
+        let mut before: Vec<Option<ObjectRef>> = std::mem::take(&mut self.objects).into_iter().map(Some).collect();
+        before.resize_with(scene.objects.len(), || None);
+        let shown = &self.shown;
+        self.objects = scene
+            .objects
+            .par_iter()
+            .zip(before)
+            .enumerate()
+            .map(|(i, (o, before))| {
+                let same = |b: &ObjectRef| !b.overlay.shows_others && shown.get(i) == Some(o);
+                before.filter(same).unwrap_or_else(|| ObjectRef::read(file, scene, o))
+            })
+            .collect();
+        self.shown.clone_from(&scene.objects);
+        let is_evaluated = |key: u32| key & blenkernel::scene::EVALUATED_MESH_KEYS != 0;
+        self.meshes.retain(|key, _| !is_evaluated(*key) || scene.evaluated_meshes.contains_key(key));
         self.camera = scene.camera.map(|(world, _)| world);
         self.camera_dof = scene.camera.and_then(|(world, data)| {
             CameraDof::read(file, data?, &world, &|ob| scene.object_world(Some(ob)).map(|(w, _)| w))

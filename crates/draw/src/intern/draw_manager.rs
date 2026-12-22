@@ -31,6 +31,8 @@ pub struct Manager {
     bounds: StorageVectorBuffer<ObjectBounds>,
     infos: StorageVectorBuffer<ObjectInfos>,
     sync_counter: u32,
+    /// Whether the CPU finished the bounds that are in the buffers.
+    finalized_on_cpu: bool,
     /// Make draws on the CPU even where the GPU could (tests).
     pub force_cpu: bool,
 }
@@ -42,6 +44,7 @@ pub fn resource_finalize_info() -> ShaderCreateInfo {
         .storage(0, "matrix_buf", "array<ObjectMatrices>", Frequency::Pass)
         .storage_write(1, "bounds_buf", "array<ObjectBounds>")
         .storage_write(2, "infos_buf", "array<ObjectInfos>")
+        .push_constant("resource_first", PushType::I32, 0)
         .push_constant("resource_len", PushType::I32, 0)
 }
 
@@ -71,6 +74,7 @@ impl Manager {
             bounds: StorageVectorBuffer::new("bounds_buf"),
             infos: StorageVectorBuffer::new("infos_buf"),
             sync_counter: 0,
+            finalized_on_cpu: false,
             force_cpu: false,
         }
     }
@@ -128,15 +132,25 @@ impl Manager {
         }
     }
 
-    /// Uploads the resources and finishes their bounds.
+    /// Uploads the resources and finishes their bounds: those that aren't there already, finished, from
+    /// the last sync.
     pub fn end_sync(&mut self, ctx: &mut Context) {
         let on_cpu = self.on_cpu(ctx);
         if on_cpu {
             self.finalize_cpu();
         }
-        self.matrices.push_update(&ctx.device, &ctx.queue);
-        self.bounds.push_update(&ctx.device, &ctx.queue);
-        self.infos.push_update(&ctx.device, &ctx.queue);
+        if std::mem::replace(&mut self.finalized_on_cpu, on_cpu) != on_cpu {
+            self.bounds.forget_sent();
+            self.infos.forget_sent();
+        }
+        let changed =
+            [self.matrices.changed(&ctx.device), self.bounds.changed(&ctx.device), self.infos.changed(&ctx.device)];
+        let changed = changed.into_iter().filter(|r| !r.is_empty());
+        let Some(changed) = changed.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end)) else { return };
+        // The shader changes bounds and infos where they are, so all three go for each resource.
+        self.matrices.push_range(&ctx.queue, changed.clone());
+        self.bounds.push_range(&ctx.queue, changed.clone());
+        self.infos.push_range(&ctx.queue, changed.clone());
         if on_cpu {
             return;
         }
@@ -146,9 +160,9 @@ impl Manager {
                 ctx.bind_storage(slot, b);
             }
         }
-        let len = self.resource_len();
-        ctx.push_constant(&shader, "resource_len", &(len as i32).to_ne_bytes());
-        ctx.compute_dispatch(&shader, len.div_ceil(DRW_FINALIZE_GROUP_SIZE), 1, 1);
+        ctx.push_constant(&shader, "resource_first", &(changed.start as i32).to_ne_bytes());
+        ctx.push_constant(&shader, "resource_len", &(changed.end as i32).to_ne_bytes());
+        ctx.compute_dispatch(&shader, (changed.len() as u32).div_ceil(DRW_FINALIZE_GROUP_SIZE), 1, 1);
     }
 
     /// A number that is different whenever the resources are (`fingerprint_get`).

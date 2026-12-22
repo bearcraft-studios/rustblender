@@ -392,6 +392,7 @@ impl Context {
             if let Some(d) = data.get(..blocks * PUSH_STRIDE)
                 && !d.is_empty()
             {
+                crate::uploads::add(d.len());
                 self.queue.write_buffer(buffer, 0, d);
             }
             left -= blocks;

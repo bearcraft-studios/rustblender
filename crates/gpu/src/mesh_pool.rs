@@ -105,6 +105,8 @@ fn plan(meshes: &[MeshArrays<'_>]) -> Vec<Plan> {
 }
 
 fn mapped(device: &wgpu::Device, label: &str, bytes: usize, usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    // Always filled by who asks for it.
+    crate::uploads::add(bytes);
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: (bytes as u64).max(16).next_multiple_of(4),

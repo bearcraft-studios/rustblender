@@ -170,6 +170,12 @@ fn link(first: &mut u32, last: &mut u32, relation: u32) -> u32 {
 }
 
 impl Depsgraph {
+    /// `DEG_get_update_count`: another number once something was evaluated.
+    #[must_use]
+    pub fn update_count(&self) -> u64 {
+        self.update_count
+    }
+
     /// `DEG_graph_new`: an empty graph for a view layer. Its data comes with [`Depsgraph::build`].
     #[must_use]
     pub fn new(main: &Main, scene: IdRef, view_layer: Ptr, mode: EvalMode, parts: Parts) -> Depsgraph {

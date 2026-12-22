@@ -8,6 +8,11 @@
 //! (`DRW_render_object_iter`); the scene of a file is opened, evaluated and moved to other frames
 //! by [`EvaluatedScene`].
 //!
+//! The original keeps what it draws of a mesh with the evaluated mesh (`Mesh::runtime->batch_cache`), and
+//! the evaluation that makes another mesh drops it (`BKE_mesh_batch_cache_dirty_tag`). Here an evaluated
+//! mesh has a number of its own, which its extracted arrays and its buffers are found by, for as long as
+//! the depsgraph keeps that very mesh ([`ShownMeshes`]).
+//!
 //! The evaluated mesh's colour attributes and UV maps, the objects' colours and the materials' values
 //! are the evaluated ones' (animated ones included); a bone shape's `custom_tx` finds its channel in the
 //! evaluated pose (draw's `overlay_bone`).
@@ -21,14 +26,14 @@
 
 use crate::builder::lookup::data_materials;
 use crate::depsgraph::{Depsgraph, EvalMode};
-use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written};
+use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written, mesh_data_of};
 use crate::parts::Parts;
 use crate::query_iter::{DrawObject, ObjectIterSettings};
 use crate::rig::{EvalCurveData, EvalPose};
 use blenkernel::attribute_storage::{AttrData, AttrValues, Attribute};
 use blenkernel::bmain::{IdData, IdRef, Main};
 use blenkernel::dna_enums::{
-    BASE_SELECTED, OB_ARMATURE, OB_CURVES_LEGACY, OB_EMPTY, OB_FONT, OB_MBALL, OB_MESH, OB_SURF,
+    BASE_SELECTED, OB_ARMATURE, OB_CURVES_LEGACY, OB_EMPTY, OB_FONT, OB_MBALL, OB_MESH, OB_MODE_EDIT, OB_SURF,
 };
 use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
@@ -41,11 +46,65 @@ use bmesh::MeshData;
 use dna::Ptr;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A file's scene, evaluated by a depsgraph of its first view layer.
 pub struct EvaluatedScene {
     pub main: Main,
     pub graph: Depsgraph,
+    file: Arc<BlendFile>,
+    /// The IDs of the file by their names, and its objects.
+    names: FxHashMap<String, u32>,
+    all_objects: Arc<FxHashMap<u32, FileObject>>,
+    meshes: ShownMeshes,
+}
+
+/// What an evaluated mesh was made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MeshSource {
+    /// The evaluated data of an object, by where it is.
+    Object(usize),
+    /// A mesh without modifiers that was written to since the file was read, and the evaluation that
+    /// copied it.
+    Edited(IdRef, u64),
+}
+
+struct ShownMesh {
+    /// Its key in [`DisplayScene::evaluated_meshes`]: never another mesh's.
+    key: u32,
+    /// Kept so that nothing else can be where it is.
+    _source: Option<Arc<dyn EvalData>>,
+    mesh: Arc<Mesh<'static>>,
+    attributes: Arc<EvaluatedAttributes>,
+}
+
+/// The evaluated meshes shown last, which are taken again while the depsgraph has no others.
+#[derive(Default)]
+struct ShownMeshes {
+    shown: FxHashMap<MeshSource, ShownMesh>,
+    /// The data of the meshes as they were read. One that isn't its mesh's any more was edited.
+    in_file: FxHashMap<IdRef, IdData>,
+}
+
+impl ShownMeshes {
+    /// The key of the mesh made of `source`, put in the scene; `make` is asked when it isn't there yet.
+    fn show(
+        &mut self,
+        out: &mut DisplayScene,
+        source: MeshSource,
+        data: Option<&Arc<dyn EvalData>>,
+        make: impl FnOnce(u32) -> (Mesh<'static>, EvaluatedAttributes),
+    ) -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let m = self.shown.entry(source).or_insert_with(|| {
+            let key = EVALUATED_MESH_KEYS | NEXT.fetch_add(1, Ordering::Relaxed);
+            let (mesh, attributes) = make(key);
+            ShownMesh { key, _source: data.cloned(), mesh: Arc::new(mesh), attributes: Arc::new(attributes) }
+        });
+        out.evaluated_meshes.entry(m.key).or_insert_with(|| Arc::clone(&m.mesh));
+        out.evaluated_attributes.entry(m.key).or_insert_with(|| Arc::clone(&m.attributes));
+        m.key
+    }
 }
 
 impl EvaluatedScene {
@@ -60,7 +119,16 @@ impl EvaluatedScene {
         graph.tag_on_visible_update(true);
         graph.relations_update(&mut main);
         graph.update_tagged(&mut main);
-        Ok(Some(EvaluatedScene { main, graph }))
+        let mut names = FxHashMap::default();
+        for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"CU", *b"MB", *b"VO", *b"SC", *b"MA"] {
+            let prefix = String::from_utf8_lossy(&code).into_owned();
+            names.extend(file.ids(code).map(|b| (format!("{prefix}{}", b.id_name()), b.index)));
+        }
+        let all_objects = file.ids(*b"OB").filter_map(|b| FileObject::read(b).map(|o| (b.index, o))).collect();
+        let in_file = main.ids(*b"ME").iter().filter_map(|m| Some((*m, main.id(*m)?.data.clone()))).collect();
+        let meshes = ShownMeshes { in_file, ..ShownMeshes::default() };
+        let file = Arc::clone(file);
+        Ok(Some(EvaluatedScene { main, graph, file, names, all_objects: Arc::new(all_objects), meshes }))
     }
 
     /// The scene's current frame, and its first and last (`r.cfra`, `r.sfra`, `r.efra`).
@@ -83,10 +151,20 @@ impl EvaluatedScene {
         next
     }
 
-    /// What to draw, for the draw crate.
+    /// What to draw, for the draw crate: an entry for each object and each instance the iterator gives
+    /// that shows itself. Meshes that weren't evaluated again since the last time keep their keys.
     #[must_use]
-    pub fn display_scene(&self, file: &BlendFile) -> DisplayScene {
-        display_scene(&self.graph, &self.main, file)
+    pub fn display_scene(&mut self) -> DisplayScene {
+        let EvaluatedScene { main, graph, file, names, all_objects, meshes } = self;
+        let blocks = Blocks { file, by_name: names };
+        let mut out = DisplayScene {
+            scene: blocks.of(main, graph.scene),
+            all_objects: Arc::clone(all_objects),
+            ..DisplayScene::default()
+        };
+        display_scene(graph, main, &blocks, meshes, &mut out);
+        meshes.shown.retain(|_, m| out.evaluated_meshes.contains_key(&m.key));
+        out
     }
 }
 
@@ -94,7 +172,7 @@ impl EvaluatedScene {
 /// versioning rewrote are no longer the file's bytes).
 struct Blocks<'f> {
     file: &'f BlendFile,
-    by_name: FxHashMap<String, u32>,
+    by_name: &'f FxHashMap<String, u32>,
 }
 
 impl Blocks<'_> {
@@ -108,21 +186,15 @@ impl Blocks<'_> {
     }
 }
 
-/// `DisplayScene` of what `graph` evaluated: an entry for each object and each instance the
-/// iterator gives that shows itself.
-#[must_use]
-pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> DisplayScene {
-    let mut by_name = FxHashMap::default();
-    for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"CU", *b"MB", *b"VO", *b"SC", *b"MA"] {
-        let prefix = String::from_utf8_lossy(&code).into_owned();
-        by_name.extend(file.ids(code).map(|b| (format!("{prefix}{}", b.id_name()), b.index)));
-    }
-    let blocks = Blocks { file, by_name };
-    let mut out = DisplayScene {
-        scene: blocks.of(main, graph.scene),
-        all_objects: file.ids(*b"OB").filter_map(|b| FileObject::read(b).map(|o| (b.index, o))).collect(),
-        ..DisplayScene::default()
-    };
+/// Fills the scene with what `graph` evaluated.
+fn display_scene(
+    graph: &Depsgraph,
+    main: &Main,
+    blocks: &Blocks<'_>,
+    meshes: &mut ShownMeshes,
+    out: &mut DisplayScene,
+) {
+    let file = blocks.file;
     out.world_color = out.scene.and_then(|s| file.block(s)).and_then(|b| b.first()).and_then(|s| world_color(&s));
     let active = main.layer_bases(graph.scene, graph.view_layer).active;
     // The material IDs of the file by their blocks.
@@ -132,8 +204,9 @@ pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> Displa
     for shown in graph.object_iter(main, ObjectIterSettings::RENDER_ENGINE) {
         if let Some(block) = blocks.of(main, shown.ob)
             && let Some(o) =
-                display_object(graph, main, &blocks, &material_ids, &shown, block, active, &mut out, &mut materials)
+                display_object(graph, main, blocks, &material_ids, &shown, block, active, out, meshes, &mut materials)
         {
+            out.shown_objects.insert(block);
             out.objects.push(o);
         }
     }
@@ -152,7 +225,6 @@ pub fn display_scene(graph: &Depsgraph, main: &Main, file: &BlendFile) -> Displa
         let data = out.all_objects.get(&block)?.data;
         Some((out.evaluated_worlds.get(&block).copied()?, data))
     });
-    out
 }
 
 fn display_object(
@@ -164,6 +236,7 @@ fn display_object(
     block: u32,
     active: Option<IdRef>,
     out: &mut DisplayScene,
+    meshes: &mut ShownMeshes,
     materials: &mut FxHashMap<u32, Vec<blenkernel::material::MaterialDisplay>>,
 ) -> Option<DisplayObject> {
     if shown.visibility & OB_VISIBLE_SELF == 0 {
@@ -179,16 +252,27 @@ fn display_object(
         materials.entry(block).or_insert_with(|| evaluated_materials(graph, blocks.file, material_ids, &slots)).clone();
     let mut kind = i64::from(ob.r#type);
     let mut mesh = None;
+    let source = data_eval.map(|d| MeshSource::Object(Arc::as_ptr(d).cast::<()>() as usize));
     if kind == i64::from(OB_MESH)
         && let Some(evaluated) = EvaluatedMesh::of(data_eval)
-        && let Some(changed) = evaluated.changed()
     {
-        let key = EVALUATED_MESH_KEYS | shown.id_node;
-        out.evaluated_meshes.entry(key).or_insert_with(|| Arc::new(display_mesh(changed, key, name.clone())));
-        out.evaluated_attributes
-            .entry(key)
-            .or_insert_with(|| Arc::new(display_attributes(changed, evaluated.gpu_subdiv_color.as_ref())));
-        mesh = Some(key);
+        if let (Some(changed), Some(source)) = (evaluated.changed(), source) {
+            mesh = Some(meshes.show(out, source, data_eval, |key| {
+                let attributes = display_attributes(changed, evaluated.gpu_subdiv_color.as_ref());
+                (display_mesh(changed, key, name.clone()), attributes)
+            }));
+        } else if let Some(data) = shown.ob_data
+            // Edit mode draws the mesh being edited, which is the file's.
+            && ob.mode & OB_MODE_EDIT == 0
+            && let Some(id) = main.id(data)
+            && meshes.in_file.get(&data).is_none_or(|d| !d.is_shared_with(&id.data))
+            && let Some(copied_at) = graph.evaluated(data).map(|e| e.copied_at)
+        {
+            mesh = Some(meshes.show(out, MeshSource::Edited(data, copied_at), None, |key| {
+                let m = mesh_data_of(&evaluated.original.data);
+                (display_mesh(&m, key, name.clone()), display_attributes(&m, None))
+            }));
+        }
     }
     // A curve or surface is drawn as the mesh it evaluated to (the depsgraph's iterator gives a mesh object
     // for the geometry set's mesh); its attributes are only positions and faces, its slots the curve's.
@@ -201,9 +285,8 @@ fn display_object(
         .filter(|_| matches!(i32::from(ob.r#type), OB_CURVES_LEGACY | OB_SURF | OB_FONT))
         .and_then(|d| d.as_any().downcast_ref::<EvalCurveData>())
         .and_then(|c| c.mesh.as_ref());
-    if let Some(m) = curve.or(ball) {
-        let key = EVALUATED_MESH_KEYS | shown.id_node;
-        out.evaluated_meshes.entry(key).or_insert_with(|| {
+    if let (Some(m), Some(source)) = (curve.or(ball), source) {
+        mesh = Some(meshes.show(out, source, data_eval, |key| {
             let g = Geometry {
                 positions: &m.positions,
                 edges: &m.edges,
@@ -212,10 +295,8 @@ fn display_object(
                 corner_edges: &m.corner_edges,
                 attributes: &m.attributes,
             };
-            Arc::new(mesh_of_geometry(name.clone(), key, g))
-        });
-        out.evaluated_attributes.entry(key).or_insert_with(|| Arc::new(EvaluatedAttributes::default()));
-        mesh = Some(key);
+            (mesh_of_geometry(name.clone(), key, g), EvaluatedAttributes::default())
+        }));
         // The geometry set's mesh is an instance of the object (`make_duplis_geometry_set_impl`), and the iterator's
         // temporary object takes the type of its data (`BKE_object_replace_data_on_shallow_copy`): a mesh object.
         kind = i64::from(OB_MESH);

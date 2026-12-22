@@ -409,6 +409,14 @@ static ELEMENTS: &[(&str, Func)] = &[
             Ok(())
         }),
     ),
+    (
+        // `Mesh::tag_positions_changed` has nothing to forget: what is derived from the positions is worked out anew.
+        "rna_MeshVertex_co_set",
+        Func::FloatArraySet(|r, p, v| {
+            let co = v.first_chunk::<3>().ok_or(RnaError::WrongType)?;
+            r.main_mut()?.write(p.dna()?, *co)
+        }),
+    ),
     ("rna_MeshVertex_hide_get", Func::BoolGet(|r, p| Element::Vertex.flag(r, p, b".hide_vert"))),
     ("rna_MeshVertex_select_get", Func::BoolGet(|r, p| Element::Vertex.flag(r, p, b".select_vert"))),
     ("rna_MeshVertex_groups_begin", Func::CollectionBegin(weights)),

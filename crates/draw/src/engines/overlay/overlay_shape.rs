@@ -16,7 +16,6 @@ use gpu::vertex_format::VertexAttribute;
 use gpu::{Batch, BatchBuffers, PrimType};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
 
 type Float2 = [f32; 2];
 type Float3 = [f32; 3];
@@ -318,11 +317,14 @@ impl<T: Pod> Pool<T> {
     }
 
     fn upload(self, device: &wgpu::Device, label: &str) -> Vec<Batch> {
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::cast_slice(&self.verts),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let buffer = gpu::uploads::buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(&self.verts),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let attribute = VertexAttribute::new("pos", wgpu::VertexFormat::Float32x4);
         let buffers = BatchBuffers::new(vec![VertexBuffer { buffer, attribute }], None);
         self.ranges.iter().map(|(prim, first, len)| Batch::new(*prim, buffers.clone(), *first, *len)).collect()
@@ -990,11 +992,14 @@ impl ShapeCache {
         // Outlines of the solid bones: their corners again, by number.
         let adjacency = |solid: &Batch, lines: &[[u32; 4]]| {
             let index: Vec<u32> = lines.iter().flatten().map(|i| i + solid.first).collect();
-            let elem = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("overlay bone edges"),
-                contents: bytemuck::cast_slice(&index),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
-            });
+            let elem = gpu::uploads::buffer_init(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("overlay bone edges"),
+                    contents: bytemuck::cast_slice(&index),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDEX,
+                },
+            );
             let buffers: Arc<BatchBuffers> = BatchBuffers::new(solid.buffers.verts.clone(), Some(elem));
             Batch::new(PrimType::LinesAdjacency, buffers, 0, index.len() as u32)
         };
