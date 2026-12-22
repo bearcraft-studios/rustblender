@@ -10,7 +10,7 @@
 // with nothing but zeros left fails the factorization (`NumericalIssue`). Doubles throughout.
 // The column order is Eigen's `analyzePattern`: `COLAMDOrdering` (crate::colamd), then the postorder of the column
 // elimination tree (Eigen/src/SparseCore/SparseColEtree.h, after SuperLU's sp_coletree.c, its notice below).
-// Not ported yet: the supernodes with their dense kernels (the same eliminations, one column at a time).
+// The factorization by supernodes is in sparse_lu/supernodal.rs; the one here, a column at a time, is kept beside it.
 //
 // SparseColEtree.h: "This file is the modified version of sp_coletree.c file in SuperLU", -- SuperLU routine (version
 // 3.1) -- Univ. of California Berkeley, Xerox Palo Alto Research Center, and Lawrence Berkeley National Lab.,
@@ -21,6 +21,9 @@
 // was modified is included with the above copyright notice. (Changed here: Rust, `perm` always the column order.)
 
 //! A sparse LU factorization with partial pivoting, for square matrices in compressed columns.
+
+mod supernodal;
+pub use supernodal::SparseLu;
 
 const NONE: usize = usize::MAX;
 
@@ -148,15 +151,20 @@ pub enum Info {
 
 /// `SparseLU::analyzePattern`'s column permutation: the COLAMD order, then its columns renumbered by the postorder of
 /// the column elimination tree of the permuted matrix (`m_perm_c = post_perm * m_perm_c`). `col_order[k]` is the
-/// original column taken at step `k`.
+/// original column taken at step `k`. With it the elimination tree in the same numbering (`m_etree`), the roots'
+/// parent being the number of columns.
 #[allow(clippy::indexing_slicing)]
-fn column_order(a: &SparseMatrix) -> Vec<usize> {
+fn column_order(a: &SparseMatrix) -> (Vec<usize>, Vec<usize>) {
     let n = a.ncols;
     // `COLAMDOrdering`; where it fails (never for a valid matrix) the columns stay in their own order, as for an empty
     // permutation in Eigen.
     let ordered = match crate::colamd::colamd_ordering(a.nrows, n, &a.cols, &a.rows) {
         Some(order) if order.len() == n => order,
-        _ => return (0..n).collect(),
+        _ => {
+            let natural: Vec<usize> = (0..n).collect();
+            let parent = column_etree(a, &natural);
+            return (natural, parent);
+        }
     };
     let parent = column_etree(a, &ordered);
     let post = tree_postorder(n, &parent);
@@ -165,7 +173,11 @@ fn column_order(a: &SparseMatrix) -> Vec<usize> {
     for (i, &col) in ordered.iter().enumerate() {
         col_order[post[i]] = col;
     }
-    col_order
+    let mut etree = vec![n; n];
+    for (i, &dad) in parent.iter().enumerate() {
+        etree[post[i]] = post[dad];
+    }
+    (col_order, etree)
 }
 
 /// `internal::etree_find`: the root of the set holding `i`, with path halving.
@@ -280,9 +292,10 @@ fn tree_postorder(n: usize, parent: &[usize]) -> Vec<usize> {
     post
 }
 
-/// `SparseLU`: `P_r A P_c = L U`, with `L` of unit diagonal.
+/// `P_r A P_c = L U` with `L` of unit diagonal, eliminated a column at a time: the pivots and the order of
+/// [`SparseLu`] without its supernodes. Kept to compare with (results to rounding, times).
 #[derive(Clone, Debug)]
-pub struct SparseLu {
+pub struct SimplicialLu {
     n: usize,
     /// The original column taken at each step (`perm_c`).
     col_order: Vec<usize>,
@@ -299,7 +312,7 @@ pub struct SparseLu {
 
 // The indices are the matrices' own, in range by construction (Eigen asserts them).
 #[allow(clippy::indexing_slicing)]
-impl SparseLu {
+impl SimplicialLu {
     /// `SparseLU::compute`: analyses and factorizes `a`.
     ///
     /// # Errors
@@ -308,7 +321,7 @@ impl SparseLu {
         if a.nrows != a.ncols {
             return Err(Info::InvalidInput);
         }
-        Self::compute_in_order(a, column_order(a))
+        Self::compute_in_order(a, column_order(a).0)
     }
 
     /// [`Self::compute`] with the columns taken in `col_order` (`col_order[k]` the column of step `k`).
@@ -438,6 +451,15 @@ impl SparseLu {
         &self.col_order
     }
 
+    /// The bytes the factors take.
+    #[must_use]
+    pub fn memory_bytes(&self) -> usize {
+        let entries: usize = self.l.iter().chain(&self.u).map(Vec::capacity).sum();
+        entries * std::mem::size_of::<(usize, f64)>()
+            + (self.l.len() + self.u.len()) * std::mem::size_of::<Vec<(usize, f64)>>()
+            + (self.col_order.len() + self.row_step.len() + self.step_row.len() + self.pivots.len()) * 8
+    }
+
     /// `SparseLU::solve`: `x` with `A x = b`.
     #[must_use]
     pub fn solve(&self, b: &[f64]) -> Vec<f64> {
@@ -499,14 +521,15 @@ mod tests {
         }
         let n = inner * inner;
         let a = SparseMatrix::from_triplets(n, n, &t).transpose_times_self();
-        let fill = |lu: &SparseLu| lu.l.iter().map(Vec::len).sum::<usize>() + lu.u.iter().map(Vec::len).sum::<usize>();
+        let fill =
+            |lu: &SimplicialLu| lu.l.iter().map(Vec::len).sum::<usize>() + lu.u.iter().map(Vec::len).sum::<usize>();
         let start = Instant::now();
-        let natural = SparseLu::compute_in_order(&a, (0..n).collect()).unwrap();
+        let natural = SimplicialLu::compute_in_order(&a, (0..n).collect()).unwrap();
         let natural_time = start.elapsed();
         let start = Instant::now();
-        let colamd = SparseLu::compute(&a).unwrap();
+        let colamd = SimplicialLu::compute(&a).unwrap();
         let colamd_time = start.elapsed();
-        let off_diagonal = |lu: &SparseLu| (0..n).filter(|&k| lu.step_row[k] != lu.col_order[k]).count();
+        let off_diagonal = |lu: &SimplicialLu| (0..n).filter(|&k| lu.step_row[k] != lu.col_order[k]).count();
         println!(
             "grid {inner} x {inner} normal equations: natural order fill {} in {natural_time:?} ({} pivots off the \
              diagonal), COLAMD fill {} in {colamd_time:?} ({} off)",
@@ -589,7 +612,191 @@ mod tests {
             let diff = x.iter().zip(&case.x).fold(0.0f64, |s, (a, b)| s.max((a - b).abs())) / scale;
             println!("{}: {} columns, {garbage} garbage collections, solution differs by {diff:e}", case.name, a.ncols);
             worst = worst.max(diff);
+            // The elimination a column at a time gives the same to rounding.
+            let old = SimplicialLu::compute(&a).unwrap();
+            assert_eq!(old.column_order(), lu.column_order());
+            let y = if case.lsq { old.solve(&m.transpose_times(&case.b)) } else { old.solve(&case.b) };
+            worst = worst.max(x.iter().zip(&y).fold(0.0f64, |s, (a, b)| s.max((a - b).abs())) / scale);
         }
         assert!(worst < 1e-9, "worst {worst:e}");
+    }
+
+    /// The matrices of the second fixture, made by rule (the oracle has the same rules): the size, the triplets and
+    /// the right-hand side. Grids of two and three dimensions, one with a weak diagonal (pivots off it), a full
+    /// matrix (supernodes of the largest size) and a band.
+    fn generated(kind: &str, n: usize) -> (usize, Vec<(usize, usize, f64)>, Vec<f64>) {
+        let mut t = Vec::new();
+        let size = match kind {
+            "grid3" | "weak3" => n * n * n,
+            "grid2" => n * n,
+            _ => n,
+        };
+        for r in 0..size {
+            match kind {
+                "grid3" | "weak3" => {
+                    let weak = kind == "weak3";
+                    let (x, y, z) = (r % n, r / n % n, r / (n * n));
+                    t.push((r, r, if weak { 0.5 + (r % 4) as f64 * 0.125 } else { 6.0 + (r % 5) as f64 * 0.125 }));
+                    let mut nb = |c: usize| {
+                        let v = if weak {
+                            1.0 + ((r * 3 + c) % 5) as f64 * 0.25
+                        } else {
+                            -1.0 - ((r + c) % 3) as f64 * 0.0625
+                        };
+                        t.push((r, c, v));
+                    };
+                    if x > 0 {
+                        nb(r - 1);
+                    }
+                    if x + 1 < n {
+                        nb(r + 1);
+                    }
+                    if y > 0 {
+                        nb(r - n);
+                    }
+                    if y + 1 < n {
+                        nb(r + n);
+                    }
+                    if z > 0 {
+                        nb(r - n * n);
+                    }
+                    if z + 1 < n {
+                        nb(r + n * n);
+                    }
+                }
+                "grid2" => {
+                    let (x, y) = (r % n, r / n);
+                    t.push((r, r, 4.0 + (r % 7) as f64 * 0.125));
+                    let mut nb = |c: usize| t.push((r, c, -1.0 - ((r + 2 * c) % 3) as f64 * 0.0625));
+                    if x > 0 {
+                        nb(r - 1);
+                    }
+                    if x + 1 < n {
+                        nb(r + 1);
+                    }
+                    if y > 0 {
+                        nb(r - n);
+                    }
+                    if y + 1 < n {
+                        nb(r + n);
+                    }
+                }
+                "dense" => {
+                    for j in 0..n {
+                        let d = if r == j { 20.0 } else { 0.0 };
+                        t.push((r, j, ((r * 7 + j * 13) % 17) as f64 / 8.0 - 1.0 + d));
+                    }
+                }
+                _ => {
+                    for j in r.saturating_sub(24)..(r + 25).min(n) {
+                        let d = if r == j { 9.0 } else { 0.0 };
+                        t.push((r, j, ((r * 5 + j * 3) % 11) as f64 / 4.0 - 1.25 + d));
+                    }
+                }
+            }
+        }
+        let b = (0..size).map(|i| ((i * 37) % 101) as f64 / 16.0 - 3.0).collect();
+        (size, t, b)
+    }
+
+    /// The supernodes are Eigen's (the numbers of values of `L` and `U`) and the solutions are Eigen's to the bit, on
+    /// matrices made by rule: `tests/data/eigen_sparse_lu_gen.txt` has, per case, kind, size, success, `nnzL()`,
+    /// `nnzU()` and the bits of the solution (Eigen 8a1083e9 built with MSVC for x86-64, no fused multiply-add).
+    /// Eigen's own bits depend on the processor core it starts on: it sizes its blocks by the core's first data
+    /// cache, and at 32 KiB cuts a triangular solve of 128 rows at 120, which sums the last 8 rows otherwise (283 of
+    /// these 2,843 values differ then in the last bits). The fixture and [`SparseLu`] are those of a larger cache.
+    #[test]
+    fn solutions_equal_eigens_to_the_bit() {
+        let text = include_str!("../tests/data/eigen_sparse_lu_gen.txt");
+        let mut lines = text.lines();
+        let (mut values, mut not_same) = (0usize, 0usize);
+        while let Some(head) = lines.next() {
+            let w: Vec<&str> = head.split_whitespace().collect();
+            assert_eq!(w.first(), Some(&"case"), "fixture line {head}");
+            let (kind, n): (&str, usize) = (w[1], w[2].parse().unwrap());
+            let bits = lines.next().unwrap().split_whitespace().skip(1);
+            let expected: Vec<f64> = bits.map(|h| f64::from_bits(u64::from_str_radix(h, 16).unwrap())).collect();
+            let (size, t, b) = generated(kind, n);
+            let a = SparseMatrix::from_triplets(size, size, &t);
+            let lu = SparseLu::compute(&a);
+            assert_eq!(lu.is_ok(), w[3] == "1", "{kind} {n}");
+            let Ok(lu) = lu else { continue };
+            let nonzeros: (usize, usize) = (w[4].parse().unwrap(), w[5].parse().unwrap());
+            assert_eq!(lu.nonzeros(), nonzeros, "the values of L and of U of {kind} {n}");
+            let x = lu.solve(&b);
+            assert_eq!(x.len(), expected.len());
+            let differ = x.iter().zip(&expected).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+            let scale = expected.iter().fold(1.0f64, |s, v| s.max(v.abs()));
+            let diff = x.iter().zip(&expected).fold(0.0f64, |s, (a, b)| s.max((a - b).abs())) / scale;
+            println!(
+                "{kind} {n}: {size} unknowns, {differ} values not Eigen's to the bit, largest difference {diff:e}"
+            );
+            assert!(diff < 1e-9, "{kind} {n}: {diff:e}");
+            values += x.len();
+            not_same += differ;
+        }
+        println!("{not_same} of {values} values not to the bit");
+        assert_eq!(not_same, 0);
+    }
+
+    /// The times of a factorization and of a solve by supernodes and a column at a time, with the factors' sizes:
+    /// `cargo test --release -p rustblender-blenlib --lib times_of_sizes -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn times_of_sizes() {
+        let cases = [
+            ("grid2", 10),
+            ("grid2", 30),
+            ("grid2", 100),
+            ("grid2", 300),
+            ("grid3", 6),
+            ("grid3", 12),
+            ("grid3", 20),
+            ("grid3", 28),
+            ("grid3", 36),
+            ("dense", 300),
+            ("band", 4000),
+        ];
+        for (kind, n) in cases {
+            let (size, t, b) = generated(kind, n);
+            let a = SparseMatrix::from_triplets(size, size, &t);
+            let repeats = (1_000_000 / t.len()).clamp(1, 2000);
+            let runs = if size > 20_000 { 1 } else { 3 };
+            let best = |run: &mut dyn FnMut()| {
+                let one = |_| {
+                    let start = Instant::now();
+                    for _ in 0..repeats {
+                        run();
+                    }
+                    start.elapsed().as_secs_f64() / repeats as f64
+                };
+                (0..runs).map(one).fold(f64::MAX, f64::min)
+            };
+            let new = SparseLu::compute(&a).unwrap();
+            let new_factor = best(&mut || drop(std::hint::black_box(SparseLu::compute(&a))));
+            let new_solve = best(&mut || drop(std::hint::black_box(new.solve(&b))));
+            let (nnz_l, nnz_u) = new.nonzeros();
+            println!(
+                "time {kind} {n}: {size} unknowns; factorize {new_factor:.6} s, solve {new_solve:.6} s; factors {} \
+                 bytes; L {nnz_l} U {nnz_u}",
+                new.memory_bytes()
+            );
+            // A column at a time takes over a quarter of an hour at 46,656 unknowns.
+            if size > 30_000 {
+                continue;
+            }
+            let old = SimplicialLu::compute(&a).unwrap();
+            let old_factor = best(&mut || drop(std::hint::black_box(SimplicialLu::compute(&a))));
+            let old_solve = best(&mut || drop(std::hint::black_box(old.solve(&b))));
+            let (x, y) = (new.solve(&b), old.solve(&b));
+            let scale = x.iter().fold(1.0f64, |s, v| s.max(v.abs()));
+            let diff = x.iter().zip(&y).fold(0.0f64, |s, (a, b)| s.max((a - b).abs())) / scale;
+            println!(
+                "time {kind} {n}, a column at a time: factorize {old_factor:.6} s, solve {old_solve:.6} s; factors {} \
+                 bytes; differ {diff:e}",
+                old.memory_bytes()
+            );
+            assert!(diff < 1e-9);
+        }
     }
 }
