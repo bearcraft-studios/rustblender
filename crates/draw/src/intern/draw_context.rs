@@ -5,9 +5,8 @@
 //! The objects the draw engines are given (`ObjectRef` of the original's `draw_handle.hh`, and the
 //! iteration of `draw_context.cc`).
 //!
-//! **Seam, until the depsgraph:** the original hands out evaluated objects, with modifiers applied
-//! and instances expanded. Here an [`ObjectRef`] is filled from a `DisplayScene` and the object's
-//! block in the file, so it is the object as it was saved.
+//! As the original hands out evaluated objects, an [`ObjectRef`] is filled from a `DisplayScene` with the
+//! evaluated object and its evaluated data.
 
 use crate::engines::overlay::overlay_object::OverlayObject;
 use blenkernel::material::MaterialDisplay;
@@ -64,7 +63,7 @@ pub struct ObjectRef {
     pub dt: i64,
     pub dtx: i64,
     pub index: i64,
-    /// The mode it was saved in ([`object_mode`]).
+    /// The mode it is in ([`object_mode`]).
     pub mode: i64,
     pub is_selected: bool,
     pub is_active: bool,
@@ -103,13 +102,14 @@ impl Default for ObjectRef {
 }
 
 impl ObjectRef {
-    /// Reads what `DisplayObject` does not carry from the object's block.
+    /// Reads what `DisplayObject` does not carry from the evaluated object.
     #[must_use]
     pub fn read(file: &BlendFile, scene: &DisplayScene, o: &DisplayObject) -> Self {
-        let ob = file.block(o.object).and_then(|b| b.first());
-        let int = |name: &str, or: i64| ob.as_ref().and_then(|s| s.int(name)).unwrap_or(or);
-        let library = ob
-            .as_ref()
+        let ob = o.ob.as_ref().and_then(|e| e.data.own::<dna::Object>());
+        let library = file
+            .block(o.object)
+            .and_then(|b| b.first())
+            .filter(|_| ob.is_none_or(|ob| !ob.id.lib.is_null()))
             .and_then(|s| s.sub("id"))
             .and_then(|id| id.deref("lib"))
             .and_then(|l| l.first())
@@ -131,10 +131,10 @@ impl ObjectRef {
             ob_type: o.kind,
             object_to_world: o.world,
             color: o.color,
-            dt: int("dt", draw_type::TEXTURE),
-            dtx: int("dtx", 0),
-            index: int("index", 0),
-            mode: int("mode", object_mode::OBJECT),
+            dt: ob.map_or(draw_type::TEXTURE, |ob| i64::from(ob.dt)),
+            dtx: ob.map_or(0, |ob| i64::from(ob.dtx)),
+            index: ob.map_or(0, |ob| i64::from(ob.index)),
+            mode: ob.map_or(object_mode::OBJECT, |ob| i64::from(ob.mode)),
             is_selected: o.selected,
             is_active: o.active,
             bounds: None,

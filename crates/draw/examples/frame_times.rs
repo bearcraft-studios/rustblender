@@ -13,6 +13,7 @@
 //! lines of hair or wires are drawn as quads at most.
 
 use blenkernel::DisplayScene;
+use blenkernel::bmain::Main;
 use blenkernel::view3d::{saved_view, shading_flag};
 use blenlib::math_rotation::axis_angle_to_mat3;
 use blenloader::BlendFile;
@@ -22,6 +23,7 @@ use draw::engines::workbench::shading_flag::XRAY;
 use draw::intern::draw_cache_extract::{MeshBatchRequest, extract_meshes, read_meshes};
 use draw::intern::draw_context::draw_type;
 use draw::{FrameSettings, Gpu, GpuScene, Renderer};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn ms(t: Instant) -> f64 {
@@ -42,8 +44,9 @@ fn main() -> Result<(), String> {
     let (w, h, frames) = (number(1, 1574), number(2, 954), number(3, 30));
     let modes = args.get(4).cloned().unwrap_or_else(|| "solid,cavity,shadow,xray,wires,wire".into());
 
-    let file = BlendFile::open(path).map_err(|e| e.to_string())?;
-    let scene = DisplayScene::read(&file);
+    let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
+    let main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    let scene = DisplayScene::read(&file).with_originals(&file, &main);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().map_err(|e| e.to_string())?;
     let mut one = (0..3)
         .map(|_| {

@@ -12,7 +12,7 @@ use super::workbench_shader_shared::LightingType;
 use crate::intern::draw_context::{ObjectRef, draw_type};
 use crate::intern::draw_state::DrawState;
 use blenlib::Float4x4;
-use blenloader::{BlendFile, StructRef};
+use blenloader::StructRef;
 
 /// `eView3DShading_Flag`.
 pub mod shading_flag {
@@ -219,41 +219,32 @@ pub struct CameraDof {
 }
 
 impl CameraDof {
-    /// Reads camera data block `camera`, of an object at `world`. `object_world` gives the place of
+    /// Reads the evaluated data of a camera whose object is at `world`. `object_world` gives the place of
     /// the object it focuses on. A focus on a bone waits for armatures: its object is used.
     #[must_use]
-    pub fn read(
-        file: &BlendFile,
-        camera: u32,
-        world: &Float4x4,
-        object_world: &dyn Fn(u32) -> Option<Float4x4>,
-    ) -> Option<Self> {
-        const CAM_DOF_ENABLED: i64 = 1;
-        let cam = file.block(camera)?.first()?;
-        let dof = cam.sub("dof")?;
-        let focus = dof.deref("focus_object").and_then(|o| object_world(o.index));
-        let focus_distance = match focus {
+    pub fn read(cam: &dna::Camera, world: &Float4x4, object_world: &dyn Fn(dna::Ptr) -> Option<Float4x4>) -> Self {
+        const CAM_DOF_ENABLED: i16 = 1;
+        let dof = &cam.dof;
+        let focus_distance = match object_world(dof.focus_object) {
             Some(target) => {
                 let [_, _, z, _] = world.0;
                 let view_dir = blenlib::normalize_v3([z[0], z[1], z[2]]).0;
                 blenlib::dot_v3(view_dir, blenlib::sub_v3(world.location(), target.location())).abs()
             }
-            None => dof.float("focus_distance")?,
+            None => dof.focus_distance,
         };
-        let sensor_fit = cam.int("sensor_fit").unwrap_or(0);
-        let (x, y) = (cam.float("sensor_x").unwrap_or(36.0), cam.float("sensor_y").unwrap_or(24.0));
-        Some(Self {
-            enabled: dof.int("flag")? & CAM_DOF_ENABLED != 0,
-            fstop: dof.float("aperture_fstop")?,
-            sensor: blenkernel::camera::sensor_size(sensor_fit, x, y),
+        Self {
+            enabled: dof.flag & CAM_DOF_ENABLED != 0,
+            fstop: dof.aperture_fstop,
+            sensor: blenkernel::camera::sensor_size(i64::from(cam.sensor_fit), cam.sensor_x, cam.sensor_y),
             focus_distance: focus_distance.max(1e-5),
-            lens: cam.float("lens")?,
-            clip_start: cam.float("clipsta").or_else(|| cam.float("clip_start"))?,
-            clip_end: cam.float("clipend").or_else(|| cam.float("clip_end"))?,
-            blades: dof.int("aperture_blades").unwrap_or(0) as f32,
-            rotation: dof.float("aperture_rotation").unwrap_or(0.0),
-            ratio: 1.0 / dof.float("aperture_ratio").unwrap_or(1.0),
-        })
+            lens: cam.lens,
+            clip_start: cam.clip_start,
+            clip_end: cam.clip_end,
+            blades: dof.aperture_blades as f32,
+            rotation: dof.aperture_rotation,
+            ratio: 1.0 / dof.aperture_ratio,
+        }
     }
 }
 

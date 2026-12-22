@@ -46,15 +46,14 @@ fn a_bone_shape_follows_the_evaluated_pose_of_its_transform_bone() {
         evaluated.frame_set(f32::from(frame));
         let scene = evaluated.display_scene();
         let rig = scene.objects.iter().find(|o| o.name == "Rig").unwrap();
-        let ob = file.block(rig.object).unwrap().first().unwrap();
-        let arm = file.block(rig.data.unwrap()).unwrap().first().unwrap();
+        let (ob, arm) = (&rig.ob.as_ref().unwrap().data, &rig.ob_data.as_ref().unwrap().data);
         let want = &expected[frame.to_string()];
         let shape_of = |data: &ArmatureData| {
             let b = data.bones.iter().find(|b| b.name == "B").unwrap();
             b.pose.as_ref().unwrap().custom.as_ref().unwrap().mat.0
         };
-        let posed = ArmatureData::read(&file, &ob, &arm, false, rig.pose.as_deref());
-        let unposed = ArmatureData::read(&file, &ob, &arm, false, None);
+        let posed = ArmatureData::read(&scene, ob, arm, false, rig.pose.as_deref());
+        let unposed = ArmatureData::read(&scene, ob, arm, false, None);
         let shape = matrix(&want["shape_matrix"]);
         off += differing(&shape_of(&posed), &shape);
         unposed_off += differing(&shape_of(&unposed), &shape);

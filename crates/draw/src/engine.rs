@@ -23,7 +23,7 @@ use crate::intern::draw_pointcloud::{OB_POINTCLOUD, PointCloudBatchCache, PointC
 use blenkernel::view3d::{Shading, find_view3d};
 use blenkernel::{DisplayObject, DisplayScene};
 use blenlib::Float4x4;
-use blenloader::{BlendFile, StructRef};
+use blenloader::BlendFile;
 use dna::bTheme;
 use gpu::Context;
 use rayon::prelude::*;
@@ -170,15 +170,12 @@ fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[Obj
 }
 
 /// What of a scene shows on its cameras.
-fn read_camera_scene(scene: &StructRef<'_>) -> CameraScene {
-    let d = CameraScene::default();
-    let aspect = scene.sub("r").map_or(d.aspect, |r| {
-        let of = |size: &str, aspect: &str| r.int(size).unwrap_or(1) as f32 * r.float(aspect).unwrap_or(1.0);
-        [of("xsch", "xasp"), of("ysch", "yasp")]
-    });
-    let world = scene.deref("world").and_then(|w| w.first());
-    let mist = world.map(|w| ["miststa", "mistdist"].map(|n| w.float(n).unwrap_or(0.0)));
-    CameraScene { aspect, mist }
+fn read_camera_scene(display: &DisplayScene) -> Option<CameraScene> {
+    let scene = display.scene_eval()?;
+    let r = &scene.r;
+    let aspect = [r.xsch as f32 * r.xasp, r.ysch as f32 * r.yasp];
+    let world = display.evaluated_id(scene.world).and_then(|w| w.data.own::<dna::World>());
+    Some(CameraScene { aspect, mist: world.map(|w| [w.miststa, w.mistdist]) })
 }
 
 impl GpuScene {
@@ -197,9 +194,6 @@ impl GpuScene {
         let render = scene_struct.as_ref().and_then(|s| s.sub("r"));
         let alphamode = render.as_ref().and_then(|r| r.int("alphamode"));
         let hair_type = render.as_ref().and_then(|r| r.int("hair_type"));
-        let camera_dof = scene.camera.and_then(|(world, data)| {
-            CameraDof::read(file, data?, &world, &|ob| scene.object_world(Some(ob)).map(|(w, _)| w))
-        });
         let overlay = find_view3d(file)
             .map(|(v3d, rv3d, ..)| OverlaySettings::read(&v3d, &rv3d, scene_struct.as_ref()))
             .unwrap_or_default();
@@ -214,15 +208,16 @@ impl GpuScene {
             textures: HashMap::new(),
             display,
             view_shading,
-            camera_dof,
+            camera_dof: None,
             film_transparent: alphamode == Some(ALPHA_PREMUL),
             overlay,
-            camera_scene: scene_struct.as_ref().map(read_camera_scene).unwrap_or_default(),
-            camera: scene.camera.map(|(world, _)| world),
-            world_color: scene.world_color,
+            camera_scene: CameraScene::default(),
+            camera: None,
+            world_color: None,
             update: next_update(),
             stats: SceneStats::default(),
         };
+        s.set_cameras(scene);
         for ob in &s.objects {
             if let Some(data) = ob.data.filter(|d| ob.ob_type == OB_POINTCLOUD && !s.pointclouds.contains_key(d))
                 && let Some(points) = PointCloudData::read(file, data)
@@ -324,13 +319,26 @@ impl GpuScene {
         self.shown.clone_from(&scene.objects);
         let is_evaluated = |key: u32| key & blenkernel::scene::EVALUATED_MESH_KEYS != 0;
         self.meshes.retain(|key, _| !is_evaluated(*key) || scene.evaluated_meshes.contains_key(key));
-        self.camera = scene.camera.map(|(world, _)| world);
-        self.camera_dof = scene.camera.and_then(|(world, data)| {
-            CameraDof::read(file, data?, &world, &|ob| scene.object_world(Some(ob)).map(|(w, _)| w))
-        });
+        self.set_cameras(scene);
         self.update = next_update();
         let shadings = [self.display.shading.clone(), self.view_shading.clone()];
         self.ensure(gpu, file, scene, &shadings.each_ref())
+    }
+
+    /// What cameras show, and the world's colour, as the depsgraph evaluated them.
+    fn set_cameras(&mut self, scene: &DisplayScene) {
+        self.world_color = scene.world_color;
+        self.camera_scene = read_camera_scene(scene).unwrap_or_default();
+        self.camera = scene.camera.map(|(world, _)| world);
+        let world_of = |ob| Some(scene.object_world(Some(scene.evaluated_id(ob)?.block))?.0);
+        let cam = scene.camera_eval();
+        self.camera_dof = self.camera.zip(cam).map(|(world, cam)| CameraDof::read(cam, &world, &world_of));
+        // The camera of the view may be another one than the scene's.
+        let of_view = scene.objects.iter().find(|o| Some(o.object) == self.overlay.camera);
+        let of_view = of_view.and_then(|o| o.ob_data.as_ref()?.data.own::<dna::Camera>());
+        if let Some(cam) = of_view.or(cam.filter(|_| self.overlay.camera.is_some())) {
+            self.overlay.camera_clip_end = Some(cam.clip_end);
+        }
     }
 
     /// The size of each object's data.

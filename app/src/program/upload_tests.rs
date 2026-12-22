@@ -15,24 +15,24 @@ use std::time::Instant;
 
 const SIZE: (u32, u32) = (1920, 1080);
 
-struct Window {
-    p: Program,
-    painter: Painter,
+pub(super) struct Window {
+    pub(super) p: Program,
+    pub(super) painter: Painter,
     out: Offscreen,
 }
 
 /// What one change took: following it and the first drawing in ms, all bytes until the view had settled,
 /// and the redraws until then.
 #[derive(Debug, Clone, Copy)]
-struct Cost {
+pub(super) struct Cost {
     notify: f64,
     draw: f64,
-    bytes: u64,
+    pub(super) bytes: u64,
     redraws: usize,
 }
 
 impl Window {
-    fn open(path: &Path) -> Option<Window> {
+    pub(super) fn open(path: &Path) -> Option<Window> {
         let Ok((gpu, renderer)) = GpuStart::headless(interface::window::PICTURE_LINEAR_FORMAT, None).wait() else {
             println!("no GPU, nothing drawn");
             return None;
@@ -57,11 +57,11 @@ impl Window {
         views.filter(|r| r.spacetype == 1 && r.regiontype == 0).map(|r| (r.area, r.region)).collect()
     }
 
-    fn redraw_views(&mut self) {
+    pub(super) fn redraw_views(&mut self) {
         self.views().into_iter().for_each(|v| self.p.tag(v));
     }
 
-    fn cost(&mut self, change: impl FnOnce(&mut Window)) -> Cost {
+    pub(super) fn cost(&mut self, change: impl FnOnce(&mut Window)) -> Cost {
         self.settle();
         wait_idle(&self.painter.gpu).unwrap();
         let before = uploads::bytes();
@@ -107,7 +107,7 @@ impl Window {
         done.unwrap();
     }
 
-    fn picture(&mut self) -> Vec<u8> {
+    pub(super) fn picture(&mut self) -> Vec<u8> {
         self.settle();
         self.out.read_rgba(&self.painter.gpu).unwrap()
     }
@@ -192,6 +192,7 @@ fn a_script_edits_a_big_mesh() {
 #[ignore = "a measurement"]
 fn cost_of_changes() {
     let Some(path) = std::env::var_os("RUSTBLENDER_SCENE") else { return };
+    let _ = env_logger::Builder::from_default_env().is_test(true).try_init();
     let mut w = Window::open(Path::new(&path)).unwrap();
     w.settle();
     let mut say = |what: &str, change: &dyn Fn(&mut Window)| {
@@ -207,6 +208,10 @@ fn cost_of_changes() {
         step.get()
     };
     say("a redraw", &Window::redraw_views);
+    say("all samples again", &|w| {
+        w.painter.frame_changed(&w.p).unwrap();
+        w.redraw_views();
+    });
     let grid = path.to_string_lossy().contains("grid");
     if grid {
         say("Grid moved", &|w| w.set(*b"OB", "Grid", "", "location", 2, next()));
@@ -218,8 +223,3 @@ fn cost_of_changes() {
         }
     }
 }
-    let _ = env_logger::Builder::from_default_env().is_test(true).try_init();
-    say("all samples again", &|w| {
-        w.painter.frame_changed(&w.p).unwrap();
-        w.redraw_views();
-    });

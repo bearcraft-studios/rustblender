@@ -106,6 +106,19 @@ impl CameraParams {
         self.clamp();
     }
 
+    /// `BKE_camera_params_from_object`: the lens of evaluated camera data.
+    pub fn from_camera(&mut self, cam: &dna::Camera) {
+        const CAM_ORTHO: u8 = 1;
+        self.is_ortho = cam.r#type == CAM_ORTHO;
+        self.lens = cam.lens;
+        self.ortho_scale = cam.ortho_scale;
+        (self.shiftx, self.shifty) = (cam.shiftx, cam.shifty);
+        (self.sensor_x, self.sensor_y) = (cam.sensor_x, cam.sensor_y);
+        self.sensor_fit = i64::from(cam.sensor_fit);
+        (self.clip_start, self.clip_end) = (cam.clip_start, cam.clip_end);
+        self.clamp();
+    }
+
     /// The end of `BKE_camera_params_from_object` / `_from_view3d`: keep the projection valid.
     pub fn clamp(&mut self) {
         self.lens = self.lens.max(1e-9);

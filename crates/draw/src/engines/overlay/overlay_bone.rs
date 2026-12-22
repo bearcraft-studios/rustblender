@@ -6,16 +6,16 @@
 // `UnifiedBonePtr` from source/blender/draw/engines/overlay/overlay_armature.cc, and who is visible
 // from source/blender/animrig/ANIM_armature.hh and ANIM_bone_collections.hh (v5.3.1).
 
-//! The bones of an armature as the overlays need them, posed or at rest, read from the file.
+//! The bones of an armature as the overlays need them, posed or at rest, from the evaluated object.
 //!
-//! **Until the kernel's armatures are used here** (`blenkernel::armature`) a pose is the one that
-//! was saved, and bendy bones are straight.
+//! **Until the kernel's armatures are used here** (`blenkernel::armature`) bendy bones are straight.
 
 use super::overlay_object::empty_type;
-use blenkernel::mesh::material_slots;
-use blenkernel::scene::PosedBone;
+use blenkernel::bmain::IdData;
+use blenkernel::scene::{DisplayScene, PosedBone};
 use blenlib::{Float3x3, Float4x4};
-use blenloader::{BlendFile, StructRef};
+use dna::Ptr;
+use std::collections::HashSet;
 
 /// `Bone.flag`.
 pub mod bone_flag {
@@ -159,6 +159,12 @@ pub struct ArmatureData {
 }
 
 impl ArmatureData {
+    /// Whether bones are drawn as other objects.
+    #[must_use]
+    pub fn has_shapes(&self) -> bool {
+        self.bones.iter().any(|b| b.pose.as_ref().is_some_and(|p| p.custom_axes.is_some()))
+    }
+
     /// Mesh blocks that bones are shown as.
     pub fn custom_meshes(&self) -> impl Iterator<Item = u32> + '_ {
         self.bones.iter().filter_map(|b| match b.pose.as_ref()?.custom.as_ref()?.kind {
@@ -168,147 +174,111 @@ impl ArmatureData {
     }
 }
 
-fn f(s: &StructRef<'_>, name: &str) -> f32 {
-    s.float(name).unwrap_or(0.0)
-}
-
-fn i(s: &StructRef<'_>, name: &str) -> i64 {
-    s.int(name).unwrap_or(0)
-}
-
-fn name(s: &StructRef<'_>) -> String {
-    s.string("name").map(|n| n.into_owned()).unwrap_or_default()
-}
-
-fn mat4(s: &StructRef<'_>, name: &str) -> Float4x4 {
-    let Some(v) = s.floats::<16>(name) else { return Float4x4::IDENTITY };
-    let mut m = Float4x4::IDENTITY;
-    for (column, c) in m.0.iter_mut().zip(v.as_chunks::<4>().0) {
-        *column = *c;
-    }
-    m
-}
-
-fn mat3(s: &StructRef<'_>, name: &str) -> Float3x3 {
-    let mut m = Float4x4::IDENTITY.to_3x3();
-    if let Some(v) = s.floats::<9>(name) {
-        for (column, c) in m.0.iter_mut().zip(v.as_chunks::<3>().0) {
-            *column = *c;
-        }
-    }
-    m
-}
-
-fn read_color(s: &StructRef<'_>) -> BoneColor {
-    let Some(c) = s.sub("color") else { return BoneColor::Default };
-    match i(&c, "palette_index") {
+fn read_color(c: &dna::BoneColor) -> BoneColor {
+    match c.palette_index {
         0 => BoneColor::Default,
         n if n > 0 => BoneColor::Theme(n as usize),
-        _ => {
-            let Some(w) = c.sub("custom") else { return BoneColor::Default };
-            let bytes = |name: &str| [0, 1, 2, 3].map(|i| w.int_at(name, i).unwrap_or(0) as u8);
-            BoneColor::Custom(WireColor {
-                solid: bytes("solid"),
-                select: bytes("select"),
-                active: bytes("active"),
-                constraints: i(&w, "flag") & 1 != 0,
-            })
-        }
+        _ => BoneColor::Custom(WireColor {
+            solid: c.custom.solid,
+            select: c.custom.select,
+            active: c.custom.active,
+            constraints: c.custom.flag & 1 != 0,
+        }),
     }
 }
 
-/// Names of bones that are in collections, and of those in one that is shown.
-fn bone_collections(file: &BlendFile, arm: &StructRef<'_>) -> (Vec<String>, Vec<String>) {
-    const VISIBLE: i64 = 1 << 0;
-    const ANCESTORS_VISIBLE: i64 = 1 << 3;
-    const SOLO: i64 = 1 << 4;
-    let is_solo = i(arm, "flag") & armature_flag::BCOLL_SOLO_ACTIVE != 0;
-    let n = usize::try_from(i(arm, "collection_array_num")).unwrap_or(0);
-    let (mut any, mut shown) = (Vec::new(), Vec::new());
-    for collection in material_slots(file, arm, "collection_array", n).into_iter().flatten() {
-        let Some(c) = file.block(collection).and_then(|b| b.first()) else { continue };
-        let flags = i(&c, "flags");
+/// The bones that are in collections, and those in one that is shown.
+fn bone_collections(data: &IdData, arm: &dna::bArmature) -> (HashSet<Ptr>, HashSet<Ptr>) {
+    const VISIBLE: u8 = 1 << 0;
+    const ANCESTORS_VISIBLE: u8 = 1 << 3;
+    const SOLO: u8 = 1 << 4;
+    let is_solo = i64::from(arm.flag) & armature_flag::BCOLL_SOLO_ACTIVE != 0;
+    let (mut any, mut shown) = (HashSet::new(), HashSet::new());
+    for collection in data.array::<Ptr>(arm.collection_array, arm.collection_array_num) {
+        let Some(c) = data.one::<dna::BoneCollection>(*collection) else { continue };
         let is_visible = if is_solo {
-            flags & SOLO != 0
+            c.flags & SOLO != 0
         } else {
-            flags & (VISIBLE | ANCESTORS_VISIBLE) == VISIBLE | ANCESTORS_VISIBLE
+            c.flags & (VISIBLE | ANCESTORS_VISIBLE) == VISIBLE | ANCESTORS_VISIBLE
         };
-        for member in c.list("bones") {
-            let Some(bone) = member.deref("bone").and_then(|b| b.first()).map(|b| name(&b)) else { continue };
+        for (_, member) in data.list::<dna::BoneCollectionMember>(c.bones) {
+            any.insert(member.bone);
             if is_visible {
-                shown.push(bone.clone());
+                shown.insert(member.bone);
             }
-            any.push(bone);
         }
     }
-    any.sort_unstable();
-    shown.sort_unstable();
     (any, shown)
 }
 
 impl ArmatureData {
-    /// Reads the armature `arm` of object `ob`, as it is at rest for the edit mode. `posed`, the
-    /// pose the depsgraph evaluated, takes the place of the one saved with the object.
+    /// Reads the evaluated armature `arm` of the evaluated object `ob`, as it is at rest for the edit
+    /// mode. `posed`, the pose the depsgraph evaluated, takes the place of the one in the object.
     #[must_use]
-    pub fn read(
-        file: &BlendFile,
-        ob: &StructRef<'_>,
-        arm: &StructRef<'_>,
-        is_edit: bool,
-        posed: Option<&[PosedBone]>,
-    ) -> Self {
+    pub fn read(scene: &DisplayScene, ob: &IdData, arm: &IdData, is_edit: bool, posed: Option<&[PosedBone]>) -> Self {
+        let Some(armature) = arm.own::<dna::bArmature>() else { return Self::default() };
         let mut bones: Vec<Bone> = Vec::new();
-        let (in_any, in_shown) = bone_collections(file, arm);
-        let active = arm.deref("act_bone").and_then(|b| b.first()).map(|b| name(&b));
+        let (in_any, in_shown) = bone_collections(arm, armature);
         // Parents before children, as `BKE_armature_foreach_bone` visits them.
-        let mut stack: Vec<(StructRef<'_>, Option<usize>)> = Vec::new();
-        let roots: Vec<_> = arm.list("bonebase").collect();
-        stack.extend(roots.into_iter().rev().map(|b| (b, None)));
+        let mut stack: Vec<(Ptr, &dna::Bone, Option<usize>)> = Vec::new();
+        let list = |of| arm.list::<dna::Bone>(of).collect::<Vec<_>>().into_iter().rev();
+        stack.extend(list(armature.bonebase).map(|(at, b)| (at, b, None)));
         let mut rest: Vec<Float3x3> = Vec::new();
-        while let Some((b, parent)) = stack.pop() {
+        while let Some((at, b, parent)) = stack.pop() {
             let index = bones.len();
-            let name = name(&b);
-            let in_collection = in_any.binary_search(&name).is_err() || in_shown.binary_search(&name).is_ok();
-            let flag = i(&b, "flag");
-            rest.push(mat3(&b, "bone_mat"));
+            let in_collection = !in_any.contains(&at) || in_shown.contains(&at);
+            let flag = i64::from(b.flag);
+            rest.push(Float3x3(b.bone_mat));
             bones.push(Bone {
+                name: dna::str_of(&b.name).into_owned(),
                 flag,
                 parent,
-                mat: mat4(&b, "arm_mat"),
-                head: b.floats::<3>("arm_head").unwrap_or_default(),
-                tail: b.floats::<3>("arm_tail").unwrap_or_default(),
-                length: f(&b, "length"),
-                width: [f(&b, "xwidth"), f(&b, "zwidth")],
-                rad_head: f(&b, "rad_head"),
-                rad_tail: f(&b, "rad_tail"),
-                dist: f(&b, "dist"),
-                segments: usize::try_from(i(&b, "segments")).unwrap_or(1).max(1),
-                drawtype: b.int("drawtype").unwrap_or(bone_draw_type::ARMATURE_DEFINED),
-                color: read_color(&b),
+                mat: Float4x4(b.arm_mat),
+                head: b.arm_head,
+                tail: b.arm_tail,
+                length: b.length,
+                width: [b.xwidth, b.zwidth],
+                rad_head: b.rad_head,
+                rad_tail: b.rad_tail,
+                dist: b.dist,
+                segments: usize::try_from(b.segments).unwrap_or(1).max(1),
+                drawtype: i64::from(b.drawtype),
+                color: read_color(&b.color),
                 is_visible: in_collection && (!is_edit || flag & bone_flag::HIDDEN_A == 0),
-                is_active: active.as_ref() == Some(&name),
+                is_active: armature.act_bone == at,
                 pose: None,
-                name,
             });
-            let children: Vec<_> = b.list("childbase").collect();
-            stack.extend(children.into_iter().rev().map(|c| (c, Some(index))));
+            stack.extend(list(b.childbase).map(|(at, c)| (at, c, Some(index))));
         }
-        if !is_edit && let Some(pose) = ob.deref("pose").and_then(|p| p.first()) {
-            read_pose(&pose, &mut bones, &rest, posed);
+        let pose = ob.own::<dna::Object>().and_then(|o| ob.one::<dna::bPose>(o.pose));
+        if let Some(pose) = pose.filter(|_| !is_edit) {
+            read_pose(scene, ob, pose, &mut bones, &rest, posed);
         }
-        Self { flag: i(arm, "flag"), drawtype: i(arm, "drawtype"), axes_position: f(arm, "axes_position"), bones }
+        Self {
+            flag: i64::from(armature.flag),
+            drawtype: i64::from(armature.drawtype),
+            axes_position: armature.axes_position,
+            bones,
+        }
     }
 }
 
 /// Moves `bones` to where the pose has them.
-fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed: Option<&[PosedBone]>) {
-    const POSE_SELECTED: i64 = 1 << 6;
-    const DRAW_HIDDEN: i64 = 1 << 1;
-    const DRAW_NO_CUSTOM_BONE_SIZE: i64 = 1 << 0;
-    let channels: Vec<StructRef<'_>> = pose.list("chanbase").collect();
-    let by_name = |n: &str| channels.iter().find(|c| c.string("name").is_some_and(|c| c == n));
-    let found: Vec<Option<&StructRef<'_>>> = bones.iter().map(|b| by_name(&b.name)).collect();
-    let selected: Vec<bool> = found.iter().map(|c| c.is_some_and(|c| i(c, "flag") & POSE_SELECTED != 0)).collect();
+fn read_pose(
+    scene: &DisplayScene,
+    ob: &IdData,
+    pose: &dna::bPose,
+    bones: &mut [Bone],
+    rest: &[Float3x3],
+    posed: Option<&[PosedBone]>,
+) {
+    const POSE_SELECTED: i16 = 1 << 6;
+    const DRAW_HIDDEN: u8 = 1 << 1;
+    const DRAW_NO_CUSTOM_BONE_SIZE: u8 = 1 << 0;
+    let channels: Vec<(Ptr, &dna::bPoseChannel)> = ob.list(pose.chanbase).collect();
+    let by_name = |n: &str| channels.iter().find(|(_, c)| dna::str_of(&c.name) == n);
+    let found: Vec<Option<&(Ptr, &dna::bPoseChannel)>> = bones.iter().map(|b| by_name(&b.name)).collect();
+    let selected: Vec<bool> = found.iter().map(|c| c.is_some_and(|(_, c)| c.flag & POSE_SELECTED != 0)).collect();
     let evaluated: Vec<Option<&PosedBone>> =
         bones.iter().map(|b| posed.and_then(|p| p.iter().find(|e| e.name == b.name))).collect();
     let mats: Vec<Float4x4> = found
@@ -316,7 +286,7 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
         .zip(&evaluated)
         .map(|(c, e)| match e {
             Some(e) => e.pose_mat,
-            None => c.map_or(Float4x4::IDENTITY, |c| mat4(c, "pose_mat")),
+            None => c.map_or(Float4x4::IDENTITY, |(_, c)| Float4x4(c.pose_mat)),
         })
         .collect();
     let ends: Vec<([f32; 3], [f32; 3])> = found
@@ -324,64 +294,54 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
         .zip(&evaluated)
         .map(|(c, e)| match e {
             Some(e) => (e.head, e.tail),
-            None => {
-                let at = |n: &str| c.and_then(|c| c.floats::<3>(n)).unwrap_or_default();
-                (at("pose_head"), at("pose_tail"))
-            }
+            None => c.map_or_else(Default::default, |(_, c)| (c.pose_head, c.pose_tail)),
         })
         .collect();
     let parents: Vec<Option<usize>> = bones.iter().map(|b| b.parent).collect();
     let no_rest = Float4x4::IDENTITY.to_3x3();
     for (index, (bone, c)) in bones.iter_mut().zip(&found).enumerate() {
-        let Some(c) = c else {
+        let Some((_, c)) = c else {
             bone.is_visible = false;
             continue;
         };
         let is_selected = |i: usize| selected.get(i).copied().unwrap_or(false);
-        let drawflag = i(c, "drawflag");
+        let drawflag = c.drawflag;
         bone.is_visible &= drawflag & DRAW_HIDDEN == 0;
         bone.flag = (bone.flag & !bone_flag::SELECTED) | (i64::from(is_selected(index)) * bone_flag::SELECTED);
         bone.mat = mats.get(index).copied().unwrap_or(Float4x4::IDENTITY);
         (bone.head, bone.tail) = ends.get(index).copied().unwrap_or_default();
-        let own = read_color(c);
+        let own = read_color(&c.color);
         if own != BoneColor::Default {
             bone.color = own;
         }
 
         // `bone_mat = pchan->custom_tx ? pchan->custom_tx->pose_mat : pchan->pose_mat`: the other
         // channel's pose is the evaluated one when the depsgraph gave one (`mats`), by its name.
-        let shape = c.deref("custom").and_then(|b| b.first());
-        let custom_axes = shape.as_ref().map(|_| match c.deref("custom_tx").and_then(|b| b.first()) {
-            Some(other) => {
-                let name = other.string("name");
-                let at = found.iter().position(|f| f.is_some_and(|f| f.string("name") == name));
-                at.and_then(|i| mats.get(i).copied()).unwrap_or_else(|| mat4(&other, "pose_mat"))
-            }
-            None => bone.mat,
+        let shape = scene.evaluated_id(c.custom).and_then(|e| e.data.own::<dna::Object>());
+        let custom_axes = shape.map(|_| {
+            let at = found.iter().position(|f| f.is_some_and(|(at, _)| *at == c.custom_tx));
+            at.and_then(|i| mats.get(i).copied()).unwrap_or(bone.mat)
         });
         let custom = shape.and_then(|shape| {
-            const OB_EMPTY: i64 = 0;
-            const OB_MESH: i64 = 1;
-            let kind = match i(&shape, "type") {
-                OB_MESH => CustomShapeKind::Mesh(shape.deref("data")?.index),
-                OB_EMPTY if i(&shape, "empty_drawtype") != empty_type::IMAGE => CustomShapeKind::Empty {
-                    drawtype: i(&shape, "empty_drawtype"),
-                    drawsize: f(&shape, "empty_drawsize"),
-                },
+            const OB_EMPTY: i16 = 0;
+            const OB_MESH: i16 = 1;
+            let kind = match shape.r#type {
+                OB_MESH => CustomShapeKind::Mesh(scene.evaluated_id(shape.data)?.block),
+                OB_EMPTY if i64::from(shape.empty_drawtype) != empty_type::IMAGE => {
+                    CustomShapeKind::Empty { drawtype: i64::from(shape.empty_drawtype), drawsize: shape.empty_drawsize }
+                }
                 _ => return None,
             };
             // `draw_bone_update_disp_matrix_custom_shape`
             let length = if drawflag & DRAW_NO_CUSTOM_BONE_SIZE != 0 { 1.0 } else { bone.length };
-            let scale = c.floats::<3>("custom_scale_xyz").unwrap_or([1.0; 3]);
             let base = custom_axes.unwrap_or(bone.mat);
-            let euler = c.floats::<3>("custom_rotation_euler").unwrap_or_default();
             const ROT_MODE_XYZ: i32 = 1;
-            let turn = blenlib::math_rotation::eulo_to_mat3(euler, ROT_MODE_XYZ).to_4x4();
-            let mat = base.translated(c.floats::<3>("custom_translation").unwrap_or_default()).mul(&turn);
+            let turn = blenlib::math_rotation::eulo_to_mat3(c.custom_rotation_euler, ROT_MODE_XYZ).to_4x4();
+            let mat = base.translated(c.custom_translation).mul(&turn);
             Some(CustomShape {
                 kind,
-                mat: mat.rescaled(scale.map(|s| s * length)),
-                wire_width: c.float("custom_shape_wire_width").unwrap_or(1.0),
+                mat: mat.rescaled(c.custom_scale_xyz.map(|s| s * length)),
+                wire_width: c.custom_shape_wire_width,
             })
         });
 
@@ -391,55 +351,57 @@ fn read_pose(pose: &StructRef<'_>, bones: &mut [Bone], rest: &[Float3x3], posed:
             limit_space = limit_space.mul(&parent.with_location([0.0; 3]));
         }
         limit_space = limit_space.mul(&rest.get(index).copied().unwrap_or(no_rest).to_4x4());
-        let scale = bone.length * c.floats::<3>("scale").or_else(|| c.floats::<3>("size")).map_or(1.0, |[_, y, _]| y);
+        let scale = bone.length * c.scale[1];
         limit_space = limit_space.mul(&Float4x4::from_scale([scale, -scale, scale]));
 
         bone.pose = Some(PoseBone {
-            constflag: i(c, "constflag"),
-            ikflag: i(c, "ikflag"),
-            limitmin: c.floats::<3>("limitmin").unwrap_or_default(),
-            limitmax: c.floats::<3>("limitmax").unwrap_or_default(),
+            constflag: i64::from(c.constflag),
+            ikflag: i64::from(c.ikflag),
+            limitmin: c.limitmin,
+            limitmax: c.limitmax,
             limit_space,
             custom,
             custom_axes,
-            ik_lines: ik_lines(c, index, &parents, &ends),
+            ik_lines: ik_lines(ob, c, index, &parents, &ends),
             show_relation: is_selected(index) || bone.parent.is_some_and(is_selected),
         });
     }
 }
 
 /// `pchan_draw_ik_lines`: from a bone's tail to the head of the chain that its constraints move.
-fn ik_lines(c: &StructRef<'_>, bone: usize, parents: &[Option<usize>], ends: &[([f32; 3], [f32; 3])]) -> Vec<IkLine> {
-    const KINEMATIC: i64 = 3;
-    const SPLINEIK: i64 = 23;
-    const IK_TIP: i64 = 1 << 0;
+fn ik_lines(
+    ob: &IdData,
+    c: &dna::bPoseChannel,
+    bone: usize,
+    parents: &[Option<usize>],
+    ends: &[([f32; 3], [f32; 3])],
+) -> Vec<IkLine> {
+    const IK_TIP: i16 = 1 << 0;
     let mut lines = Vec::new();
     let parent = |i: usize| parents.get(i).copied().flatten();
-    for con in c.list("constraints") {
-        let (kind, data) = (i(&con, "type"), con.deref("data").and_then(|b| b.first()));
-        let Some(data) = data.filter(|_| f(&con, "enforce") != 0.0) else { continue };
-        let (mut at, length) = match kind {
-            KINEMATIC => {
-                let from_tip = i(&data, "flag") & IK_TIP != 0;
-                (if from_tip { Some(bone) } else { parent(bone) }, i(&data, "rootbone"))
-            }
-            SPLINEIK => (Some(bone), i(&data, "chainlen")),
+    for (_, con) in ob.list::<dna::bConstraint>(c.constraints).filter(|(_, con)| con.enforce != 0.0) {
+        let (ik, spline) =
+            (ob.one::<dna::bKinematicConstraint>(con.data), ob.one::<dna::bSplineIKConstraint>(con.data));
+        let is_spline = spline.is_some();
+        let (mut at, length) = match (ik, spline) {
+            (Some(d), _) => (if d.flag & IK_TIP != 0 { Some(bone) } else { parent(bone) }, d.rootbone),
+            (_, Some(d)) => (Some(bone), d.chainlen),
             _ => continue,
         };
         let Some(start) = at.and_then(|i| ends.get(i)).map(|(_, tail)| *tail) else { continue };
         let mut count = 0;
         while let Some(next) = at.and_then(parent) {
             count += 1;
-            if count == length || (kind == KINEMATIC && count > 255) {
+            if count == length || (!is_spline && count > 255) {
                 break;
             }
             at = Some(next);
         }
-        if kind == SPLINEIK && at == Some(bone) {
+        if is_spline && at == Some(bone) {
             continue;
         }
         if let Some((head, _)) = at.and_then(|i| ends.get(i)) {
-            lines.push(IkLine { start, end: *head, is_spline: kind == SPLINEIK });
+            lines.push(IkLine { start, end: *head, is_spline });
         }
     }
     lines

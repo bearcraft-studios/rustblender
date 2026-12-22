@@ -8,7 +8,8 @@
 The 3D view is drawn off screen with `GPUOffScreen.draw_view3d`, which needs no window, overlays
 and colour management on. Each scene holds one group of overlays; each mode turns on some of them.
 Writes SCENE.MODE.f32 (RGBA as shown on the display, 0 to 1, top row first) or .png, and
-SCENE.MODE.blend: the scene with its view set up that way.
+SCENE.MODE.blend: the scene with its view set up that way. For files to commit, run it with all folders neutral, as
+the top of make_test_blends.py says.
 """
 
 import ctypes
@@ -199,6 +200,34 @@ def scene_cameras():
     link("cube", mesh("cube", "cube", 1.0), (-3.2, 2.8, 0.5))
     bpy.context.view_layer.objects.active = bpy.data.objects["ORTHO"]
     return {"extras": EXTRAS, "through_camera": {**EXTRAS, **GRID, "view": "CAMERA"}}
+
+
+def scene_edited():
+    """Settings of objects, lights and cameras before and after overlay_edits.py changed them."""
+    for i, name in enumerate(("boxed", "wired", "in front", "colored", "round")):
+        link(name, mesh("cube", name, 0.8), (-2.8 + i * 1.3, 1.8, 0.4 + 0.1 * i), (0.1, 0.2, 0.3))
+    for i, name in enumerate(("empty", "field")):
+        e = link(name, None, (-3.0 + i * 1.2, -0.2, 0.4), (0.2, 0.1, 0.4))
+        e.empty_display_size = 0.4
+    bpy.context.view_layer.objects.active = e
+    with bpy.context.temp_override(object=e, active_object=e):
+        bpy.ops.object.forcefield_toggle()
+    for i, kind in enumerate(("POINT", "SPOT", "AREA")):
+        light = bpy.data.lights.new(kind, kind)
+        link(kind, light, (-0.4 + i * 1.5, -0.4, 1.2), (0.5, 0.3 * i, 0.2))
+    cam = bpy.data.cameras.new("camera")
+    cam.display_size = 0.5
+    link("camera", cam, (-1.4, -3.0, 0.9), (1.2, 0, -0.4))
+    scene = bpy.context.scene
+    scene.camera = bpy.data.objects["camera"]
+    scene.world = scene.world or bpy.data.worlds.new("World")
+    probe = bpy.data.lightprobes.new("probe", "SPHERE")
+    link("probe", probe, (1.6, -2.8, 0.6), scale=(0.5, 0.5, 0.5))
+    lt = bpy.data.lattices.new("lattice")
+    link("lattice", lt, (3.4, -2.0, 0.6), (0.1, 0.2, 0.5))
+    view = {**EXTRAS, "shading.color_type": "OBJECT"}
+    through = {**view, "view": "CAMERA"}
+    return {"before": view, "before_through": through, "after": {"EDITS": True, **view}, "after_through": through}
 
 
 def scene_edit():
@@ -436,7 +465,7 @@ def set_rig(mode, kind, *shown):
 SCENES = {
     "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
     "backgrounds": scene_backgrounds, "lattice": scene_lattice, "pointcloud": scene_pointcloud,
-    "weights": scene_weights, "cameras": scene_cameras, "edit": scene_edit, "bones": scene_bones,
+    "weights": scene_weights, "cameras": scene_cameras, "edited": scene_edited, "edit": scene_edit, "bones": scene_bones,
 }
 
 
@@ -538,6 +567,10 @@ def main():
                     setattr(shading, k[8:], v)
                 elif k == "SELECT":
                     select(v)
+                elif k == "EDITS":
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "overlay_edits.py")) as f:
+                        exec(compile(f.read(), "overlay_edits.py", "exec"), {})
+                    layer.update()
                 elif k == "RIG":
                     set_rig(*v)
                 elif k != "view":

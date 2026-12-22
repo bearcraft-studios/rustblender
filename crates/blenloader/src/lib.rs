@@ -20,7 +20,7 @@
 //! pointers, this reader keeps the whole file in one buffer and hands out views into it
 //! (zero-copy): opening a file is reading it, decompressing it and indexing its blocks.
 
-mod addresses;
+pub mod addresses;
 mod align;
 pub mod bmain;
 mod compress;

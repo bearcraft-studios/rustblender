@@ -153,7 +153,7 @@ pub fn constraints_store(constraints: &[Constraint], data: &mut IdData, list: Li
 }
 
 impl Constraint {
-    fn read(r: &IdReader<'_>, c: &dna::bConstraint) -> Constraint {
+    pub fn read(r: &IdReader<'_>, c: &dna::bConstraint) -> Constraint {
         fn boxed<T: DnaStruct>(
             r: &IdReader<'_>,
             p: Ptr,

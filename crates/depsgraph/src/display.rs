@@ -39,7 +39,7 @@ use blenkernel::material::MaterialDisplay;
 use blenkernel::mesh_data::{Geometry, mesh_of_geometry};
 use blenkernel::object::{Object as FileObject, material_count_eval, material_get_eval};
 use blenkernel::object_runtime::{EvalData, OB_VISIBLE_SELF};
-use blenkernel::scene::{EVALUATED_MESH_KEYS, EvaluatedAttributes, PosedBone, object_color, world_color};
+use blenkernel::scene::{EVALUATED_MESH_KEYS, EvaluatedAttributes, EvaluatedId, PosedBone, object_color};
 use blenkernel::{DisplayObject, DisplayScene, Mesh};
 use blenloader::BlendFile;
 use bmesh::MeshData;
@@ -53,8 +53,8 @@ pub struct EvaluatedScene {
     pub main: Main,
     pub graph: Depsgraph,
     file: Arc<BlendFile>,
-    /// The IDs of the file by their names, and its objects.
-    names: FxHashMap<String, u32>,
+    /// The block of the file each original ID was read from, and the file's objects.
+    blocks: FxHashMap<IdRef, u32>,
     all_objects: Arc<FxHashMap<u32, FileObject>>,
     meshes: ShownMeshes,
 }
@@ -119,16 +119,12 @@ impl EvaluatedScene {
         graph.tag_on_visible_update(true);
         graph.relations_update(&mut main);
         graph.update_tagged(&mut main);
-        let mut names = FxHashMap::default();
-        for code in [*b"OB", *b"ME", *b"AR", *b"CA", *b"PT", *b"CV", *b"CU", *b"MB", *b"VO", *b"SC", *b"MA"] {
-            let prefix = String::from_utf8_lossy(&code).into_owned();
-            names.extend(file.ids(code).map(|b| (format!("{prefix}{}", b.id_name()), b.index)));
-        }
+        let blocks = blocks_of_ids(file, &main);
         let all_objects = file.ids(*b"OB").filter_map(|b| FileObject::read(b).map(|o| (b.index, o))).collect();
         let in_file = main.ids(*b"ME").iter().filter_map(|m| Some((*m, main.id(*m)?.data.clone()))).collect();
         let meshes = ShownMeshes { in_file, ..ShownMeshes::default() };
         let file = Arc::clone(file);
-        Ok(Some(EvaluatedScene { main, graph, file, names, all_objects: Arc::new(all_objects), meshes }))
+        Ok(Some(EvaluatedScene { main, graph, file, blocks, all_objects: Arc::new(all_objects), meshes }))
     }
 
     /// The scene's current frame, and its first and last (`r.cfra`, `r.sfra`, `r.efra`).
@@ -155,10 +151,10 @@ impl EvaluatedScene {
     /// that shows itself. Meshes that weren't evaluated again since the last time keep their keys.
     #[must_use]
     pub fn display_scene(&mut self) -> DisplayScene {
-        let EvaluatedScene { main, graph, file, names, all_objects, meshes } = self;
-        let blocks = Blocks { file, by_name: names };
+        let EvaluatedScene { main, graph, file, blocks, all_objects, meshes } = self;
+        let blocks = Blocks { file, blocks };
         let mut out = DisplayScene {
-            scene: blocks.of(main, graph.scene),
+            scene: blocks.of(graph.scene),
             all_objects: Arc::clone(all_objects),
             ..DisplayScene::default()
         };
@@ -168,21 +164,31 @@ impl EvaluatedScene {
     }
 }
 
-/// The block of `file` an original ID is, by its place in the file, else by its name (IDs that
+/// The block of `file` each ID just read is, by its place in the file, else by its name (IDs that
 /// versioning rewrote are no longer the file's bytes).
+fn blocks_of_ids(file: &Arc<BlendFile>, main: &Main) -> FxHashMap<IdRef, u32> {
+    let mut by_name: FxHashMap<[u8; 2], FxHashMap<String, u32>> = FxHashMap::default();
+    let mut out = FxHashMap::default();
+    for (r, id) in main.all_ids() {
+        let at = id.data.block(id.data.addr).and_then(|b| b.in_file()).filter(|(f, _)| Arc::ptr_eq(f, file));
+        let block = at.map(|(_, i)| i).or_else(|| {
+            let of_code = |code| file.ids(code).map(|b| (b.id_name(), b.index)).collect::<FxHashMap<String, u32>>();
+            by_name.entry(id.data.code).or_insert_with(|| of_code(id.data.code)).get(id.name.get(2..)?).copied()
+        });
+        out.extend(block.map(|b| (r, b)));
+    }
+    out
+}
+
+/// The file and which block of it each original ID was.
 struct Blocks<'f> {
     file: &'f BlendFile,
-    by_name: &'f FxHashMap<String, u32>,
+    blocks: &'f FxHashMap<IdRef, u32>,
 }
 
 impl Blocks<'_> {
-    fn of(&self, main: &Main, id: IdRef) -> Option<u32> {
-        let id = main.id(id)?;
-        let at = id.data.block(id.data.addr).and_then(|b| b.in_file()).map(|(f, i)| (std::ptr::eq(&**f, self.file), i));
-        match at {
-            Some((true, i)) => Some(i),
-            _ => self.by_name.get(&id.name).copied(),
-        }
+    fn of(&self, id: IdRef) -> Option<u32> {
+        self.blocks.get(&id).copied()
     }
 }
 
@@ -194,15 +200,23 @@ fn display_scene(
     meshes: &mut ShownMeshes,
     out: &mut DisplayScene,
 ) {
-    let file = blocks.file;
-    out.world_color = out.scene.and_then(|s| file.block(s)).and_then(|b| b.first()).and_then(|s| world_color(&s));
+    // Every evaluated ID by its original, and every object's evaluated place, for cameras and what they focus on.
+    for (id_node, node) in (0u32..).zip(&graph.id_nodes) {
+        let (Some(block), Some(e)) = (blocks.of(node.id), graph.eval(id_node)) else { continue };
+        if node.code == *b"OB" {
+            out.evaluated_worlds.insert(block, e.object.object_to_world);
+        }
+        out.evaluated_ids.insert(e.data.addr, EvaluatedId { block, data: e.data.clone() });
+    }
+    let world = out.scene_eval().and_then(|s| out.evaluated_id(s.world));
+    out.world_color = world.and_then(|w| w.data.own::<dna::World>()).map(|w| [w.horr, w.horg, w.horb]);
     let active = main.layer_bases(graph.scene, graph.view_layer).active;
     // The material IDs of the file by their blocks.
     let material_ids: FxHashMap<u32, IdRef> =
-        main.ids(*b"MA").iter().filter_map(|id| Some((blocks.of(main, *id)?, *id))).collect();
+        main.ids(*b"MA").iter().filter_map(|id| Some((blocks.of(*id)?, *id))).collect();
     let mut materials = FxHashMap::default();
     for shown in graph.object_iter(main, ObjectIterSettings::RENDER_ENGINE) {
-        if let Some(block) = blocks.of(main, shown.ob)
+        if let Some(block) = blocks.of(shown.ob)
             && let Some(o) =
                 display_object(graph, main, blocks, &material_ids, &shown, block, active, out, meshes, &mut materials)
         {
@@ -210,18 +224,9 @@ fn display_scene(
             out.objects.push(o);
         }
     }
-    // Every object's evaluated place, for cameras and what they focus on.
-    for (id_node, node) in (0u32..).zip(&graph.id_nodes) {
-        if node.code != *b"OB" {
-            continue;
-        }
-        if let (Some(block), Some(e)) = (blocks.of(main, node.id), graph.eval(id_node)) {
-            out.evaluated_worlds.insert(block, e.object.object_to_world);
-        }
-    }
     let camera = main.own::<dna::Scene>(graph.scene).and_then(|s| main.find(s.camera));
     out.camera = camera.and_then(|c| {
-        let block = blocks.of(main, c)?;
+        let block = blocks.of(c)?;
         let data = out.all_objects.get(&block)?.data;
         Some((out.evaluated_worlds.get(&block).copied()?, data))
     });
@@ -311,11 +316,14 @@ fn display_object(
             })
             .collect::<Arc<[PosedBone]>>()
     });
+    let of_original = |id: IdRef| out.evaluated_id(main.id(id)?.data.addr).cloned();
     Some(DisplayObject {
         object: block,
+        ob: of_original(shown.ob),
+        ob_data: shown.ob_data.and_then(of_original),
         name,
         kind,
-        data: shown.ob_data.and_then(|d| blocks.of(main, d)),
+        data: shown.ob_data.and_then(|d| blocks.of(d)),
         world: shown.object_to_world,
         materials,
         material_blocks: slots,
@@ -342,11 +350,11 @@ fn evaluated_material_blocks(
     data_eval: Option<&Arc<dyn EvalData>>,
 ) -> Vec<Option<u32>> {
     let Some(d) = eval.own::<dna::Object>() else { return vec![None] };
-    let block_of = |p: Ptr| main.find(p).and_then(|id| blocks.of(main, id));
+    let block_of = |p: Ptr| main.find(p).and_then(|id| blocks.of(id));
     let own: Vec<Option<u32>> = eval.array::<Ptr>(d.mat, d.totcol).iter().map(|&p| block_of(p)).collect();
     let bits: Vec<bool> = eval.array::<u8>(d.matbits, d.totcol).iter().map(|&b| b != 0).collect();
     let data: Vec<Option<u32>> = match EvaluatedMesh::of(data_eval).and_then(EvaluatedMesh::changed) {
-        Some(changed) => changed.materials.iter().map(|m| m.and_then(|m| blocks.of(main, IdRef(m)))).collect(),
+        Some(changed) => changed.materials.iter().map(|m| m.and_then(|m| blocks.of(IdRef(m)))).collect(),
         None => shown
             .ob_data
             .and_then(|id| graph.evaluated(id))

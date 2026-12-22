@@ -5,6 +5,7 @@
 //! The saved 3D view of a file with its overlays, as `GPUOffScreen.draw_view3d` draws it, and how
 //! far two such pictures are apart. Shared by a test and an example.
 
+use blenkernel::bmain::Main;
 use blenkernel::{DisplayScene, view3d};
 use blenloader::BlendFile;
 use draw::engine::merged_shading;
@@ -12,6 +13,7 @@ use draw::engines::overlay::{OverlayInput, OverlayPreferences};
 use draw::engines::workbench::DrawInput;
 use draw::{Gpu, GpuScene, Renderer};
 use std::path::Path;
+use std::sync::Arc;
 
 pub struct Difference {
     /// Pixels with any channel off by more than 0, 1, 8 and 32 of 255.
@@ -49,8 +51,9 @@ pub fn draw(
     is_image_render: bool,
     mode_transfer: &[(String, f32)],
 ) -> Result<Vec<[f32; 4]>, String> {
-    let file = BlendFile::open(path).map_err(|e| e.to_string())?;
-    let scene = DisplayScene::read(&file);
+    let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
+    let main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    let scene = DisplayScene::read(&file).with_originals(&file, &main);
     let view = view3d::saved_view(&file, |ob| scene.object_world(ob)).ok_or("no 3D view")?;
     let gpu_scene = GpuScene::build(gpu, &file, &scene)?;
     let (viewmat, winmat) = (view.viewmat, view.winmat(size.0, size.1));

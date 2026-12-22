@@ -13,12 +13,14 @@
 //! as the 8-bit sRGB values a viewer sees.
 
 use blenkernel::DisplayScene;
+use blenkernel::bmain::Main;
 use blenkernel::view3d;
 use blenloader::BlendFile;
 use draw::engine::merged_shading;
 use draw::engines::workbench::DrawInput;
 use draw::{Gpu, GpuScene, Renderer};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Linear to 8-bit sRGB.
 fn srgb8(v: f32) -> i32 {
@@ -55,8 +57,9 @@ fn compare(ours: &[[f32; 4]], theirs: &[[f32; 4]]) -> Difference {
 
 /// Draws the 3D view of a file, top row first.
 fn viewport(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -> Result<Vec<[f32; 4]>, String> {
-    let file = BlendFile::open(path).map_err(|e| e.to_string())?;
-    let scene = DisplayScene::read(&file);
+    let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
+    let main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    let scene = DisplayScene::read(&file).with_originals(&file, &main);
     let view = view3d::saved_view(&file, |ob| scene.object_world(ob)).ok_or("no 3D view")?;
     let gpu_scene = GpuScene::build(gpu, &file, &scene)?;
     let input = DrawInput {
@@ -95,8 +98,9 @@ fn viewport(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -
 
 /// Draws the render of a file through its camera, top row first.
 fn render(gpu: &Gpu, renderer: &mut Renderer, path: &Path, size: (u32, u32)) -> Result<Vec<[f32; 4]>, String> {
-    let file = BlendFile::open(path).map_err(|e| e.to_string())?;
-    let scene = DisplayScene::read(&file);
+    let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
+    let main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    let scene = DisplayScene::read(&file).with_originals(&file, &main);
     let (block, (world, data)) =
         scene.scene.and_then(|s| file.block(s)).zip(scene.camera).ok_or("no scene with a camera")?;
     let view = view3d::camera_view(&file, block, world, data);

@@ -14,7 +14,7 @@ use super::overlay_shader as shaders;
 use crate::intern::draw_context::{ObjectRef, draw_type};
 use crate::intern::draw_pass::Pass;
 use crate::intern::draw_state::DrawState;
-use blenloader::StructRef;
+use blenkernel::bmain::IdData;
 use gpu::{Context, SamplerState};
 
 /// What the shader takes for "no group is active".
@@ -34,37 +34,28 @@ pub struct LatticeData {
 impl LatticeData {
     /// Reads a lattice's block. In edit mode it has what the edit lattice had when it was saved.
     #[must_use]
-    pub fn read(lt: &StructRef<'_>) -> Self {
-        const LT_OUTSIDE: i64 = 1 << 1;
-        const SELECT: i64 = 1;
-        let size = |name: &str| lt.int(name).and_then(|n| usize::try_from(n).ok()).unwrap_or(0);
-        let dims = [size("pntsu"), size("pntsv"), size("pntsw")];
+    pub fn read(data: &IdData, lt: &dna::Lattice) -> Self {
+        const LT_OUTSIDE: i16 = 1 << 1;
+        const SELECT: u8 = 1;
+        let size = |n: i16| usize::try_from(n).unwrap_or(0);
+        let dims = [size(lt.pntsu), size(lt.pntsv), size(lt.pntsw)];
         let len = dims.iter().product::<usize>();
-        let def = lt.deref("def");
-        let points: Vec<([f32; 3], bool)> = (0..len)
-            .map_while(|i| {
-                let bp = def.as_ref()?.get(i)?;
-                let [x, y, z, _] = bp.floats::<4>("vec")?;
-                Some(([x, y, z], bp.int("f1").unwrap_or(0) & SELECT != 0))
-            })
-            .collect();
-        let (points, selected) = points.into_iter().unzip();
+        let points = data.all::<dna::BPoint>(lt.def).iter().take(len);
+        let (points, selected) = points.map(|bp| ([bp.vec[0], bp.vec[1], bp.vec[2]], bp.f1 & SELECT != 0)).unzip();
         // The first group has number 1.
-        let group = lt.int("vertex_group_active_index").unwrap_or(0) - 1;
-        let has_groups = lt.list("vertex_group_names").next().is_some();
-        let weights = lt.deref("dvert").filter(|_| has_groups && group >= 0).map_or_else(Vec::new, |dvert| {
+        let group = u32::try_from(lt.vertex_group_active_index - 1).ok();
+        let group = group.filter(|_| !lt.vertex_group_names.first_.is_null());
+        let verts = data.all::<dna::MDeformVert>(lt.dvert);
+        let weights = group.filter(|_| !verts.is_empty()).map_or_else(Vec::new, |group| {
             let weight = |i: usize| {
-                let vert = dvert.get(i)?;
-                let count = usize::try_from(vert.int("totweight")?).ok()?;
-                let dw = vert.deref("dw")?;
-                let found = (0..count).filter_map(|j| dw.get(j)).find(|w| w.int("def_nr") == Some(group))?;
-                found.float("weight")
+                let vert = verts.get(i)?;
+                let weights = data.structs::<dna::MDeformWeight>(vert.dw, vert.totweight);
+                weights.iter().find(|w| w.def_nr == group).map(|w| w.weight)
             };
             (0..len).map(|i| weight(i).unwrap_or(0.0)).collect()
         });
-        let active = lt.int("actbp").and_then(|a| usize::try_from(a).ok());
-        let show_only_outside = lt.int("flag").unwrap_or(0) & LT_OUTSIDE != 0;
-        Self { dims, show_only_outside, points, selected, active, weights }
+        let active = usize::try_from(lt.actbp).ok();
+        Self { dims, show_only_outside: lt.flag & LT_OUTSIDE != 0, points, selected, active, weights }
     }
 
     /// `lattice_batch_cache_get_edges`: the lines between neighbours.

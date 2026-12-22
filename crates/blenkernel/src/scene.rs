@@ -11,11 +11,13 @@
 //! (`depsgraph::display_scene`): evaluated meshes, poses and world matrices go in the fields below.
 
 use crate::Mesh;
+use crate::bmain::{IdData, Main};
 use crate::material::MaterialDisplay;
 use crate::object::{self, Object, ob_type};
 use crate::view3d;
 use blenlib::Float4x4;
 use blenloader::{BlendFile, BlockRef, StructRef};
+use dna::Ptr;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
@@ -25,10 +27,34 @@ const LAYER_COLLECTION_EXCLUDE: i64 = 1 << 4;
 const LAYER_COLLECTION_HIDE: i64 = 1 << 7;
 const COLLECTION_HIDE_VIEWPORT: i64 = 1 << 0;
 
+/// An ID as the depsgraph evaluated it, with its block in the file. Two are equal while neither was
+/// evaluated again.
+#[derive(Clone)]
+pub struct EvaluatedId {
+    pub block: u32,
+    pub data: IdData,
+}
+
+impl PartialEq for EvaluatedId {
+    fn eq(&self, other: &Self) -> bool {
+        self.block == other.block && self.data.is_shared_with(&other.data)
+    }
+}
+
+impl std::fmt::Debug for EvaluatedId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EvaluatedId").field("block", &self.block).finish_non_exhaustive()
+    }
+}
+
 /// One object to draw.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplayObject {
     pub object: u32,
+    /// The object and its data as they were evaluated: what engines read settings from. `None` when only
+    /// the file was read ([`DisplayScene::read`]).
+    pub ob: Option<EvaluatedId>,
+    pub ob_data: Option<EvaluatedId>,
     pub name: String,
     pub kind: i64,
     /// The object's data block (a mesh for mesh objects).
@@ -107,6 +133,9 @@ pub struct DisplayScene {
     /// World matrices as the depsgraph evaluated them, by object block; they come before the
     /// file's own in [`Self::object_world`].
     pub evaluated_worlds: FxHashMap<u32, Float4x4>,
+    /// The IDs the depsgraph evaluated, by the address of the original: pointers in evaluated data are
+    /// still those of the originals.
+    pub evaluated_ids: FxHashMap<Ptr, EvaluatedId>,
 }
 
 impl DisplayScene {
@@ -129,6 +158,45 @@ impl DisplayScene {
         let o = self.all_objects.get(&ob)?;
         let world = self.evaluated_worlds.get(&ob).copied();
         Some((world.unwrap_or_else(|| object::world_matrix(&self.all_objects, ob)), o.data))
+    }
+
+    /// The evaluated ID an evaluated one points to.
+    #[must_use]
+    pub fn evaluated_id(&self, original: Ptr) -> Option<&EvaluatedId> {
+        self.evaluated_ids.get(&original)
+    }
+
+    /// The evaluated scene.
+    #[must_use]
+    pub fn scene_eval(&self) -> Option<&dna::Scene> {
+        self.evaluated_ids.values().find(|e| Some(e.block) == self.scene && e.data.code == *b"SC")?.data.own()
+    }
+
+    /// The evaluated data of the scene's camera.
+    #[must_use]
+    pub fn camera_eval(&self) -> Option<&dna::Camera> {
+        let ob = self.evaluated_id(self.scene_eval()?.camera)?.data.own::<dna::Object>()?;
+        self.evaluated_id(ob.data)?.data.own()
+    }
+
+    /// Gives what was read from the file alone the IDs of `main`, as if they had been evaluated without
+    /// changing anything.
+    #[must_use]
+    pub fn with_originals(mut self, file: &BlendFile, main: &Main) -> Self {
+        let mut blocks: FxHashMap<[u8; 2], FxHashMap<String, u32>> = FxHashMap::default();
+        for (_, id) in main.all_ids() {
+            let of_code = || file.ids(id.data.code).map(|b| (b.id_name(), b.index)).collect();
+            let names = blocks.entry(id.data.code).or_insert_with(of_code);
+            if let Some(block) = id.name.get(2..).and_then(|n| names.get(n)) {
+                self.evaluated_ids.insert(id.data.addr, EvaluatedId { block: *block, data: id.data.clone() });
+            }
+        }
+        let of_block: FxHashMap<u32, &EvaluatedId> = self.evaluated_ids.values().map(|e| (e.block, e)).collect();
+        for o in &mut self.objects {
+            let of = |b: u32| of_block.get(&b).map(|e| (*e).clone());
+            (o.ob, o.ob_data) = (of(o.object), o.data.and_then(of));
+        }
+        self
     }
 
     /// Gathers the active scene of `file`.
@@ -175,6 +243,8 @@ impl DisplayScene {
             let materials = materials_of_blocks(file, &material_blocks);
             objects.push(DisplayObject {
                 object: block,
+                ob: None,
+                ob_data: None,
                 name: ob.name.clone(),
                 kind: ob.kind,
                 data: ob.data,

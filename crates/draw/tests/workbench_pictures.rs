@@ -10,6 +10,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use blenkernel::DisplayScene;
+use blenkernel::bmain::Main;
 use blenkernel::view3d;
 use blenloader::BlendFile;
 use draw::engines::workbench::{ColorType, DrawInput, SceneDisplay, shading_flag};
@@ -18,7 +19,7 @@ use draw::until_imbuf::png_image;
 use draw::{Gpu, GpuScene, Renderer};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 fn data() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/workbench")
@@ -151,10 +152,10 @@ fn every_mode_looks_the_same_on_a_plain_device() {
 }
 
 fn compare_modes(gpu: &Gpu) {
-    let file = BlendFile::open(data().join("scene.blend")).unwrap();
+    let file = Arc::new(BlendFile::open(data().join("scene.blend")).unwrap());
     let modes: Value = serde_json::from_str(&std::fs::read_to_string(data().join("modes.json")).unwrap()).unwrap();
     let size = (modes["width"].as_u64().unwrap() as u32, modes["height"].as_u64().unwrap() as u32);
-    let scene = DisplayScene::read(&file);
+    let scene = DisplayScene::read(&file).with_originals(&file, &Main::from_file(&file).unwrap());
     let (world, camera) = scene.camera.unwrap();
     let base_view = view3d::camera_view(&file, file.block(scene.scene.unwrap()).unwrap(), world, camera);
     let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);

@@ -14,6 +14,9 @@ mod navigate;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod notify_tests;
 mod outliner_ops;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod overlay_tests;
 mod popups;
 mod screen_ops;
 mod updates;
@@ -216,7 +219,11 @@ fn region_view(file: &BlendFile, display: &DisplayScene, v3d: &dna::View3D, rv3d
     if persp == RV3D_CAMOB
         && let (Some(scene), Some((world, data))) = (scene, display.camera)
     {
-        return ViewSetup { shading, ..view3d::camera_view(file, scene, world, data) };
+        let mut view = view3d::camera_view(file, scene, world, data);
+        if let Some(cam) = display.camera_eval() {
+            view.params.from_camera(cam);
+        }
+        return ViewSetup { shading, ..view };
     }
     let persp = if persp == RV3D_CAMOB { RV3D_PERSP } else { persp };
     let mut params = CameraParams {
@@ -1073,7 +1080,10 @@ impl Painter {
 
     /// Draws what the program shows after its frame changed.
     pub fn frame_changed(&mut self, p: &Program) -> Result<(), String> {
-        self.scene.set_objects(&self.gpu, &p.file, &p.display)
+        let started = std::time::Instant::now();
+        self.scene.set_objects(&self.gpu, &p.file, &p.display)?;
+        log::debug!("3D views: the changed scene was taken in {:?}", started.elapsed());
+        Ok(())
     }
 
     /// While a view moves it is drawn with fewer samples.
