@@ -11,9 +11,13 @@
 //! styles have no path yet: both need the users of textures and the line sets.
 
 use crate::context::{Reader, follow, list_items};
+use crate::screen::listen::Subject;
 use blenfont::Icon;
 use dna::{ListBase, Ptr, SpaceProperties};
 use rna::{Data, DataPtr, PointerRna, Res, RnaData};
+use windowmanager::notifier::*;
+use windowmanager::screen::{ARegion, ScrArea};
+use windowmanager::space::SpaceData;
 
 /// `eSpaceButtons_Context`.
 pub mod tab {
@@ -543,4 +547,104 @@ pub fn shown_path(brna: &rna::BlenderRna, s: &Shown) -> Vec<PointerRna> {
     let hides =
         |p: &&PointerRna| p.is_null() || is(p, "Scene") && !(of_scene || of_strips) || is(p, "ViewLayer") && !of_scene;
     s.path.iter().filter(|p| !hides(p)).cloned().collect()
+}
+
+/// `buttons_main_region_listener`.
+pub fn main_region_listener(region: &mut ARegion, wmn: &Notifier) {
+    if wmn.category == NC_SCREEN && wmn.data == ND_LAYER {
+        region.tag_redraw();
+    }
+}
+
+/// `buttons_header_region_message_subscribe`.
+#[must_use]
+pub fn header_region_message_subscribe(space: &SpaceProperties) -> Vec<Subject> {
+    // Not only for tabs that need an active object: another view layer may have none, and other tabs.
+    let mut out = vec![Subject::Prop("Window", "view_layer")];
+    if !matches!(space.mainb, tab::RENDER | tab::OUTPUT | tab::SCENE | tab::WORLD) {
+        out.push(Subject::Prop("ViewLayer", "name"));
+    }
+    if space.mainb == tab::TOOL {
+        out.push(Subject::Prop("WorkSpace", "tools"));
+    }
+    out
+}
+
+/// `buttons_navigation_bar_region_message_subscribe`: the texture tab is there while the image editor
+/// paints.
+#[must_use]
+pub fn navigation_bar_region_message_subscribe() -> Vec<Subject> {
+    vec![Subject::Prop("Window", "view_layer"), Subject::Prop("SpaceImageEditor", "ui_mode")]
+}
+
+/// `buttons_area_listener`.
+pub fn area_listener(area: &mut ScrArea, wmn: &Notifier) {
+    let Some(SpaceData::Properties(space)) = area.spacedata.first().map(|s| &s.data) else { return };
+    let mainb = space.mainb;
+    // `buttons_area_redraw`: only when the tab is shown.
+    let shown = |tabs: &[i16]| tabs.contains(&mainb);
+    let (redraw, preview) = match wmn.category {
+        NC_SCENE => match wmn.data {
+            ND_RENDER_OPTIONS => (shown(&[tab::RENDER, tab::OUTPUT, tab::VIEW_LAYER]), false),
+            ND_WORLD => (shown(&[tab::WORLD]), true),
+            // Any tab can have animated properties.
+            ND_FRAME | ND_OB_ACTIVE => (true, true),
+            ND_KEYINGSET => (shown(&[tab::SCENE]), false),
+            ND_RENDER_RESULT => (false, false),
+            ND_NODES => (shown(&[tab::STRIP_MODIFIER]), false),
+            ND_COMPO_RESULT => (shown(&[tab::COMPOSITOR]), false),
+            _ => (true, false),
+        },
+        NC_OBJECT => match wmn.data {
+            ND_TRANSFORM => (shown(&[tab::OBJECT, tab::DATA]), false),
+            ND_POSE | ND_BONE_ACTIVE | ND_BONE_SELECT | ND_BONE_COLLECTION => {
+                (shown(&[tab::BONE, tab::BONE_CONSTRAINT, tab::DATA]), false)
+            }
+            ND_MODIFIER => (wmn.action == NA_RENAME || shown(&[tab::MODIFIER, tab::PHYSICS]), false),
+            ND_CONSTRAINT => (shown(&[tab::CONSTRAINT, tab::BONE_CONSTRAINT]), false),
+            ND_SHADERFX => (shown(&[tab::SHADERFX]), false),
+            ND_PARTICLE => (wmn.action == NA_EDITED && shown(&[tab::PARTICLE]), true),
+            // The path shows the active particle system.
+            ND_DRAW => (shown(&[tab::OBJECT, tab::DATA, tab::PHYSICS, tab::PARTICLE, tab::TOOL]), false),
+            ND_DRAW_ANIMVIZ => (shown(&[tab::BONE, tab::OBJECT]), false),
+            // Not all of an object's properties have an `ND_` of their own.
+            _ => (true, false),
+        },
+        NC_GEOM => (matches!(wmn.data, ND_SELECT | ND_DATA | ND_VERTEX_GROUP), false),
+        NC_MATERIAL => {
+            let shades =
+                matches!(wmn.data, ND_SHADING | ND_SHADING_DRAW | ND_SHADING_LINKS | ND_SHADING_PREVIEW | ND_NODES);
+            (true, shades)
+        }
+        NC_WORLD => (shown(&[tab::WORLD]), true),
+        NC_LAMP => (shown(&[tab::DATA]), true),
+        NC_GROUP => (shown(&[tab::OBJECT]), false),
+        NC_BRUSH => (shown(&[tab::TEXTURE, tab::TOOL]), false),
+        NC_TEXTURE | NC_IMAGE => (wmn.action != NA_PAINTING, wmn.action != NA_PAINTING),
+        NC_WORKSPACE => (shown(&[tab::TOOL]), false),
+        NC_SPACE => (matches!(wmn.data, ND_SPACE_PROPERTIES | ND_SPACE_CHANGED), wmn.data == ND_SPACE_CHANGED),
+        NC_ID => (matches!(wmn.action, NA_RENAME | NA_EDITED), false),
+        NC_ANIMATION => match wmn.data {
+            ND_KEYFRAME_PROP | ND_NLA_ACTCHANGE => (true, false),
+            ND_KEYFRAME => (matches!(wmn.action, NA_EDITED | NA_ADDED | NA_REMOVED), false),
+            ND_ANIMCHAN => (wmn.action == NA_SELECTED, false),
+            _ => (false, false),
+        },
+        NC_GPENCIL => {
+            let of_data = matches!(wmn.action, NA_EDITED | NA_ADDED | NA_REMOVED | NA_SELECTED | NA_RENAME);
+            (if wmn.data == ND_DATA { of_data } else { wmn.action == NA_EDITED }, false)
+        }
+        // A new active node: another texture's preview.
+        NC_NODE => (wmn.action == NA_SELECTED, wmn.action == NA_SELECTED && shown(&[tab::TEXTURE])),
+        NC_WM => (wmn.data == ND_UNDO, wmn.data == ND_UNDO),
+        NC_SCREEN => (wmn.data == ND_LAYOUTSET, wmn.data == ND_LAYOUTSET),
+        NC_LINESTYLE => (true, true),
+        _ => (false, false),
+    };
+    if redraw || wmn.data == ND_KEYS {
+        area.tag_redraw();
+    }
+    if preview && let Some(SpaceData::Properties(space)) = area.spacedata.first_mut().map(|s| &mut s.data) {
+        space.preview = 1;
+    }
 }

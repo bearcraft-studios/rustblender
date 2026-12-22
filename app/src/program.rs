@@ -8,6 +8,7 @@
 
 mod drag_toggle;
 mod handlers;
+mod listen;
 mod navigate;
 mod outliner_ops;
 mod popups;
@@ -141,6 +142,8 @@ pub struct Program {
     pub animation_play: bool,
     /// The objects' selection in `display` changed; the painter takes them again as it draws.
     display_changed: bool,
+    /// Who hears of changed properties: the regions, about what they showed when last drawn.
+    bus: listen::Bus,
     /// The 3D cursor until the scene's is read (`Scene.cursor.location`).
     cursor: [f32; 3],
     /// What the 3D view's navigation keeps between calls.
@@ -438,6 +441,7 @@ impl Program {
             not_ported: Vec::new(),
             animation_play: false,
             display_changed: false,
+            bus: Default::default(),
             cursor: [0.0; 3],
             nav: Default::default(),
             smooth: Default::default(),
@@ -507,7 +511,6 @@ impl Program {
                     space_from(&mut s.data, bytes);
                 }
             }
-            area.tag_redraw();
         }
     }
 
@@ -697,6 +700,7 @@ impl Program {
             Content::Tree(t) => t.draw(&ui, &mut list, shown.offset, shown.size),
         }
         self.list = list;
+        self.subscribe(key);
         true
     }
 
@@ -856,6 +860,7 @@ impl Program {
             self.note([(e.to_string(), 1)]);
         }
         self.pull_spaces();
+        self.do_notifiers();
         true
     }
 
@@ -1006,6 +1011,7 @@ impl Painter {
         let mut again = Vec::new();
         for (r, at) in &dirty {
             if r.spacetype == space_type::VIEW3D && r.regiontype == region_type::WINDOW && self.draw_view(p, r, at) {
+                p.subscribe((r.area, r.region));
                 if self.renderer.needs_redraw() {
                     again.push((r.area, r.region));
                 }

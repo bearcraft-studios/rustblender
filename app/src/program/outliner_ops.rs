@@ -11,15 +11,17 @@
 //! The selection reaches the 3D view through the depsgraph (`updates`).
 
 use super::{Content, Program, RegionKey, Shown};
-use blenkernel::dna_enums::ID_RECALC_SELECT;
+use blenkernel::dna_enums::{ID_RECALC_SELECT, ID_RECALC_SYNC_TO_EVAL};
 use editors::outliner::Pick;
 use editors::outliner::select::{self, Activate, Places, Select};
 use editors::outliner::tree::store_flag;
-use makesrna::consts::NC_SCENE;
 use rna::{RnaData, UpdateEvent};
 use windowmanager::event::Event;
 use windowmanager::event_types::{KM_RELEASE, LEFTMOUSE, MOUSEMOVE};
 use windowmanager::handlers::HandlerContext;
+use windowmanager::notifier::{
+    NA_ACTIVATED, NA_EDITED, NC_SCENE, ND_LAYER, ND_OB_ACTIVE, ND_OB_SELECT, NS_LAYER_COLLECTION,
+};
 use windowmanager::operator::{Operator, OperatorType, OperatorTypes, PropDef, PropDefault, otype_flag, status};
 use windowmanager::screen::region_type as rgn;
 use windowmanager::space::space_type as st;
@@ -34,9 +36,6 @@ fn region_outliner_active(p: &Program) -> bool {
     let (Some(a), Some(r)) = (p.ctx.area, p.ctx.region) else { return false };
     outliner_active(p) && p.ctx.region(p.win, a, r).is_some_and(|r| r.regiontype == rgn::WINDOW)
 }
-
-/// `ND_OB_SELECT`.
-const ND_OB_SELECT: i32 = 8 << 16;
 
 impl Program {
     /// The Outliner in context and a place of the window in its view (`view2d_region_to_view`).
@@ -60,8 +59,19 @@ impl Program {
         if let Some(id) = scene {
             self.scripts.s.send(UpdateEvent::IdTagUpdate { id, flags: ID_RECALC_SELECT as i32 });
         }
-        self.scripts.s.send(UpdateEvent::Notifier { type_: NC_SCENE | ND_OB_SELECT, id: scene });
+        self.notify(NC_SCENE | ND_OB_SELECT, scene);
+        // `base_active_refresh`: also when the object was active before.
+        self.notify(NC_SCENE | ND_OB_ACTIVE, scene);
+        if let Some(owner) = scene {
+            let (type_, prop) = ("LayerObjects", "active");
+            self.scripts.s.send(UpdateEvent::MsgPublishRnaProp { owner, data: layer, type_, prop });
+        }
         self.do_notifiers();
+    }
+
+    /// `WM_event_add_notifier`.
+    fn notify(&self, type_: u32, id: Option<rna::DataPtr>) {
+        self.scripts.s.send(UpdateEvent::Notifier { type_: type_ as i32, id });
     }
 
     /// The names of the selected objects, the active one and the active collection, for the log.
@@ -94,11 +104,11 @@ fn activate_invoke(p: &mut Program, op: &mut Operator, e: &Event) -> i32 {
     let mut data = data.borrow_mut();
     let main: &mut dyn RnaData = &mut *data;
     let sync = main.dna::<dna::SpaceOutliner>(space).is_ok_and(|s| s.flag & select::SYNC_SELECT != 0);
-    let layer = t.tree.active.view_layer;
+    let (layer, scene) = (t.tree.active.view_layer, t.tree.active.scene);
     let mut s = Select::new(main, &t.tree, store, sync);
     let ret = s.activate_from_cursor(pick, places, how);
-    let (missing, objects, rest) =
-        (std::mem::take(&mut s.missing), s.selection_changed, s.collection_changed || s.camera_changed);
+    let (missing, objects, (collection, camera)) =
+        (std::mem::take(&mut s.missing), s.selection_changed, (s.collection_changed, s.camera_changed));
     drop(data);
     for m in missing {
         p.not_ported(m);
@@ -110,10 +120,16 @@ fn activate_invoke(p: &mut Program, op: &mut Operator, e: &Event) -> i32 {
         p.selection_changed(layer);
         log::info!("outliner.item_activate: {}", p.selection_text());
     }
-    if objects || rest {
-        // `NC_SCENE | ND_OB_SELECT` and `ND_LAYER`: the Properties editor shows the active object.
-        p.tag_all_regions();
+    if collection {
+        p.notify(NC_SCENE | ND_LAYER | NS_LAYER_COLLECTION | NA_ACTIVATED, None);
     }
+    if camera && let Some(scene) = scene {
+        p.windows_scene_data_sync(scene.addr);
+        p.scripts.s.send(UpdateEvent::IdTagUpdate { id: scene, flags: ID_RECALC_SYNC_TO_EVAL as i32 });
+        p.scripts.s.send(UpdateEvent::RelationsTagUpdate);
+        p.notify(NC_SCENE | NA_EDITED, None);
+    }
+    p.do_notifiers();
     ret
 }
 

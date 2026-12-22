@@ -25,7 +25,7 @@ use dna::{
     ID, Object, RegionView3D, RenderData, Scene, ScrArea, SpaceProperties, TransformOrientation,
     TransformOrientationSlot, UnitSettings, View3D, View3DShading, bScreen, wmWindow, wmWindowManager,
 };
-use rna::{Data, DataPtr, EnumPropertyItem, Func, PointerRna, PropId, Registry, Res, Rna, RnaError, item};
+use rna::{Data, DataPtr, EnumPropertyItem, Func, PointerRna, PropId, PropRef, Registry, Res, Rna, RnaError, item};
 use std::borrow::Cow;
 use std::mem::offset_of;
 
@@ -100,6 +100,42 @@ fn shading_type(r: &Rna, p: &PointerRna) -> Res<i32> {
         _ if type_ == OB_RENDER => OB_MATERIAL,
         _ => type_,
     })
+}
+
+/// `rna_3DViewShading_type_update`, with `ED_view3d_shade_update` (editors/space_view3d/view3d_edit.cc
+/// and view3d_view.cc).
+fn shading_type_update(r: &mut Rna, p: &PointerRna, _: PropRef) -> Res<()> {
+    let (Some(screen), Data::Dna(shading)) = (p.owner_id, &p.data) else { return Ok(()) };
+    if r.main()?.dna::<ID>(screen)?.name.get(..2) != Some(b"SR".as_slice()) {
+        return Ok(());
+    }
+    let type_ = i32::from(r.dna::<View3DShading>(p)?.r#type);
+    let scene = r.context.as_ref().and_then(|c| c.scene);
+    let workbench = scene.map(|s| engine_of(r, s)).transpose()?.is_some_and(|e| e == b"BLENDER_WORKBENCH");
+    if type_ == OB_MATERIAL || (type_ == OB_RENDER && !workbench) {
+        // The geometry of sculpt sessions (`Object::runtime->sculpt_session`), which objects in sculpt,
+        // vertex paint and weight paint mode have, is made again for the engine.
+        const SCULPT_SESSION: i32 = 1 << 1 | 1 << 2 | 1 << 3;
+        const ID_RECALC_GEOMETRY: i32 = 1 << 1;
+        for ob in r.main()?.ids(*b"OB") {
+            if r.main()?.dna::<dna::Object>(ob)?.mode & SCULPT_SESSION != 0 {
+                r.id_tag_update(ob, ID_RECALC_GEOMETRY);
+            }
+        }
+    }
+    const SPACE_VIEW3D: u8 = 1;
+    for area in links(r, screen.offset(offset_of!(bScreen, areabase)))? {
+        for space in links(r, area.offset(offset_of!(dna::ScrArea, spacedata)))? {
+            let is_view = r.main()?.dna::<dna::SpaceLink>(space)?.spacetype == SPACE_VIEW3D;
+            if is_view && space.offset(offset_of!(View3D, shading)).addr == shading.addr {
+                if type_ != OB_RENDER {
+                    r.events.push(rna::UpdateEvent::ViewStopRenderPreview { view: space });
+                }
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn shading_types(r: &Rna, p: &PointerRna, _: PropId) -> Res<Items> {
@@ -410,6 +446,7 @@ fn inner(r: &Rna, owner: Option<DataPtr>, name: &str, at: Option<DataPtr>) -> Re
 
 static FUNCS: &[(&str, Func)] = &[
     ("rna_3DViewShading_type_get", Func::EnumGet(shading_type)),
+    ("rna_3DViewShading_type_update", Func::Update(shading_type_update)),
     ("rna_3DViewShading_type_itemf", Func::EnumItems(shading_types)),
     ("rna_View3DShading_studio_light_get", Func::EnumGet(studio_light)),
     ("rna_View3DShading_studio_light_itemf", Func::EnumItems(studio_light_items)),

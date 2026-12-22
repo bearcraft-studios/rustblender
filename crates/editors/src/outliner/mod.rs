@@ -10,6 +10,7 @@
 
 pub mod restrict;
 pub mod select;
+pub mod space_outliner;
 mod stable_sort;
 pub mod tree;
 

@@ -15,6 +15,7 @@ use crate::interface::{
     ASSET_SHELF_PREVIEW_SIZE_DEFAULT, preview_tile_size_x, preview_tile_size_y, preview_tile_size_y_no_label,
 };
 use windowmanager::context::PollContext;
+use windowmanager::notifier::*;
 use windowmanager::screen::{ARegion, RegionData, ScrArea, region_flag};
 use windowmanager::space::{AssetShelf, RegionType, SpaceData, space_type};
 use windowmanager::userdef::{UserDef, unit};
@@ -247,4 +248,29 @@ pub fn region_snap(u: &UserDef, _: &RegionType, region: &ARegion, size: i32, axi
 /// `calculate_row_count_from_tile_draw_height`.
 fn row_count(u: &UserDef, region_height: i32, tile: i32) -> i32 {
     (region_height - 2 * padding_y(u)).checked_div(tile).unwrap_or(1).max(1)
+}
+
+/// `asset_shelf::region_listen`: what the lists of assets hear (`AssetList::listen`), then the region.
+pub fn region_listen(region: &mut ARegion, wmn: &Notifier) {
+    let of_list = match wmn.category {
+        NC_ID => wmn.action == NA_RENAME,
+        NC_ASSET => {
+            matches!(wmn.data, ND_ASSET_LIST | ND_ASSET_LIST_READING | ND_ASSET_LIST_PREVIEW)
+                || matches!(wmn.action, NA_ADDED | NA_REMOVED | NA_EDITED | NA_DOWNLOAD_FINISHED)
+        }
+        _ => false,
+    };
+    if of_list {
+        region.tag_redraw_no_rebuild();
+    } else {
+        header_region_listen(region, wmn);
+    }
+}
+
+/// `asset_shelf::header_region_listen`.
+pub fn header_region_listen(region: &mut ARegion, wmn: &Notifier) {
+    // Which shelf there is depends on the mode.
+    if matches!((wmn.category, wmn.data), (NC_SPACE, ND_REGIONS_ASSET_SHELF) | (NC_SCENE, ND_MODE) | (NC_ASSET, _)) {
+        region.tag_redraw();
+    }
 }

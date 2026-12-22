@@ -502,7 +502,6 @@ impl Program {
         if let Some(a) = self.active.as_ref().map(|a| a.at.0) {
             self.redraw_region(a, true);
         }
-        self.tag_all_regions();
     }
 
     /// `button_is_float`: the property's values are floats.
@@ -514,6 +513,7 @@ impl Program {
             .unwrap_or(false)
     }
 
+    #[cfg(test)]
     pub(super) fn tag_all_regions(&mut self) {
         let keys: Vec<_> = self.shown.keys().copied().collect();
         for k in keys {

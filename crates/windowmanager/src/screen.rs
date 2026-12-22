@@ -276,6 +276,8 @@ pub struct RegionRuntime {
     pub visible: bool,
     /// [`region_draw`] flags.
     pub do_draw: i16,
+    /// What is drawn at the pointer has to be drawn again.
+    pub do_draw_paintcursor: i16,
     pub quadview_index: QuadviewIndex,
     /// The panel categories found by the layout, in order.
     pub panels_category: Vec<String>,
@@ -294,6 +296,7 @@ impl Default for RegionRuntime {
             hud_padding: false,
             visible: false,
             do_draw: 0,
+            do_draw_paintcursor: 0,
             quadview_index: QuadviewIndex::None,
             panels_category: Vec::new(),
             buttons: Vec::new(),

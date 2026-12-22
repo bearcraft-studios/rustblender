@@ -11,7 +11,7 @@
 
 use crate::callbacks::{Registry, Res, RnaError};
 use crate::context::{
-    AncestorPointerRna, CollectionPropertyIterator, Data, IterState, PointerRna, PropRef, ReportType, Rna,
+    AncestorPointerRna, CollectionPropertyIterator, Data, IterState, PointerRna, PropRef, ReportType, Rna, UpdateEvent,
 };
 use crate::data::DataPtr;
 use crate::idprop::{IDP_FLAG_STATIC_TYPE, IDP_GROUP, IDP_ID, IdProp, IdValue, idp_free_from_group, idp_set};
@@ -634,16 +634,25 @@ impl Rna<'_> {
             Some(id) => self.main()?.dna::<ID>(id)?.name.get(..2).and_then(|c| <[u8; 2]>::try_from(c).ok()),
             None => None,
         };
+        // An update that isn't ported or fails is told in the end: what follows a change is still done.
+        let mut updated = Ok(());
         if !r.is_idprop {
-            if let Some(update) = p.funcs.update.get()? {
-                update(self, ptr, prop)?;
-            }
+            updated = match p.funcs.update.get() {
+                Ok(Some(update)) => update(self, ptr, prop),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            };
             if let Some(e) = p.ex.clone() {
                 e.update(self, ptr, r.prop);
             }
             if p.noteflag != 0 {
                 self.add_notifier(p.noteflag, ptr.owner_id);
             }
+            let data = match ptr.data {
+                Data::Dna(at) => Some(at),
+                _ => None,
+            };
+            self.events.push(UpdateEvent::MsgPublishRna { owner: ptr.owner_id, data, type_: ptr.type_, prop: r.prop });
             if let (Some(id), Some(code), true) = (ptr.owner_id, id_code, use_deg_update)
                 && !ID_TYPES_WITHOUT_COPY_ON_EVAL.contains(&&code)
             {
@@ -672,7 +681,7 @@ impl Rna<'_> {
                 self.add_notifier(NC_MATERIAL | ND_SHADING, None);
             }
         }
-        Ok(())
+        updated
     }
 }
 

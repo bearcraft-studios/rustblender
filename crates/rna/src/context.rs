@@ -169,6 +169,10 @@ pub enum UpdateEvent {
     /// `FOREACH_OBJECT_BEGIN (bmain, scene, view_layer, ob)` with `DEG_id_tag_update(&ob->id,
     /// flags)`: each object of the view layer once it is synced again, which only the program can do.
     ViewLayerObjectsTagUpdate { scene: DataPtr, view_layer: DataPtr, flags: i32 },
+    /// `WM_msg_publish_rna(mbus, ptr, prop)`; no `data` for what isn't the file's.
+    MsgPublishRna { owner: Option<DataPtr>, data: Option<DataPtr>, type_: Option<StructId>, prop: PropId },
+    /// `ED_view3d_stop_render_preview`, for the main regions of the editor's area.
+    ViewStopRenderPreview { view: DataPtr },
     /// `WM_msg_publish_rna_prop(mbus, owner, data, type, prop)`.
     MsgPublishRnaProp { owner: DataPtr, data: DataPtr, type_: &'static str, prop: &'static str },
 }

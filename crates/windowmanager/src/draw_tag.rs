@@ -65,6 +65,16 @@ impl ARegion {
         }
     }
 
+    /// `ED_region_tag_redraw_cursor`.
+    pub fn tag_redraw_cursor(&mut self) {
+        self.runtime.do_draw_paintcursor = d::DRAW;
+    }
+
+    /// `ED_region_tag_refresh_ui`: popups are made again too.
+    pub fn tag_refresh_ui(&mut self) {
+        self.runtime.do_draw |= d::REFRESH_UI;
+    }
+
     /// Takes the tags as the region's drawing starts; says what to draw.
     pub fn take_draw_tags(&mut self) -> i16 {
         let tags = self.runtime.do_draw;
@@ -78,6 +88,11 @@ impl ScrArea {
     /// `ED_area_tag_redraw`.
     pub fn tag_redraw(&mut self) {
         self.regionbase.iter_mut().for_each(ARegion::tag_redraw);
+    }
+
+    /// `ED_area_tag_refresh`.
+    pub fn tag_refresh(&mut self) {
+        self.do_refresh = true;
     }
 
     /// `ED_area_tag_redraw_no_rebuild`.

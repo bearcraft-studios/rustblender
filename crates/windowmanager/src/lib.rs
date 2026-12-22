@@ -15,6 +15,8 @@ pub mod event_types;
 pub mod handlers;
 pub mod keymap;
 pub mod list;
+pub mod message_bus;
+pub mod notifier;
 pub mod operator;
 pub mod rct;
 pub mod read;

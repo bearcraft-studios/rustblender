@@ -16,7 +16,7 @@
 //! carried over ([`carry`]); then every event does what Blender's function of its name does, and the
 //! bases and layer collections made again are written back ([`write_layers`]).
 //!
-//! Not ported: the editors' listeners (a notifier has everything drawn again), the tool system a
+//! What is drawn again is for the listeners ([`super::listen`]). Not ported: the tool system a
 //! message about the active object refreshes, `VIEW_LAYER_HAS_EXPORT_COLLECTIONS`, the local
 //! collections of 3D views (`BKE_layer_collection_local_sync_all`), and what `ED_update_for_newframe`
 //! does besides the depsgraph (cameras bound to markers, movie clips).
@@ -28,14 +28,9 @@ use blenkernel::layer::{LayerBases, LayerCollection};
 use depsgraph::{collection_sync_remap, id_tag_update};
 use dna::{DnaStruct, ListBase, Ptr};
 use editors::context::list_items;
-use makesrna::consts::{NC_SCENE, NC_SCREEN, ND_FRAME};
-use rna::{Change, ChangeKind, DataPtr, FileData, RnaData, UpdateEvent};
+use rna::{Change, ChangeKind, Data, DataPtr, FileData, PointerRna, RnaData, UpdateEvent};
 use std::collections::{HashMap, HashSet};
-use windowmanager::handlers::HandlerContext;
-
-/// `NOTE_CATEGORY` and `NOTE_DATA`: the parts of a notifier's type.
-const NOTE_CATEGORY: i32 = 0xFF00_0000_u32 as i32;
-const NOTE_DATA: i32 = 0x00FF_0000;
+use windowmanager::notifier::{NC_SCENE, NC_SCREEN, ND_FRAME, Notifier};
 
 /// Takes over what was written to the interface's copy of the data.
 pub(super) fn carry(main: &mut Main, changes: &[Change]) {
@@ -275,8 +270,9 @@ impl Program {
         if events.is_empty() {
             return;
         }
-        let mut notes: Vec<(i32, Option<Ptr>)> = Vec::new();
-        let (mut is_tagged, mut resync, mut active_changed) = (false, false, false);
+        let mut notes: Vec<Notifier> = Vec::new();
+        let mut published = Vec::new();
+        let (mut is_tagged, mut resync) = (false, false);
         let changes = self.data.borrow_mut().take_changes();
         let mut evaluated = self.evaluated.as_mut();
         if let Some(e) = &mut evaluated {
@@ -287,14 +283,16 @@ impl Program {
             match (event, &mut evaluated) {
                 (UpdateEvent::Notifier { type_, id }, _) => {
                     // `notifier_queue_set`: the same one isn't added twice.
-                    let note = (type_, id.map(|i| i.addr));
+                    let note = Notifier::new(type_ as u32, id.map(|i| i.addr).unwrap_or_default());
                     if !notes.contains(&note) {
                         notes.push(note);
                     }
                 }
-                (UpdateEvent::MsgPublishRnaProp { type_, prop, .. }, _) => {
-                    active_changed |= (type_, prop) == ("LayerObjects", "active");
+                (e @ (UpdateEvent::MsgPublishRnaProp { .. } | UpdateEvent::MsgPublishRna { .. }), _) => {
+                    published.push(e);
                 }
+                // No render engine draws a view of its own yet (`RegionView3D::view_render`).
+                (UpdateEvent::ViewStopRenderPreview { .. }, _) => {}
                 // Main keeps no lists of the objects in collections: they are gathered when needed.
                 (UpdateEvent::CollectionObjectCacheFree { .. }, _) | (_, None) => {}
                 (UpdateEvent::IdTagUpdate { id, flags }, Some(e)) => {
@@ -335,8 +333,8 @@ impl Program {
                 carry(&mut e.main, &data.take_changes());
             }
             let scene = address(&e.main, e.graph.scene);
-            let is_frame = |t: i32| t & NOTE_CATEGORY == NC_SCENE && t & NOTE_DATA == ND_FRAME;
-            if notes.iter().any(|(t, r)| is_frame(*t) && r.is_none_or(|r| r == scene)) {
+            let is_frame = |n: &Notifier| n.category == NC_SCENE && n.data == ND_FRAME;
+            if notes.iter().any(|n| is_frame(n) && (n.reference.is_null() || n.reference == scene)) {
                 // `ED_update_for_newframe`.
                 e.graph.update_for_newframe(&mut e.main);
                 is_tagged = true;
@@ -348,24 +346,31 @@ impl Program {
                 self.display = e.display_scene(&self.file);
                 self.display_changed = true;
             }
-            // Those about another scene or screen are for windows that show it.
-            let screen = self.ctx.active_screen(self.win).map(|s| s.address);
-            notes.retain(|(t, r)| match (t & NOTE_CATEGORY, r) {
-                (NC_SCENE, Some(r)) => *r == scene,
-                (NC_SCREEN, Some(r)) => Some(*r) == screen,
-                _ => true,
-            });
         }
-        if active_changed {
-            HandlerContext::not_ported(self, "the tool system's refresh (WM_toolsystem_do_msg_notify_tag_refresh)");
-        }
-        if self.display_changed || !notes.is_empty() {
-            for a in self.ctx.area_refs(self.win) {
-                if let Some(a) = self.ctx.area_mut(self.win, a) {
-                    a.tag_redraw();
+        let evaluated = self.evaluated.as_ref().map(|e| address(&e.main, e.graph.scene));
+        let scene = evaluated.or_else(|| self.data.borrow().ids(*b"SC").first().map(|s| s.addr)).unwrap_or_default();
+        // Those about another scene or screen are for windows that show it.
+        let screen = self.ctx.active_screen(self.win).map(|s| s.address);
+        let workspace = Some(self.workspace_address());
+        notes.retain(|n| match n.category {
+            _ if n.reference.is_null() => true,
+            NC_SCENE => n.reference == scene,
+            NC_SCREEN => [screen, workspace].contains(&Some(n.reference)),
+            _ => true,
+        });
+        self.listen(&notes, scene);
+        for event in published {
+            match event {
+                UpdateEvent::MsgPublishRna { owner, data, type_: Some(t), prop } => {
+                    self.publish(&PointerRna::new(owner, t, data.map_or(Data::Null, Data::Dna)), prop);
                 }
+                UpdateEvent::MsgPublishRnaProp { owner, data, type_, prop } => {
+                    self.publish_prop(owner, data, type_, prop);
+                }
+                _ => {}
             }
         }
+        self.msgbus_handle();
     }
 }
 
@@ -376,7 +381,7 @@ pub(super) mod tests {
     use super::*;
     use blenkernel::object_runtime::OB_VISIBLE_SELF;
     use depsgraph::query_iter::ObjectIterSettings;
-    use rna::{Data, PropRef};
+    use rna::PropRef;
     use serde_json::{Value, json};
     use std::path::Path;
 
