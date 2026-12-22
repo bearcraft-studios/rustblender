@@ -280,6 +280,7 @@ impl Program {
             if events.is_empty() {
                 return;
             }
+            self.pull_spaces();
             self.do_events(events);
             let problems = self.scripts.s.problems.take();
             self.note(problems);

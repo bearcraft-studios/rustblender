@@ -52,7 +52,7 @@ impl Window {
         (0..64).take_while(|_| self.p.is_tagged() && self.draw() != 0).count()
     }
 
-    fn views(&self) -> Vec<RegionKey> {
+    pub(super) fn views(&self) -> Vec<RegionKey> {
         let views = window_paint(&self.p.ctx, self.p.win).regions.into_iter();
         views.filter(|r| r.spacetype == 1 && r.regiontype == 0).map(|r| (r.area, r.region)).collect()
     }

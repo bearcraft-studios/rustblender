@@ -22,6 +22,7 @@ use crate::intern::draw_pass::{Pass, SubPassId};
 use crate::intern::draw_shader_shared::DRW_CLIPPING_UBO_SLOT;
 use crate::intern::draw_state::DrawState;
 use blenkernel::object::ob_type;
+use blenkernel::scene::DisplayScene;
 use blenlib::Float4x4;
 use blenloader::StructRef;
 use dna::bTheme;
@@ -273,10 +274,82 @@ impl OverlaySettings {
             }
             if let Some(c) = scene.sub("cursor") {
                 s.cursor_location = c.floats::<3>("location").unwrap_or_default();
-                s.cursor_rotation = cursor_rotation(&c);
+                s.cursor_rotation = cursor_rotation(&dna::View3DCursor {
+                    location: s.cursor_location,
+                    rotation_quaternion: c.floats::<4>("rotation_quaternion").unwrap_or([1.0, 0.0, 0.0, 0.0]),
+                    rotation_euler: c.floats::<3>("rotation_euler").unwrap_or_default(),
+                    rotation_axis: c.floats::<3>("rotation_axis").unwrap_or([0.0, 1.0, 0.0]),
+                    rotation_angle: c.float("rotation_angle").unwrap_or(0.0),
+                    rotation_mode: c.int("rotation_mode").unwrap_or(1) as i16,
+                    _pad: [0; 6],
+                });
             }
         }
         s
+    }
+
+    /// The settings of a running view. `tools` are those of the original scene, which the evaluated one
+    /// shares with it.
+    #[must_use]
+    pub fn of(
+        v3d: &dna::View3D,
+        rv3d: &dna::RegionView3D,
+        display: &DisplayScene,
+        tools: Option<&dna::ToolSettings>,
+    ) -> Self {
+        const BACKFACE_CULLING: i16 = 1 << 10;
+        const XRAY: i16 = 1 << 1;
+        const XRAY_WIREFRAME: i16 = 1 << 8;
+        const RV3D_CAMOB: u8 = 2;
+        let d = Self::default();
+        let (o, h) = (&v3d.overlay, &v3d.shading);
+        let scene = display.scene_eval();
+        let camera = display.evaluated_id(v3d.camera);
+        let lens_of = |ob: &dna::Object| display.evaluated_id(ob.data)?.data.own::<dna::Camera>();
+        let camera_data = camera
+            .and_then(|c| c.data.own::<dna::Object>())
+            .filter(|ob| i64::from(ob.r#type) == ob_kind::CAMERA)
+            .and_then(lens_of);
+        Self {
+            flag: i64::from(o.flag),
+            edit_flag: i64::from(o.edit_flag),
+            select_mode: tools.map_or(d.select_mode, |t| i64::from(t.selectmode)),
+            normals_length: o.normals_length,
+            normals_constant_screen_size: o.normals_constant_screen_size,
+            retopology_offset: o.retopology_offset,
+            weight_opacity: o.weight_paint_mode_opacity,
+            weight_user: tools.map_or(d.weight_user, |t| i64::from(t.weightuser)),
+            v3d_flag: i64::from(v3d.flag) & 0xffff,
+            v3d_flag2: i64::from(v3d.flag2),
+            gridflag: i64::from(v3d.gridflag),
+            grid: v3d.grid,
+            gridsubdiv: i64::from(v3d.gridsubdiv).max(1),
+            wireframe_threshold: o.wireframe_threshold,
+            wireframe_opacity: o.wireframe_opacity,
+            fade_alpha: o.fade_alpha,
+            xray_alpha_bone: o.xray_alpha_bone,
+            bone_wire_alpha: o.bone_wire_alpha,
+            clip_end: v3d.clip_end,
+            lens: v3d.lens,
+            view: i64::from(rv3d.view),
+            dist: rv3d.dist,
+            through_camera: rv3d.persp == RV3D_CAMOB,
+            camera: camera.and_then(|c| c.block),
+            camera_clip_end: camera_data.map(|c| c.clip_end),
+            shading_type: i64::from(h.r#type),
+            wire_color_type: i64::from(h.wire_color_type),
+            xray_flag: h.flag & XRAY != 0,
+            xray_wire_flag: h.flag & XRAY_WIREFRAME != 0,
+            xray_alpha: h.xray_alpha,
+            xray_alpha_wire: h.xray_alpha_wire,
+            background_type: i64::from(h.background_type),
+            background_color: h.background_color,
+            backface_culling: h.flag & BACKFACE_CULLING != 0,
+            unit_system: scene.map_or(d.unit_system, |s| i64::from(s.unit.system)),
+            unit_scale: scene.map_or(d.unit_scale, |s| s.unit.scale_length),
+            cursor_location: scene.map_or(d.cursor_location, |s| s.cursor.location),
+            cursor_rotation: scene.map_or(d.cursor_rotation, |s| cursor_rotation(&s.cursor)),
+        }
     }
 
     /// The settings for a view that has been moved since they were read: whether it is along an
@@ -338,20 +411,18 @@ fn axis_of_view(viewmat: &Float4x4) -> i64 {
 }
 
 /// `View3DCursor::rotation`.
-fn cursor_rotation(c: &StructRef<'_>) -> [f32; 4] {
-    const ROT_MODE_AXISANGLE: i64 = -1;
-    const ROT_MODE_QUAT: i64 = 0;
-    match c.int("rotation_mode").unwrap_or(1) {
-        ROT_MODE_QUAT => c.floats::<4>("rotation_quaternion").unwrap_or([1.0, 0.0, 0.0, 0.0]),
+fn cursor_rotation(c: &dna::View3DCursor) -> [f32; 4] {
+    const ROT_MODE_AXISANGLE: i16 = -1;
+    const ROT_MODE_QUAT: i16 = 0;
+    match c.rotation_mode {
+        ROT_MODE_QUAT => c.rotation_quaternion,
         ROT_MODE_AXISANGLE => {
-            let axis = c.floats::<3>("rotation_axis").unwrap_or([0.0, 1.0, 0.0]);
-            let half = c.float("rotation_angle").unwrap_or(0.0) * 0.5;
-            let [x, y, z] = blenlib::normalize_v3(axis).0.map(|v| v * half.sin());
+            let half = c.rotation_angle * 0.5;
+            let [x, y, z] = blenlib::normalize_v3(c.rotation_axis).0.map(|v| v * half.sin());
             [half.cos(), x, y, z]
         }
         mode => {
-            let eul = c.floats::<3>("rotation_euler").unwrap_or_default();
-            let m = blenlib::math_rotation::eulo_to_mat3(eul, mode as i32);
+            let m = blenlib::math_rotation::eulo_to_mat3(c.rotation_euler, i32::from(mode));
             blenlib::math_rotation::mat3_to_quat(&m)
         }
     }

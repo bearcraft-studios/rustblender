@@ -92,8 +92,8 @@ pub struct GpuScene {
     textures: HashMap<u32, MaterialTexture>,
     /// The images of `textures`, each on the GPU once.
     images: HashMap<dna::Ptr, (EvaluatedId, MaterialTexture)>,
-    /// What views were drawn with, besides `view_shading`.
-    shadings: Vec<ViewShading>,
+    /// What the views that were drawn need, besides the file's.
+    views: Vec<ViewNeeds>,
     /// The solid mode settings of the scene and of the file's 3D view.
     pub display: SceneDisplay,
     pub view_shading: ViewShading,
@@ -141,13 +141,48 @@ fn mesh_requests(scene: &DisplayScene, shadings: &[&ViewShading]) -> Vec<(u32, M
         .collect()
 }
 
+/// What of the objects' meshes is extracted for a view.
+#[derive(Debug, Clone)]
+struct ViewNeeds {
+    shading: ViewShading,
+    lines: LineNeeds,
+    /// Drawn since the objects were last changed.
+    used: bool,
+}
+
+/// Which lines of the objects' meshes the overlays of a view draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LineNeeds {
+    is_wire_mode: bool,
+    hidden: bool,
+    outlines: bool,
+    xray_and_not_wire: bool,
+    show_wire: bool,
+    bones: bool,
+    select_mode: i64,
+    weights: Option<i64>,
+}
+
+impl LineNeeds {
+    fn of(overlay: &OverlaySettings) -> Self {
+        let is_wire_mode = overlay.shading_type == draw_type::WIRE;
+        let hidden = overlay.v3d_flag2 & overlay_private::view_flag::HIDE_OVERLAYS != 0;
+        Self {
+            is_wire_mode,
+            hidden,
+            outlines: !hidden && overlay.v3d_flag & overlay_private::view_flag::SELECT_OUTLINE != 0,
+            xray_and_not_wire: overlay.xray().0 && !is_wire_mode,
+            show_wire: is_wire_mode || (!hidden && overlay.flag & overlay_private::overlay_flag::WIREFRAMES != 0),
+            bones: !hidden && overlay.flag & overlay_private::overlay_flag::HIDE_BONES == 0,
+            select_mode: overlay.select_mode,
+            weights: (overlay.edit_flag & overlay_private::overlay_edit::WEIGHT != 0).then_some(overlay.weight_user),
+        }
+    }
+}
+
 /// Adds the lines that the overlays draw of the objects' meshes.
-fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[ObjectRef], overlay: &OverlaySettings) {
-    let is_wire_mode = overlay.shading_type == draw_type::WIRE;
-    let hidden = overlay.v3d_flag2 & overlay_private::view_flag::HIDE_OVERLAYS != 0;
-    let outlines = !hidden && overlay.v3d_flag & overlay_private::view_flag::SELECT_OUTLINE != 0;
-    let xray_and_not_wire = overlay.xray().0 && !is_wire_mode;
-    let show_wire = is_wire_mode || (!hidden && overlay.flag & overlay_private::overlay_flag::WIREFRAMES != 0);
+fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[ObjectRef], needs: LineNeeds) {
+    let LineNeeds { is_wire_mode, hidden, outlines, xray_and_not_wire, show_wire, .. } = needs;
     let mut wanted: HashMap<u32, MeshBatchRequest> = HashMap::new();
     for ob in objects.iter().filter(|o| o.is_mesh()) {
         let Some(data) = ob.data else { continue };
@@ -156,14 +191,14 @@ fn add_overlay_requests(requests: &mut [(u32, MeshBatchRequest)], objects: &[Obj
             edge_detection: outlines && ob.is_selected && (xray_and_not_wire || flat_axis_index(ob).is_some()),
             wires: shown && Wireframe::show_surface_wire(show_wire, ob),
             loose: shown,
-            edit_mode: if ob.is_in_edit_mode() && !hidden { overlay.select_mode } else { 0 },
-            weights: (overlay.edit_flag & overlay_private::overlay_edit::WEIGHT != 0).then_some(overlay.weight_user),
+            edit_mode: if ob.is_in_edit_mode() && !hidden { needs.select_mode } else { 0 },
+            weights: needs.weights,
             ..MeshBatchRequest::default()
         };
         let w = wanted.entry(data).or_default();
         *w = w.union(lines);
     }
-    if !hidden && overlay.flag & overlay_private::overlay_flag::HIDE_BONES == 0 {
+    if needs.bones {
         for mesh in objects.iter().filter_map(|o| o.overlay.armature.as_deref()).flat_map(|a| a.custom_meshes()) {
             let shape = MeshBatchRequest { edge_detection: true, wires: true, loose: true, ..Default::default() };
             let w = wanted.entry(mesh).or_default();
@@ -211,7 +246,7 @@ impl GpuScene {
             images: HashMap::new(),
             display: SceneDisplay::default(),
             view_shading,
-            shadings: Vec::new(),
+            views: Vec::new(),
             camera_dof: None,
             film_transparent: false,
             overlay,
@@ -259,29 +294,33 @@ impl GpuScene {
         }
     }
 
-    /// Extracts what a view with this shading needs, once.
+    /// Extracts what a view with this shading and these overlays needs, once.
     pub fn ensure_view(
         &mut self,
         gpu: &Gpu,
         file: &BlendFile,
         scene: &DisplayScene,
         shading: &ViewShading,
+        overlay: &OverlaySettings,
     ) -> Result<(), String> {
         let needs = |s: &ViewShading| (s.color_type, s.flag & shading_flag::SHADOW);
-        if [&self.view_shading, &self.display.shading]
-            .into_iter()
-            .chain(&self.shadings)
-            .any(|s| needs(s) == needs(shading))
+        let lines = LineNeeds::of(overlay);
+        if let Some(v) = self.views.iter_mut().find(|v| needs(&v.shading) == needs(shading) && v.lines == lines) {
+            v.used = true;
+            return Ok(());
+        }
+        self.views.push(ViewNeeds { shading: shading.clone(), lines, used: true });
+        if LineNeeds::of(&self.overlay) == lines
+            && [&self.view_shading, &self.display.shading].into_iter().any(|s| needs(s) == needs(shading))
         {
             return Ok(());
         }
-        self.shadings.push(shading.clone());
         self.ensure_shadings(gpu, file, scene)
     }
 
     /// Extracts what the views' shadings and the scene's need.
     fn ensure_shadings(&mut self, gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<(), String> {
-        let mut shadings = self.shadings.clone();
+        let mut shadings: Vec<_> = self.views.iter().map(|v| v.shading.clone()).collect();
         shadings.extend([self.display.shading.clone(), self.view_shading.clone()]);
         self.ensure(gpu, file, scene, &shadings.iter().collect::<Vec<_>>())
     }
@@ -328,7 +367,13 @@ impl GpuScene {
             self.update = next_update();
         }
         self.read_bounds();
-        add_overlay_requests(&mut wanted, &self.objects, &self.overlay);
+        let mut lines = vec![LineNeeds::of(&self.overlay)];
+        lines.extend(self.views.iter().map(|v| v.lines));
+        for (i, needs) in lines.iter().enumerate() {
+            if !lines.iter().take(i).any(|before| before == needs) {
+                add_overlay_requests(&mut wanted, &self.objects, *needs);
+            }
+        }
         wanted.retain(|(m, r)| self.meshes.get(m).is_some_and(|c| !c.request.covers(*r)));
         if !wanted.is_empty() {
             let (mut caches, requests): (Vec<_>, Vec<_>) =
@@ -377,6 +422,8 @@ impl GpuScene {
         self.set_settings(scene);
         self.load_points(gpu, scene);
         self.update = next_update();
+        // What no view was drawn with any more is not kept up.
+        self.views.retain_mut(|v| std::mem::take(&mut v.used));
         self.ensure_shadings(gpu, file, scene)
     }
 
@@ -435,9 +482,9 @@ impl GpuScene {
         self.update = next_update();
     }
 
-    /// What the engines go through.
+    /// What the engines go through for a view with these overlays, or for a render.
     #[must_use]
-    pub fn workbench(&self) -> WorkbenchScene<'_> {
+    pub fn workbench(&self, overlay: Option<&OverlaySettings>) -> WorkbenchScene<'_> {
         let segments = if self.curves.is_empty() {
             0
         } else {
@@ -451,8 +498,10 @@ impl GpuScene {
             curves: &self.curves,
             curve_shape: self.curve_shape.with_quads(segments, self.quad_lines_max),
             quad_lines_max: self.quad_lines_max,
-            hide_edited_meshes: self.overlay.edit_flag & overlay_private::overlay_edit::RETOPOLOGY != 0
-                && self.overlay.v3d_flag2 & overlay_private::view_flag::HIDE_OVERLAYS == 0,
+            hide_edited_meshes: overlay.is_some_and(|o| {
+                o.edit_flag & overlay_private::overlay_edit::RETOPOLOGY != 0
+                    && o.v3d_flag2 & overlay_private::view_flag::HIDE_OVERLAYS == 0
+            }),
             textures: &self.textures,
         }
     }
@@ -496,6 +545,9 @@ pub struct FrameSettings {
     pub shading: Shading,
     /// All of a running view's shading; `None` takes what `shading` leaves out from the file's view.
     pub view_shading: Option<ViewShading>,
+    /// A running view's overlays; `None` takes the file's view's, and finds out from the matrices where
+    /// it was moved to.
+    pub view_overlays: Option<OverlaySettings>,
     /// Grid and selection outline (the viewport); off for a render through the camera, which is
     /// drawn with the scene's display settings and all its samples.
     pub overlays: bool,
@@ -661,20 +713,21 @@ impl Renderer {
             v.textures = ViewportTextures::new(ctx, input.size);
         }
         let color_overlay = if is_render {
-            v.workbench.render_image(ctx, &input, &scene.workbench(), &v.textures);
+            v.workbench.render_image(ctx, &input, &scene.workbench(None), &v.textures);
             self.needs_redraw = false;
             None
         } else {
-            self.needs_redraw = v.workbench.draw_viewport(ctx, &input, &scene.workbench(), &v.textures);
+            let settings = frame.view_overlays.clone().unwrap_or_else(|| OverlaySettings {
+                background_type: frame.shading.background_type,
+                background_color: frame.shading.background_color,
+                clip_end: frame.clip_end,
+                ..scene.overlay.for_view(&frame.viewmat, &frame.winmat, input.size, scene.camera.as_ref())
+            });
+            let shown = scene.workbench(Some(&settings));
+            self.needs_redraw = v.workbench.draw_viewport(ctx, &input, &shown, &v.textures);
             v.overlays.as_mut().and_then(|o| {
-                let settings = scene.overlay.for_view(&frame.viewmat, &frame.winmat, input.size, scene.camera.as_ref());
                 let overlays = OverlayInput {
-                    settings: OverlaySettings {
-                        background_type: frame.shading.background_type,
-                        background_color: frame.shading.background_color,
-                        clip_end: frame.clip_end,
-                        ..settings
-                    },
+                    settings,
                     prefs,
                     viewmat: frame.viewmat,
                     winmat: frame.winmat,
@@ -686,7 +739,7 @@ impl Renderer {
                     mode_transfer: Vec::new(),
                     scene_update: scene.update,
                 };
-                o.draw(ctx, &overlays, &scene.workbench(), &v.textures);
+                o.draw(ctx, &overlays, &shown, &v.textures);
                 o.color_overlay().cloned()
             })
         };
@@ -712,7 +765,7 @@ impl Renderer {
     pub fn render_linear(&mut self, scene: &GpuScene, input: &DrawInput) -> Result<Vec<[f32; 4]>, String> {
         let ctx = &mut self.ctx;
         let textures = ViewportTextures::new(ctx, input.size);
-        Instance::new(ctx).render_image(ctx, input, &scene.workbench(), &textures);
+        Instance::new(ctx).render_image(ctx, input, &scene.workbench(None), &textures);
         read_rgba16f(ctx, &textures.color)
     }
 }
@@ -724,7 +777,7 @@ impl Renderer {
         let ctx = &mut self.ctx;
         let textures = ViewportTextures::new(ctx, input.size);
         let mut engine = Instance::new(ctx);
-        while engine.draw_viewport(ctx, input, &scene.workbench(), &textures) {
+        while engine.draw_viewport(ctx, input, &scene.workbench(Some(&scene.overlay)), &textures) {
             ctx.flush();
         }
         read_rgba16f(ctx, &textures.color)
@@ -743,10 +796,11 @@ impl Renderer {
         let ctx = &mut self.ctx;
         let textures = ViewportTextures::new(ctx, input.size);
         let mut engine = Instance::new(ctx);
-        while engine.draw_viewport(ctx, input, &scene.workbench(), &textures) {
+        let shown = scene.workbench(Some(&overlays.settings));
+        while engine.draw_viewport(ctx, input, &shown, &textures) {
             ctx.flush();
         }
-        overlay_engine.draw(ctx, overlays, &scene.workbench(), &textures);
+        overlay_engine.draw(ctx, overlays, &shown, &textures);
         let usage = gpu::texture::USAGE_GENERAL;
         let format = wgpu::TextureFormat::Rgba16Float;
         let output = gpu::Texture::new_2d(&ctx.device, "display", format, input.size, usage, 1);

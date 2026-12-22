@@ -33,6 +33,7 @@ use blenloader::BlendFile;
 use bpy::layout::replay;
 use bpy::{PanelSteps, PanelsOf, Scripts, Shared};
 use depsgraph::display::EvaluatedScene;
+use draw::engines::overlay::OverlaySettings;
 use draw::engines::workbench::ViewShading;
 use draw::{Gpu, GpuScene, Renderer};
 use editors::context::Context as Place;
@@ -245,6 +246,22 @@ fn region_view(file: &BlendFile, display: &DisplayScene, v3d: &dna::View3D, rv3d
     params.clamp();
     let viewmat = view3d::viewmatrix_from_rv3d(rv3d.viewquat, rv3d.dist, rv3d.ofs, persp);
     ViewSetup { viewmat, params, size: [1, 1], shading, persp }
+}
+
+/// The view, shading and overlays of a 3D view region.
+fn view_settings(p: &Program, (area, region): RegionKey) -> Option<(ViewSetup, ViewShading, OverlaySettings)> {
+    let area = p.ctx.area(p.win, area)?;
+    let (SpaceData::View3D(v3d), RegionData::View3D(rv3d)) =
+        (&area.spacedata.first()?.data, &area.regionbase.get(region)?.data)
+    else {
+        return None;
+    };
+    let tools = p.evaluated.as_ref().and_then(|e| {
+        let scene = &e.main.id(e.graph.scene)?.data;
+        scene.one::<dna::ToolSettings>(scene.own::<dna::Scene>()?.toolsettings)
+    });
+    let overlays = OverlaySettings::of(v3d, rv3d, &p.display, tools);
+    Some((region_view(&p.file, &p.display, v3d, rv3d), ViewShading::of(&v3d.shading), overlays))
 }
 
 fn placed(r: &RegionPaint) -> Placed<PictureKey> {
@@ -1131,20 +1148,13 @@ impl Painter {
 
     /// The solid view of a 3D view region. `false` when it has none.
     fn draw_view(&mut self, p: &Program, r: &RegionPaint, at: &Placed<PictureKey>) -> bool {
-        let Some(area) = p.ctx.area(p.win, r.area) else { return false };
-        let data = area.regionbase.get(r.region).map(|r| &r.data);
-        let (Some(SpaceData::View3D(v3d)), Some(RegionData::View3D(rv3d))) =
-            (area.spacedata.first().map(|s| &s.data), data)
-        else {
-            return false;
-        };
-        let view = region_view(&p.file, &p.display, v3d, rv3d);
+        let Some((view, shading, overlays)) = view_settings(p, (r.area, r.region)) else { return false };
         let mut settings = frame_settings(&view, &p.display, false, at.width, at.height);
-        let shading = ViewShading::of(&v3d.shading);
-        if let Err(e) = self.scene.ensure_view(&self.gpu, &p.file, &p.display, &shading) {
+        if let Err(e) = self.scene.ensure_view(&self.gpu, &p.file, &p.display, &shading, &overlays) {
             log::warn!("{e}");
         }
         settings.view_shading = Some(shading);
+        settings.view_overlays = Some(overlays);
         let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
         // Each view keeps its own samples.
         let key = {

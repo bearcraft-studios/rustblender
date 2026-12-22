@@ -291,6 +291,27 @@ def scene_drawn():
     return {"before": view, "before_through": through, "after": {"EDITS": "drawn_edits.py", **view}, "after_through": through}
 
 
+def scene_switches():
+    """One scene with each of view_switches.py's settings."""
+    scene_objects()
+    data = bpy.data.objects["selected"].data
+    colors = data.color_attributes.new("colors", "BYTE_COLOR", "CORNER")
+    for i, c in enumerate(colors.data):
+        c.color = (i % 3 * 0.4, i % 5 * 0.2, 0.5, 1)
+    data.color_attributes.active_color = colors
+    bpy.data.objects["beside"].color = (0.1, 0.7, 0.9, 1)
+    # The theme has no colour for faces seen from their front.
+    bpy.data.objects["beside"].data.flip_normals()
+    return {name: {"SWITCH": n} for n, (name, _) in enumerate(switches()["SWITCHES"])}
+
+
+def switches():
+    found = {}
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "view_switches.py")) as f:
+        exec(compile(f.read(), "view_switches.py", "exec"), found)
+    return found
+
+
 def scene_edit():
     """A mesh in edit mode: some of it selected, marked, hidden or without faces."""
     import bmesh
@@ -526,7 +547,8 @@ def set_rig(mode, kind, *shown):
 SCENES = {
     "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
     "backgrounds": scene_backgrounds, "lattice": scene_lattice, "pointcloud": scene_pointcloud,
-    "weights": scene_weights, "cameras": scene_cameras, "edited": scene_edited, "drawn": scene_drawn, "edit": scene_edit, "bones": scene_bones,
+    "weights": scene_weights, "cameras": scene_cameras, "edited": scene_edited, "drawn": scene_drawn, "switches": scene_switches,
+    "edit": scene_edit, "bones": scene_bones,
 }
 
 
@@ -632,6 +654,8 @@ def main():
                     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), v)) as f:
                         exec(compile(f.read(), v, "exec"), {})
                     layer.update()
+                elif k == "SWITCH":
+                    switches()["apply"](v)
                 elif k == "RIG":
                     set_rig(*v)
                 elif k != "view":
