@@ -72,7 +72,14 @@ impl View {
     }
 
     /// Sets view `id`'s matrices: world to view, and view to clip space (depth -1..1).
+    ///
+    /// **Not as the original**, which takes every sync for a change: with the matrices it has, a view stays
+    /// as it was, on the GPU too, and so do the commands made for it.
     pub fn sync(&mut self, view_mat: &Float4x4, win_mat: &Float4x4, id: usize) {
+        let is_same = |m: &ViewMatrices| m.viewmat == view_mat.0 && m.winmat == win_mat.0;
+        if self.sync_counter != 0 && self.data.get(id).is_some_and(is_same) {
+            return;
+        }
         let matrices = ViewMatrices {
             viewmat: view_mat.0,
             viewinv: view_mat.inverted().unwrap_or(Float4x4::IDENTITY).0,
@@ -131,12 +138,14 @@ impl View {
         words.max(1).next_multiple_of(4)
     }
 
-    /// Uploads the matrices if they changed.
+    /// Uploads the matrices if they changed: those of the views there are (the original sends all
+    /// [`DRW_VIEW_MAX`]).
     pub fn upload(&mut self, queue: &wgpu::Queue) {
         if self.dirty {
             self.dirty = false;
-            self.data.push_update(queue);
-            self.culling.push_update(queue);
+            let len = self.view_len as usize;
+            self.data.push_first(queue, len * size_of::<ViewMatrices>());
+            self.culling.push_first(queue, len * size_of::<ViewCullingData>());
         }
     }
 

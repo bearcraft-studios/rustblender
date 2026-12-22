@@ -132,14 +132,14 @@ fn a_change_sends_only_what_changed() {
     let start = w.picture();
     let redraw = w.cost(Window::redraw_views);
     println!("UPLOAD a redraw: {redraw:?}");
-    assert!(redraw.bytes < 40_000);
+    assert!(redraw.bytes < 6_000);
     // The same scene again: every sample's settings, which don't depend on what is in it.
     let still = w.cost(|w| {
         w.painter.frame_changed(&w.p).unwrap();
         w.redraw_views();
     });
     println!("UPLOAD all samples again: {still:?}");
-    assert!(still.redraws > 1);
+    assert!(still.redraws > 1 && still.bytes < 80_000);
     for (what, (code, name, path, prop, index, value), most) in CHANGES {
         let c = w.cost(|w| w.set(*code, name, path, prop, index, value));
         assert_eq!(c.redraws, still.redraws);
@@ -189,3 +189,8 @@ fn cost_of_changes() {
         }
     }
 }
+    let _ = env_logger::Builder::from_default_env().is_test(true).try_init();
+    say("all samples again", &|w| {
+        w.painter.frame_changed(&w.p).unwrap();
+        w.redraw_views();
+    });

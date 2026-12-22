@@ -31,8 +31,14 @@ impl<T: Pod> UniformBuffer<T> {
     }
 
     pub fn push_update(&self, queue: &wgpu::Queue) {
-        crate::uploads::add(size_of::<T>());
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&*self.data));
+        self.push_first(queue, size_of::<T>());
+    }
+
+    /// Uploads only the first `len` bytes, a multiple of 4.
+    pub fn push_first(&self, queue: &wgpu::Queue, len: usize) {
+        let Some(bytes) = bytemuck::bytes_of(&*self.data).get(..len) else { return };
+        crate::uploads::add(len);
+        queue.write_buffer(&self.buffer, 0, bytes);
     }
 
     #[must_use]
