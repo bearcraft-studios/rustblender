@@ -12,6 +12,7 @@
 
 pub mod align;
 pub mod button;
+pub mod drag_toggle;
 pub mod items;
 pub mod layout;
 pub mod panel;

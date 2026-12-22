@@ -6,6 +6,7 @@
 //! interface's scripts ask for, drawn, and answering the pointer. The same for the command that
 //! makes pictures (`ui`) and for the real window (`view`).
 
+mod drag_toggle;
 mod handlers;
 mod navigate;
 mod outliner_ops;
@@ -26,6 +27,7 @@ use draw::{Gpu, GpuScene, Renderer};
 use editors::context::Context as Place;
 use editors::interface::button::{Block, ButtonType, flag};
 use editors::interface::panel::{self, Panel, Surroundings};
+use editors::interface::property::button_value_get;
 use editors::interface::style::{Ui, style_default};
 use editors::interface::view2d;
 use editors::interface::widgets::draw_block;
@@ -49,6 +51,8 @@ use windowmanager::rct;
 use windowmanager::screen::{RegionData, region_draw, region_type};
 use windowmanager::space::{SpaceData, space_type};
 use windowmanager::{AreaRef, Context, RegionId, WindowId};
+
+use drag_toggle::to_block;
 
 /// The default start-up file, as Blender 5.3.1 has it.
 pub static STARTUP: &[u8] = include_bytes!("../../assets/startup.blend");
@@ -81,6 +85,9 @@ struct Shown {
     content: Content,
     /// Where the view's origin is in the region.
     offset: [f32; 2],
+    /// How much further its view is moved, for the middles of pixels not to be on edges
+    /// (`view2d_view_ortho`).
+    eps: [f32; 2],
     size: [i32; 2],
 }
 
@@ -108,6 +115,8 @@ pub struct Program {
     hover: Option<ButtonAt>,
     /// The button being dragged or typed into.
     active: Option<handlers::Active>,
+    /// A press on a button that is on or off, which others can follow.
+    toggling: Option<drag_toggle::Toggling>,
     /// The window's events so far, for clicks and drags.
     pub events: windowmanager::event::EventState,
     /// `win->runtime->eventstate->modifier` as the event being handled left it.
@@ -357,11 +366,10 @@ fn space_from(s: &mut SpaceData, bytes: &[u8]) {
     );
 }
 
-/// The button of a block at a place, that does something.
-fn find_button(block: &Block, offset: [f32; 2], at: [f32; 2]) -> Option<usize> {
+/// The button of a block at a place (in the block's units), that does something.
+fn find_button(block: &Block, at: [f32; 2]) -> Option<usize> {
     block.buttons.iter().rposition(|b| {
-        let r = block.pixel_rect(&b.rect, offset);
-        let inside = at[0] >= r.xmin as f32 && at[0] < r.xmax as f32 && at[1] >= r.ymin as f32 && at[1] < r.ymax as f32;
+        let inside = windowmanager::rct::isect_ptf(&b.rect, at);
         let passive = matches!(
             b.kind,
             ButtonType::Label
@@ -416,6 +424,7 @@ impl Program {
             list: DrawList::default(),
             hover: None,
             active: None,
+            toggling: None,
             events: windowmanager::event::EventState::default(),
             popups: Vec::new(),
             popups_changed: false,
@@ -641,9 +650,21 @@ impl Program {
         let user = self.ctx.user;
         let v2d = &mut self.ctx.region_mut(self.win, r.area, r.region)?.v2d;
         view2d::tot_rect_set(&user, v2d, reach[0], reach[1]);
-        let lie = place.region.map(|r| regions::Lie::of(&*self.data.borrow(), r)).unwrap_or_default();
+        let mut lie = place.region.map(|r| regions::Lie::of(&*self.data.borrow(), r)).unwrap_or_default();
+        if matches!(content, Content::Tree(_)) {
+            // `draw_outliner` turns `V2D_PIXELOFS_X` and `V2D_PIXELOFS_Y` on, also in a new area.
+            lie.shift = [1.0; 2];
+        }
         let offset = [lie.shift[0] - v2d.cur.xmin, lie.shift[1] - v2d.cur.ymin];
-        Some(Shown { content, offset, size })
+        if let Content::Header(b) = &content {
+            let reached = b.buttons.iter().filter(|b| b.is_interactive(true));
+            let rects = reached.map(|but| b.pixel_rect(&but.rect, offset)).collect();
+            if let Some(region) = self.ctx.region_mut(self.win, r.area, r.region) {
+                region.runtime.buttons = rects;
+            }
+        }
+        let eps = lie.shift.map(|s| (1.0 + s) * 0.001);
+        Some(Shown { content, offset, eps, size })
     }
 
     /// What to draw in a region, on a background that is clear or the region's own.
@@ -690,7 +711,7 @@ impl Program {
     fn button_at(&self, xy: [i32; 2]) -> Option<ButtonAt> {
         let (key, at) = self.region_at(xy)?;
         let shown = self.shown.get(&key)?;
-        let find = |block: &Block, offset: [f32; 2]| find_button(block, offset, at);
+        let find = |block: &Block, offset: [f32; 2]| find_button(block, to_block(block, offset, shown.eps, at));
         match &shown.content {
             Content::Header(b) => find(b, shown.offset).map(|i| (key, 0, i)),
             Content::Tree(t) => find(&t.block, shown.offset).map(|i| (key, 0, i)),
@@ -726,16 +747,28 @@ impl Program {
         if now == self.hover {
             return false;
         }
-        for (at, on) in [(self.hover, false), (now, true)] {
-            let Some(at) = at else { continue };
-            if let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get_mut(at.2)) {
-                b.active = on;
-                b.flag = if on { b.flag | flag::HOVER } else { b.flag & !flag::HOVER };
-            }
-            self.redraw_region(at.0, false);
+        self.unhover();
+        if let Some(at) = now {
+            self.light(at, true);
         }
         self.hover = now;
         true
+    }
+
+    /// Whether a button is lit by the pointer.
+    fn light(&mut self, at: ButtonAt, on: bool) {
+        if let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get_mut(at.2)) {
+            b.active = on;
+            b.flag = if on { b.flag | flag::HOVER } else { b.flag & !flag::HOVER };
+        }
+        self.redraw_region(at.0, false);
+    }
+
+    /// Lets go of the button that is lit.
+    fn unhover(&mut self) {
+        if let Some(at) = self.hover.take() {
+            self.light(at, false);
+        }
     }
 
     /// Presses what is at a place: properties that are on or off, choices, tabs and panels' headers.
@@ -747,14 +780,8 @@ impl Program {
         }
         let Some(at) = self.button_at(xy) else { return self.click_panel(xy) };
         let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return false };
-        if b.kind == ButtonType::Tab && b.link.is_none() && b.operation.is_none() {
-            let found = self.ctx.workspaces.iter_ids().find(|(_, w)| w.name == b.str).map(|(id, _)| id);
-            let Some(ws) = found else { return false };
-            editors::screen::edit::workspace_change(&mut self.ctx, self.win, ws);
-            editors::screen::edit::screen_refresh(&mut self.ctx, self.win);
-            self.shown.clear();
-            self.hover = None;
-            return true;
+        if drag_toggle::is_workspace_tab(&b) {
+            return self.workspace_tab(&b);
         }
         if self.open_from(at) {
             self.popups_changed = true;
@@ -763,48 +790,68 @@ impl Program {
         self.press(&b)
     }
 
+    /// Goes to the workspace of a tab.
+    fn workspace_tab(&mut self, b: &editors::interface::button::Button) -> bool {
+        let found = self.ctx.workspaces.iter_ids().find(|(_, w)| w.name == b.str).map(|(id, _)| id);
+        let Some(ws) = found else { return false };
+        editors::screen::edit::workspace_change(&mut self.ctx, self.win, ws);
+        editors::screen::edit::screen_refresh(&mut self.ctx, self.win);
+        // The bars stay, for the pointer to go on over the tabs before they are drawn again.
+        self.shown.retain(|(area, _), _| matches!(area, AreaRef::Global(_)));
+        for key in self.shown.keys().copied().collect::<Vec<_>>() {
+            self.redraw_region(key, true);
+        }
+        self.hover = None;
+        true
+    }
+
+    /// Sets the value a press on a button gives its property (`apply_but`), without what follows a
+    /// change. None for buttons a press does something else with.
+    fn value_set(&self, b: &editors::interface::button::Button) -> Option<rna::Res<()>> {
+        let l = b.link.as_deref()?;
+        match b.kind {
+            ButtonType::Checkbox
+            | ButtonType::CheckboxN
+            | ButtonType::Toggle
+            | ButtonType::ToggleN
+            | ButtonType::IconToggle
+            | ButtonType::IconToggleN => Some(self.scripts.s.write(|r| {
+                // `apply_but_TOG`: the value as it is now, which may have changed since it was drawn.
+                let on = button_value_get(r, l)? != 0.0;
+                if l.index > 0 || matches!(r.rna_or_id(&l.ptr, l.prop)?.array_len, Some(n) if n > 0) {
+                    r.boolean_set_index(&l.ptr, l.prop, l.index.max(0) as usize, !on)
+                } else {
+                    r.boolean_set(&l.ptr, l.prop, !on)
+                }
+            })),
+            ButtonType::Row | ButtonType::Tab | ButtonType::ButMenu => {
+                Some(self.scripts.s.write(|r| r.enum_set(&l.ptr, l.prop, b.hardmax as i32)))
+            }
+            _ => None,
+        }
+    }
+
+    /// `apply_but_funcs_after` for one button: the property's update, then the button's function.
+    fn funcs_after(&mut self, b: &editors::interface::button::Button) -> rna::Res<()> {
+        let Some(l) = b.link.as_deref() else { return Ok(()) };
+        self.scripts.s.write(|r| r.property_update(&l.ptr, l.prop))?;
+        let Some(f) = &b.func else { return Ok(()) };
+        let (modifier, mut missing) = (self.eventstate_modifier, Vec::new());
+        let called = self.scripts.s.write(|r| f.call(r, modifier, &mut missing));
+        for m in missing {
+            windowmanager::handlers::HandlerContext::not_ported(self, m);
+        }
+        called
+    }
+
     /// Does what a button stands for; whether it did.
     fn press(&mut self, b: &editors::interface::button::Button) -> bool {
         if let Some(o) = &b.operation {
             log::info!("{}: operators aren't there yet", o.name);
             return false;
         }
-        let Some(l) = b.link.as_deref() else { return false };
-        let on = b.value != 0.0;
-        let done = match b.kind {
-            ButtonType::Checkbox
-            | ButtonType::CheckboxN
-            | ButtonType::Toggle
-            | ButtonType::ToggleN
-            | ButtonType::IconToggle
-            | ButtonType::IconToggleN => {
-                let applied = self.scripts.s.write(|r| {
-                    if l.index > 0 || matches!(r.rna_or_id(&l.ptr, l.prop)?.array_len, Some(n) if n > 0) {
-                        r.boolean_set_index(&l.ptr, l.prop, l.index.max(0) as usize, !on)?;
-                    } else {
-                        r.boolean_set(&l.ptr, l.prop, !on)?;
-                    }
-                    r.property_update(&l.ptr, l.prop)
-                });
-                // `apply_but_funcs_after`: the button's function runs after the RNA update.
-                match (&applied, &b.func) {
-                    (Ok(()), Some(f)) => {
-                        let (modifier, mut missing) = (self.eventstate_modifier, Vec::new());
-                        let called = self.scripts.s.write(|r| f.call(r, modifier, &mut missing));
-                        for m in missing {
-                            windowmanager::handlers::HandlerContext::not_ported(self, m);
-                        }
-                        called
-                    }
-                    _ => applied,
-                }
-            }
-            ButtonType::Row | ButtonType::Tab | ButtonType::ButMenu => self.scripts.s.write(|r| {
-                r.enum_set(&l.ptr, l.prop, b.hardmax as i32)?;
-                r.property_update(&l.ptr, l.prop)
-            }),
-            _ => return false,
-        };
+        let Some(done) = self.value_set(b) else { return false };
+        let done = done.and_then(|()| self.funcs_after(b));
         if let Err(e) = done {
             self.note([(e.to_string(), 1)]);
         }

@@ -136,6 +136,40 @@ pub fn cent_yf(r: &rctf) -> f32 {
     (r.ymin + r.ymax) / 2.0
 }
 
+/// `BLI_rctf_isect_pt`: the edges belong to it.
+#[must_use]
+pub fn isect_ptf(r: &rctf, [x, y]: [f32; 2]) -> bool {
+    x >= r.xmin && x <= r.xmax && y >= r.ymin && y <= r.ymax
+}
+
+/// `isect_segments_fl`: lines in the same direction count as crossing.
+fn isect_segments(v1: [f32; 2], v2: [f32; 2], v3: [f32; 2], v4: [f32; 2]) -> bool {
+    let div = f64::from((v2[0] - v1[0]) * (v4[1] - v3[1]) - (v2[1] - v1[1]) * (v4[0] - v3[0]));
+    if div == 0.0 {
+        return true;
+    }
+    let lambda = f64::from((v1[1] - v3[1]) * (v4[0] - v3[0]) - (v1[0] - v3[0]) * (v4[1] - v3[1])) / div;
+    let mu = f64::from((v1[1] - v3[1]) * (v2[0] - v1[0]) - (v1[0] - v3[0]) * (v2[1] - v1[1])) / div;
+    (0.0..=1.0).contains(&lambda) && (0.0..=1.0).contains(&mu)
+}
+
+/// `BLI_rctf_isect_segment`: a line from `s1` to `s2` passes through it.
+#[must_use]
+pub fn isect_segmentf(r: &rctf, s1: [f32; 2], s2: [f32; 2]) -> bool {
+    if (s1[0] < r.xmin && s2[0] < r.xmin)
+        || (s1[0] > r.xmax && s2[0] > r.xmax)
+        || (s1[1] < r.ymin && s2[1] < r.ymin)
+        || (s1[1] > r.ymax && s2[1] > r.ymax)
+    {
+        return false;
+    }
+    // Both ends outside: it passes through if it crosses a diagonal.
+    isect_ptf(r, s1)
+        || isect_ptf(r, s2)
+        || isect_segments(s1, s2, [r.xmin, r.ymin], [r.xmax, r.ymax])
+        || isect_segments(s1, s2, [r.xmin, r.ymax], [r.xmax, r.ymin])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -279,6 +279,9 @@ pub struct RegionRuntime {
     pub quadview_index: QuadviewIndex,
     /// The panel categories found by the layout, in order.
     pub panels_category: Vec<String>,
+    /// Where a header's buttons are that the pointer can do something with, in its pixels: one that
+    /// lies over another region has events only there (`region_but_find_rect_over`).
+    pub buttons: Vec<rcti>,
 }
 
 impl Default for RegionRuntime {
@@ -293,6 +296,7 @@ impl Default for RegionRuntime {
             do_draw: 0,
             quadview_index: QuadviewIndex::None,
             panels_category: Vec::new(),
+            buttons: Vec::new(),
         }
     }
 }

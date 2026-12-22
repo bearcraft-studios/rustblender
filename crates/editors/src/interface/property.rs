@@ -55,6 +55,56 @@ pub trait PropertyUi {
     fn struct_name(&self, ptr: &PointerRna) -> Res<Option<String>>;
 }
 
+/// `button_value_get`: 0 for what isn't a number.
+pub fn button_value_get(rna: &Rna<'_>, link: &Link) -> Res<f64> {
+    let p = rna.brna.prop(rna.definition(&link.ptr, link.prop)?);
+    let (ptr, prop, i) = (&link.ptr, link.prop, link.index.max(0) as usize);
+    let number = |v: bool| f64::from(u8::from(v));
+    match (p.type_, p.is_array()) {
+        (PROP_BOOLEAN, true) => rna.boolean_get_index(ptr, prop, i).map(number),
+        (PROP_BOOLEAN, false) => rna.boolean_get(ptr, prop).map(number),
+        (PROP_INT, true) => rna.int_get_index(ptr, prop, i).map(f64::from),
+        (PROP_INT, false) => rna.int_get(ptr, prop).map(f64::from),
+        (PROP_FLOAT, true) => rna.float_get_index(ptr, prop, i).map(f64::from),
+        (PROP_FLOAT, false) => rna.float_get(ptr, prop).map(f64::from),
+        (PROP_ENUM, _) => rna.enum_get(ptr, prop).map(f64::from),
+        _ => Ok(0.0),
+    }
+}
+
+/// `button_is_pushed_ex`; none for buttons that aren't on or off, and for tabs of data.
+pub fn button_is_pushed(rna: &Rna<'_>, but: &Button, value: f64) -> Res<Option<bool>> {
+    use ButtonType as B;
+    let on = match but.kind {
+        B::ButToggle | B::Toggle | B::IconToggle | B::Checkbox => value != f64::from(but.hardmin),
+        B::IconToggleN | B::ToggleN | B::CheckboxN => value == 0.0,
+        B::Row | B::ListRow | B::Tab => {
+            let Some(link) = &but.link else { return Ok(None) };
+            if rna.brna.prop(rna.definition(&link.ptr, link.prop)?).flag & PROP_ENUM_FLAG != 0 {
+                (value as i32) & (but.hardmax as i32) != 0
+            } else {
+                value == f64::from(but.hardmax)
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(on != but.draws(draw::CHECKBOX_INVERT)))
+}
+
+/// `button_is_bool`: it is on or off.
+pub fn button_is_bool(rna: &Rna<'_>, but: &Button) -> Res<bool> {
+    use ButtonType as B;
+    if matches!(
+        but.kind,
+        B::Toggle | B::ToggleN | B::IconToggle | B::IconToggleN | B::Checkbox | B::CheckboxN | B::ButToggle | B::Tab
+    ) {
+        return Ok(true);
+    }
+    let Some(link) = &but.link else { return Ok(false) };
+    let type_ = rna.brna.prop(rna.definition(&link.ptr, link.prop)?).type_;
+    Ok(type_ == PROP_BOOLEAN || (type_ == PROP_ENUM && but.kind == B::Row))
+}
+
 impl PropertyUi for Rna<'_> {
     fn definition(&self, ptr: &PointerRna, prop: PropRef) -> Res<PropId> {
         match prop {
@@ -442,39 +492,7 @@ impl Items<'_, '_> {
     /// `button_value_get`.
     #[must_use]
     pub fn value(&self, link: &Link) -> f64 {
-        let Some(id) = self.ok(self.rna.definition(&link.ptr, link.prop)) else { return 0.0 };
-        let p = self.rna.brna.prop(id);
-        let (ptr, prop, i) = (&link.ptr, link.prop, link.index.max(0) as usize);
-        let number = |v: bool| f64::from(u8::from(v));
-        let v = match (p.type_, p.is_array()) {
-            (PROP_BOOLEAN, true) => self.rna.boolean_get_index(ptr, prop, i).map(number),
-            (PROP_BOOLEAN, false) => self.rna.boolean_get(ptr, prop).map(number),
-            (PROP_INT, true) => self.rna.int_get_index(ptr, prop, i).map(f64::from),
-            (PROP_INT, false) => self.rna.int_get(ptr, prop).map(f64::from),
-            (PROP_FLOAT, true) => self.rna.float_get_index(ptr, prop, i).map(f64::from),
-            (PROP_FLOAT, false) => self.rna.float_get(ptr, prop).map(f64::from),
-            (PROP_ENUM, _) => self.rna.enum_get(ptr, prop).map(f64::from),
-            _ => return 0.0,
-        };
-        self.ok(v).unwrap_or(0.0)
-    }
-
-    /// `button_is_pushed_ex`; none for buttons that aren't on or off.
-    fn is_pushed(&self, but: &Button, value: f64) -> Option<bool> {
-        use ButtonType as B;
-        let on = match but.kind {
-            B::ButToggle | B::Toggle | B::IconToggle | B::Checkbox => value != f64::from(but.hardmin),
-            B::IconToggleN | B::ToggleN | B::CheckboxN => value == 0.0,
-            B::Row | B::ListRow | B::Tab => {
-                if self.property_of(but)?.flag & PROP_ENUM_FLAG != 0 {
-                    (value as i32) & (but.hardmax as i32) != 0
-                } else {
-                    value == f64::from(but.hardmax)
-                }
-            }
-            _ => return None,
-        };
-        Some(on != but.draws(draw::CHECKBOX_INVERT))
+        self.ok(button_value_get(self.rna, link)).unwrap_or(0.0)
     }
 
     /// `button_range_set_soft`.
@@ -598,7 +616,7 @@ impl Items<'_, '_> {
         use ButtonType as B;
         let Some(but) = self.b.block.buttons.get(index) else { return };
         let value = but.link.as_ref().map_or(but.value, |l| self.value(l));
-        let pushed = self.is_pushed(but, value);
+        let pushed = self.ok(button_is_pushed(self.rna, but, value)).flatten();
         let range = self.soft_range(but, value);
         let own = || but.link.as_ref().and_then(|l| self.string_text(l)).unwrap_or_default();
         let text = match but.kind {

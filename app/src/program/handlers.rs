@@ -10,6 +10,7 @@
 //! operators through `windowmanager::handlers`, and the buttons are the regions' UI handler.
 //! What isn't ported answers "not ported: <name>" in the log, once a run.
 
+use super::drag_toggle::Home;
 use super::{ButtonAt, Content, Program};
 use editors::interface::button::{Button, ButtonType, Extra, Scale};
 use editors::interface::property::PropertyUi;
@@ -63,13 +64,18 @@ impl Program {
         let mut events = std::mem::take(&mut self.events);
         let mut e = events.add(&user, kind, val, xy, utf8, time_ms);
         self.eventstate_modifier = e.modifier;
-        let done = if self.popups.is_empty() {
-            self.do_handlers(&mut events, &mut e)
-        } else {
-            // Menus take every event while they are open (`wm_handler_ui_call` of a menu's block
-            // among the window's modal handlers).
-            events.handlers_do(&user, &mut e, |e| self.handle(e))
-        };
+        // Menus take every event while they are open (`wm_handler_ui_call` of a menu's block among
+        // the window's modal handlers), and so does a button that is held, dragged or typed into,
+        // wherever the pointer goes (`handler_region_menu`).
+        let popups = !self.popups.is_empty();
+        let modal = popups || self.active.is_some() || self.toggling.is_some();
+        let mut done = action::CONTINUE;
+        if modal {
+            done = events.handlers_do(&user, &mut e, |e| self.handle(e));
+        }
+        if !popups && done & action::BREAK == 0 {
+            done |= self.do_handlers(&mut events, &mut e);
+        }
         self.events = events;
         self.do_notifiers();
         done
@@ -232,6 +238,9 @@ impl Program {
         if e.val == KM_DBL_CLICK && !is_mouse_button(e.kind) {
             return action::CONTINUE;
         }
+        if let Some(t) = self.toggling.clone() {
+            return self.drag_toggle_event(t, e);
+        }
         if !self.popups.is_empty() {
             return self.handle_popups(e);
         }
@@ -260,7 +269,13 @@ impl Program {
                 self.pointer_moved(e.xy);
             }
             (LEFTMOUSE, KM_PRESS) => {
+                let but = self.item_at(e.xy).and_then(|(level, item)| {
+                    Some((level, self.popups.get(level)?.popup.block.buttons.get(item?)?.clone()))
+                });
                 self.click(e.xy);
+                if let Some((level, but)) = but {
+                    self.drag_toggle_wait(Home::Popup(level), but, e.xy);
+                }
             }
             (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => {
                 self.close_popups();
@@ -305,7 +320,15 @@ impl Program {
             log::info!("not ported: text fields ({})", b.str);
             return action::BREAK;
         }
-        if self.click(e.xy) { action::BREAK } else { action::CONTINUE }
+        if self.click(e.xy) {
+            // Double clicks only press.
+            if e.val == KM_PRESS && self.popups.is_empty() {
+                self.drag_toggle_wait(Home::Region(at.0), b, e.xy);
+            }
+            action::BREAK
+        } else {
+            action::CONTINUE
+        }
     }
 
     /// The pointer's place across the button's block, in the block's own units.
@@ -352,7 +375,7 @@ impl Program {
         action::BREAK
     }
 
-    fn drag_threshold(&self, e: &Event) -> i32 {
+    pub(super) fn drag_threshold(&self, e: &Event) -> i32 {
         let mut p = e.clone();
         p.prev_press_type = LEFTMOUSE;
         windowmanager::event::drag_threshold(&self.ctx.user, &p)

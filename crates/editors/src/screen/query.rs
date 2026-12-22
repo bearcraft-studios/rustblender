@@ -74,11 +74,15 @@ pub fn region_contains_xy(u: &UserDef, types: &SpaceTypes, spacetype: u8, region
     if !region.overlap {
         return true;
     }
-    if region.v2d.keeptot == keeptot::STRICT {
-        // A header over the main region: only its buttons count, and none are laid out yet.
-        return false;
-    }
     let margin = region_overlap_margin(u);
+    if region.v2d.keeptot == keeptot::STRICT {
+        // A header over the main region: only its buttons count, give or take.
+        let [x, y] = [xy[0] - region.winrct.xmin, xy[1] - region.winrct.ymin];
+        return region.runtime.buttons.iter().any(|r| {
+            // Their left and lower edges are just past the pixel (`view2d_view_ortho`).
+            x + margin > r.xmin && x - margin <= r.xmax && y + margin > r.ymin && y - margin <= r.ymax
+        });
+    }
     match region.side() {
         align::TOP | align::BOTTOM => contents_at_x(region, xy[0], margin),
         align::LEFT | align::RIGHT => {

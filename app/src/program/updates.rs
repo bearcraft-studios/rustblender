@@ -371,7 +371,7 @@ impl Program {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
-mod tests {
+pub(super) mod tests {
     use super::super::outliner_ops::tests::open;
     use super::*;
     use blenkernel::object_runtime::OB_VISIBLE_SELF;
@@ -397,7 +397,7 @@ mod tests {
     }
 
     /// The state `tools/updates_reference.py` writes, as we have it.
-    fn state(p: &Program, vl: DataPtr) -> Value {
+    pub(in crate::program) fn state(p: &Program, vl: DataPtr) -> Value {
         let data = p.data.borrow();
         let data: &dyn RnaData = &*data;
         let layer = *data.dna::<dna::ViewLayer>(vl).unwrap();

@@ -5,6 +5,7 @@
 //! The menus and pop-overs that are open: what opens them, what is under the pointer in them, and
 //! when they close.
 
+use super::drag_toggle::{POPUP_EPS, to_block};
 use super::{ButtonAt, Content, Program, RegionKey};
 use bpy::layout::{Step, replay};
 use bpy::{PanelSteps, replay_popover};
@@ -121,10 +122,11 @@ impl Program {
     }
 
     /// The popup and its button at a place.
-    fn item_at(&self, xy: [i32; 2]) -> Option<(usize, Option<usize>)> {
+    pub(super) fn item_at(&self, xy: [i32; 2]) -> Option<(usize, Option<usize>)> {
         let (level, o) = self.popups.iter().enumerate().rev().find(|(_, o)| o.popup.contains(xy))?;
         let at = [xy[0] - o.popup.region.xmin, xy[1] - o.popup.region.ymin];
-        Some((level, super::find_button(&o.popup.block, [0.0; 2], at.map(|v| v as f32))))
+        let at = to_block(&o.popup.block, [0.0; 2], POPUP_EPS, at.map(|v| v as f32));
+        Some((level, super::find_button(&o.popup.block, at)))
     }
 
     /// The pointer moved with something open. `None`: nothing is, and the window is to answer.
@@ -210,7 +212,7 @@ impl Program {
     }
 
     /// Lays out a pop-over again after something in it changed, where it is.
-    fn refresh(&mut self, level: usize) {
+    pub(super) fn refresh(&mut self, level: usize) {
         let Some(o) = self.popups.get(level) else { return };
         let (from, key, opener) = (o.from, o.key, o.opener.clone());
         let b = match from {
