@@ -29,6 +29,7 @@ use crate::shrinkwrap::{self, Surface};
 use blenlib::kdopbvh::BVHTree;
 use blenlib::math_rotation::{normalize_qt, quat_apply_track, quat_to_mat3, tri_to_quat};
 use blenlib::math_vector::{mid3, mul_v3_fl};
+use blenlib::threading::isolate_task;
 use blenlib::{Float3, Float4x4, add_v3};
 use blenloader::{BlendFile, BlockRef};
 use dna::{MDeformVert, MDeformWeight, Ptr, str_of};
@@ -101,7 +102,27 @@ pub struct EvalMesh<'a> {
     vert_tree: OnceLock<BVHTree>,
 }
 
+/// Up to so many vertices, faces and corners, everything [`EvalMesh`] works out runs on one thread.
+const SERIAL: usize = 1024;
+
 impl<'a> EvalMesh<'a> {
+    /// A mesh without vertex groups.
+    #[must_use]
+    pub fn new(mesh: Mesh<'a>) -> EvalMesh<'a> {
+        let (vert_normals, surface, vert_tree) = Default::default();
+        EvalMesh {
+            block: None,
+            data: None,
+            attributes: None,
+            mesh,
+            vertex_groups: Vec::new(),
+            deform_verts: DeformVerts::default(),
+            vert_normals,
+            surface,
+            vert_tree,
+        }
+    }
+
     /// Reads the mesh in an ID block with code `ME`.
     #[must_use]
     pub fn read(block: BlockRef<'a>) -> Option<EvalMesh<'a>> {
@@ -117,18 +138,7 @@ impl<'a> EvalMesh<'a> {
             .and_then(|l| l.block.typed::<MDeformVert>())
             .map(|verts| DeformVerts::new(verts.iter().map(|v| r.structs(v.dw, v.totweight))))
             .unwrap_or_default();
-        let (vert_normals, surface, vert_tree) = Default::default();
-        Some(EvalMesh {
-            block: Some(block),
-            data: None,
-            attributes: None,
-            mesh,
-            vertex_groups,
-            deform_verts,
-            vert_normals,
-            surface,
-            vert_tree,
-        })
+        Some(EvalMesh { block: Some(block), vertex_groups, deform_verts, ..EvalMesh::new(mesh) })
     }
 
     /// A mesh of the running program, `data` the mesh it was made from: its vertex groups count as long as
@@ -150,32 +160,31 @@ impl<'a> EvalMesh<'a> {
                 deform_verts = DeformVerts::new(verts.iter().map(weights));
             }
         }
-        let (vert_normals, surface, vert_tree) = Default::default();
-        EvalMesh {
-            block: None,
-            data: same,
-            attributes: None,
-            mesh,
-            vertex_groups,
-            deform_verts,
-            vert_normals,
-            surface,
-            vert_tree,
-        }
+        EvalMesh { data: same, vertex_groups, deform_verts, ..EvalMesh::new(mesh) }
+    }
+
+    /// Works something out that others wait for meanwhile, as `CacheMutex::ensure` does. `f` must not ask for
+    /// another of these values.
+    fn calc<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+        let mesh = &self.mesh;
+        let elements = mesh.positions.len().max(mesh.corner_verts.len()).max(mesh.faces_num());
+        if elements <= SERIAL { f() } else { isolate_task(f) }
     }
 
     pub fn vert_normals(&self) -> &[Float3] {
-        self.vert_normals.get_or_init(|| mesh_normals::vert_normals(&self.mesh))
+        self.vert_normals.get_or_init(|| self.calc(|| mesh_normals::vert_normals(&self.mesh)))
     }
 
     /// The triangles in a search tree.
     pub fn surface(&self) -> &Surface {
-        self.surface.get_or_init(|| Surface::new(&self.mesh, self.vert_normals()))
+        // First, not while the surface is made.
+        let vert_normals = self.vert_normals();
+        self.surface.get_or_init(|| self.calc(|| Surface::new(&self.mesh, vert_normals)))
     }
 
     /// The vertices in a search tree.
     pub fn vert_tree(&self) -> &BVHTree {
-        self.vert_tree.get_or_init(|| shrinkwrap::vert_tree(&self.mesh))
+        self.vert_tree.get_or_init(|| self.calc(|| shrinkwrap::vert_tree(&self.mesh)))
     }
 
     /// `BKE_object_defgroup_name_index`.

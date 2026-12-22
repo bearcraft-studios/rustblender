@@ -16,6 +16,7 @@
 //! binary searches.
 
 use crate::BHead;
+use blenlib::threading::{isolate_task, parallel_sort};
 use rayon::prelude::*;
 use std::sync::OnceLock;
 
@@ -124,7 +125,12 @@ impl AddressMap {
     fn all(&self) -> &[(u64, u32)] {
         self.all.get_or_init(|| {
             let mut v = self.scoped.clone();
-            v.par_sort_unstable();
+            // Threads that read the file wait for it.
+            if v.len() <= 4096 {
+                v.sort_unstable()
+            } else {
+                isolate_task(|| parallel_sort(&mut v))
+            }
             v
         })
     }

@@ -7,7 +7,10 @@
 //! whole calculation, and a file can hold ten thousand small meshes.
 
 use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use std::cell::Cell;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// `f(0), f(1), ..., f(n - 1)` in order; in parallel, at least `grain` per task, when `n` is
 /// bigger than `grain`.
@@ -69,10 +72,100 @@ pub fn parallel_sort<T: Ord + Send>(values: &mut [T]) {
     if values.len() <= 4096 { values.sort_unstable() } else { values.par_sort_unstable() }
 }
 
+thread_local! {
+    /// This thread belongs to the pool of [`isolate_task`].
+    static IS_ISOLATED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `threading::isolate_task`: runs `f` so that this thread takes up no other task while `f` waits for its
+/// own. Whoever holds a lock, or fills a value that others wait for (a `OnceLock`), runs what is parallel
+/// in there through this: a thread of rayon's pool that waits for a part of its work takes any other
+/// task meanwhile, and that one can want the same lock, which the thread then waits for forever. The same
+/// goes for the threads that help with `f`, so it isn't enough to look at the one that holds the lock.
+///
+/// `f` runs in a pool that nothing else runs in, and this thread sleeps until it is done. That
+/// costs the start of a thread (some 0.1 ms): work of one grain goes without.
+pub fn isolate_task<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    // Alone in its pool a thread only ever does its own tasks, the newest first.
+    if rayon::current_thread_index().is_some() && rayon::current_num_threads() == 1 {
+        return f();
+    }
+    let start = || {
+        let builder = ThreadPoolBuilder::new().thread_name(|i| format!("isolated {i}"));
+        builder.start_handler(|_| IS_ISOLATED.set(true)).build().ok()
+    };
+    // One inside another: on one thread, else the threads of this pool could wait for each other in turn.
+    let own = if IS_ISOLATED.get() { ThreadPoolBuilder::new().num_threads(1).build().ok() } else { None };
+    let Some(pool) = own.as_ref().or_else(|| POOL.get_or_init(start).as_ref()) else { return f() };
+    // Another thread asks the pool: rayon lets one of its own take other tasks while it waits for a pool.
+    let mut task = Some(f);
+    let done = std::thread::scope(|s| {
+        let run = || task.take().map(|f| pool.install(f));
+        std::thread::Builder::new().spawn_scoped(s, run).ok().map(|t| t.join())
+    });
+    match (done, task) {
+        (Some(Ok(Some(r))), _) => r,
+        (Some(Err(panic)), _) => std::panic::resume_unwind(panic),
+        // No thread could be started.
+        (_, Some(f)) => f(),
+        // Can't be: whoever took the task gave its result.
+        (_, None) => std::panic::resume_unwind(Box::new("a task without a result")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use std::sync::mpsc::channel;
     use std::thread::current;
+    use std::time::Duration;
+
+    /// Fails when `f` isn't done in a minute.
+    fn in_time(f: impl FnOnce() + Send + 'static) {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            f();
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(60)).expect("it hangs");
+    }
+
+    #[test]
+    fn locks_can_be_held_over_isolated_tasks() {
+        in_time(|| {
+            for threads in [1, 2, 4] {
+                let pool = ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+                let sum = Mutex::new(0);
+                pool.scope(|s| {
+                    for _ in 0..200 {
+                        s.spawn(|_| {
+                            let mut sum = sum.lock().unwrap();
+                            *sum += isolate_task(|| parallel_reduce(4096, 64, 0, |r, s| s + r.len(), |a, b| a + b));
+                        });
+                    }
+                });
+                assert_eq!(sum.into_inner().unwrap(), 200 * 4096);
+            }
+        });
+    }
+
+    #[test]
+    fn isolated_tasks_in_each_other_end() {
+        in_time(|| {
+            let inner = OnceLock::new();
+            let get = || *inner.get_or_init(|| isolate_task(|| parallel_map(4096, 64, |i| i).len()));
+            let sums = parallel_map(64, 1, |_| isolate_task(|| parallel_map(64, 1, |_| get()).len()));
+            assert_eq!((sums, get()), (vec![64; 64], 4096));
+        });
+    }
+
+    #[test]
+    fn panics_come_out_of_isolated_tasks() {
+        let caught = std::panic::catch_unwind(|| isolate_task(|| assert_eq!(1, 2)));
+        assert!(caught.is_err());
+    }
 
     #[test]
     fn small_work_stays_on_the_calling_thread() {

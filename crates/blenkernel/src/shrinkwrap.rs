@@ -91,6 +91,12 @@ impl Surface {
         let boundary = build_boundary(mesh, &tris, vert_normals);
         Surface { tris, tri_faces, corner_normals, face_normals, bvh, boundary }
     }
+
+    /// How many triangles it has.
+    #[must_use]
+    pub fn tris_num(&self) -> usize {
+        self.tris.len()
+    }
 }
 
 /// `ShrinkwrapTreeData`: a mesh with what is searched for.

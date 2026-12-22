@@ -157,10 +157,13 @@ fn templates() -> Option<&'static Templates> {
     static TEMPLATES: OnceLock<Option<Templates>> = OnceLock::new();
     TEMPLATES
         .get_or_init(|| {
-            let file = BlendFile::from_bytes(include_bytes!("nodes.blend").to_vec()).ok()?;
-            let (blocks, _) = crate::upgrade::upgraded_blocks(&file).ok()?;
-            let owned = blocks.into_iter().map(crate::writefile::BlockOut::into_owned).collect();
-            let main = Main::new(file.header.version, file.subversion(), owned);
+            // Reading a file is parallel, and other files that are opened wait for this one.
+            let main = blenlib::threading::isolate_task(|| {
+                let file = BlendFile::from_bytes(include_bytes!("nodes.blend").to_vec()).ok()?;
+                let (blocks, _) = crate::upgrade::upgraded_blocks(&file).ok()?;
+                let owned = blocks.into_iter().map(crate::writefile::BlockOut::into_owned).collect();
+                Some(Main::new(file.header.version, file.subversion(), owned))
+            })?;
             let mut nodes = FxHashMap::default();
             // The other groups are whole ones (`add_group`).
             let kinds = ["NTShader", "NTGeometry", "NTCompositor"];

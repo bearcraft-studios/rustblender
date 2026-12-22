@@ -26,6 +26,7 @@ use crate::anim_enums::*;
 use crate::anim_sys_nla::{NlaChannels, evaluate_nla};
 use crate::fcurve::{FCurve, calculate_fcurve, evaluate_fcurve, fcurve_is_empty};
 use crate::fcurve_driver::DriverContext;
+use blenlib::threading::isolate_task;
 use dna::Ptr;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -161,12 +162,13 @@ impl AnimCache {
 /// The curves calculated on one thread at once, as the original has it.
 const CURVES_GRAIN: usize = 512;
 
-/// The values of many curves at one time, on all threads when there are enough.
+/// The values of many curves at one time, on all threads when there are enough. The graph holds the lock of
+/// the ID they belong to meanwhile, so nothing else may run on this thread.
 pub(crate) fn evaluate_curves<T: Sync>(list: &[T], value: impl Fn(&T) -> f32 + Sync + Send) -> Vec<f32> {
     if list.len() < 2 * CURVES_GRAIN {
         return list.iter().map(value).collect();
     }
-    list.par_iter().with_min_len(CURVES_GRAIN).map(value).collect()
+    isolate_task(|| list.par_iter().with_min_len(CURVES_GRAIN).map(value).collect())
 }
 
 /// `is_fcurve_evaluatable` of evaluation.cc: the mute switch of the group isn't looked at there.
