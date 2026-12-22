@@ -10,8 +10,8 @@
 //! IDs.
 
 use crate::consts::{
-    ID_FLAG_EMBEDDED_DATA, ID_FLAG_LINKED_AND_PACKED, ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED, ID_TAG_NO_MAIN,
-    ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN,
+    ID_FLAG_EMBEDDED_DATA, ID_FLAG_FAKEUSER, ID_FLAG_LINKED_AND_PACKED, ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED,
+    ID_TAG_NO_MAIN, ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN,
 };
 use rna::{Data, Func, PROP_EDITABLE, PointerRna, Registry, Res, Rna, RnaError, rna_id_type_name};
 use std::mem::offset_of;
@@ -119,6 +119,26 @@ static FUNCS: &[(&str, Func)] = &[
         Func::PointerGet(|r, p| match (&p.data, id(r, p)?.tag & ID_TAG_COPIED_ON_EVAL) {
             (Data::Dna(at), 0) => r.id_pointer_create(*at),
             _ => Err(RnaError::NotPorted("DEG_get_original".into())),
+        }),
+    ),
+    (
+        "rna_ID_fake_user_set",
+        Func::BoolSet(|r, p, v| {
+            // `id_fake_user_set`, `id_fake_user_clear`.
+            let Data::Dna(at) = p.data else { return Err(RnaError::NoData) };
+            let id: &mut dna::ID = r.main_mut()?.dna_mut(at)?;
+            let fake = ID_FLAG_FAKEUSER as i16;
+            match (v, id.flag & fake != 0) {
+                (true, false) => {
+                    id.flag |= fake;
+                    r.id_us_plus(at)
+                }
+                (false, true) => {
+                    id.flag &= !fake;
+                    r.id_us_min(at)
+                }
+                _ => Ok(()),
+            }
         }),
     ),
     (

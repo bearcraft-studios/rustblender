@@ -64,7 +64,7 @@ def short(at):
     return ctypes.c_int16.from_address(at).value
 
 
-def make(path):
+def make(path, users=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     made = {}
@@ -101,6 +101,7 @@ def make(path):
         if area.type == "OUTLINER":
             for c in ("enable", "hide", "select", "viewport", "render", "holdout", "indirect_only"):
                 setattr(area.spaces[0], "show_restrict_column_" + c, True)
+            area.spaces[0].show_users_column = users
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=path, compress=False)
     with open(path, "rb") as f:
@@ -147,15 +148,6 @@ class Clicks(Referee):
         super().__init__(b)
         self.dd = Dna("LayerCollection", "Collection", "Object")
         self.names = {}
-        self.tot_rect_set = b.i.function("ui::view2d_totRect_set", None, P, ctypes.c_int, ctypes.c_int)
-
-    def draw(self):
-        """With the end of `draw_outliner`: the view takes the tree's size and is moved inside it. All lines
-        fit, so that the width isn't looked at."""
-        super().draw()
-        v2d = self.region.as_pointer() + self.d.members["ARegion"]["v2d"][0]
-        self.tot_rect_set(v2d, 10 * UNIT, len(self.shown) * UNIT + int(V2D_SCROLL_WIDTH) + 2)
-        self.place()
 
     def function(self, name):
         key = "blender::ed::outliner::" + name

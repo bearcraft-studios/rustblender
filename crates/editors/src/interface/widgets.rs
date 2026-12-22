@@ -13,7 +13,7 @@
 //! the icons that code draws, those of keys, handles, sockets and colour channels. [`draw_button`] draws nothing for those kinds.
 
 use super::button::{Block, Button, ButtonType, Emboss, Extra, Scale, block_flag, direction, draw, flag};
-use super::style::{Align, Ui, float_color};
+use super::style::{Align, Ui, float_color, style_scaled};
 use super::theme::{Rgba8, ThemeColor};
 use blenfont::{Icon, IconKind};
 use blenlib::math_base::unit_float_to_uchar_clamp;
@@ -1190,7 +1190,22 @@ impl Painter<'_, '_> {
             alpha *= 0.8;
         }
         draw_icon(self.ui, self.list, [x, y], icon, aspect, alpha, color, outline);
+        if let Some(of) = but.icon_overlay.as_deref().filter(|o| !o.0.is_empty() && icon != Icon::NONE) {
+            draw_icon_overlay(self.ui, self.list, [x, y], aspect, &of.0, of.1);
+        }
     }
+}
+
+/// The end of `icon_draw_size` for `ICON_TYPE_SVG_MONO`: the little number over an icon.
+fn draw_icon_overlay(ui: &Ui<'_>, list: &mut DrawList, [x, y]: [f32; 2], aspect: f32, text: &str, color: Rgba8) {
+    let color = if color[3] != 0 { color } else { ui.color(ThemeColor::Text) };
+    let zoom = 1.0 / aspect;
+    let mut fs = style_scaled(ui.style, ui.user).widget;
+    fs.points *= zoom * 0.8;
+    fs.shadow = if gray(color) > 96 { shadow::OUTLINE as i16 } else { 0 };
+    (fs.shadx, fs.shady) = (0, 0);
+    let rect = rcti { xmin: x as i32, xmax: (x + ui.unit() as f32 * zoom) as i32, ymin: y as i32, ymax: y as i32 };
+    ui.draw_text(list, &fs, &rect, text, color, Align::Right, false);
 }
 
 /// `icon_get_theme_color`: only in a few places icons have the colours of what they stand for.

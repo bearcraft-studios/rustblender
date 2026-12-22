@@ -104,6 +104,8 @@ pub mod flag {
     pub const NODE_ACTIVE: i64 = 1 << 11;
     /// Dragging over others sets them alike.
     pub const DRAG_LOCK: i64 = 1 << 12;
+    /// The same, but only in a column: for tabs that stand over each other.
+    pub const DRAG_LOCK_X: i64 = DRAG_LOCK | 1 << 13;
     pub const DISABLED: i64 = 1 << 14;
     pub const ANIMATED: i64 = 1 << 15;
     pub const ANIMATED_KEY: i64 = 1 << 16;
@@ -304,6 +306,9 @@ pub struct Button {
     pub suggestions: bool,
     /// Why it can't be used.
     pub disabled_info: Option<String>,
+    /// The little number over its icon and that number's colour, the text's if its opacity is 0
+    /// (`Button::icon_overlay_text`).
+    pub icon_overlay: Option<Box<(String, [u8; 4])>>,
     /// What runs after its value was applied (`UI_but_func_set`).
     pub func: Option<Box<crate::outliner::restrict::Callback>>,
     pub extra: Extra,
@@ -346,6 +351,7 @@ impl Button {
             search_in: None,
             suggestions: false,
             disabled_info: None,
+            icon_overlay: None,
             func: None,
             extra: Extra::None,
         }
@@ -359,6 +365,17 @@ impl Button {
     #[must_use]
     pub fn draws(&self, flags: i32) -> bool {
         self.drawflag & flags != 0
+    }
+
+    /// `button_is_interactive`: the pointer can do something with it. `labeledit` is for fields that
+    /// look like labels. Nothing can be dragged by its label yet (`button_drag_is_draggable`).
+    #[must_use]
+    pub fn is_interactive(&self, labeledit: bool) -> bool {
+        use ButtonType as B;
+        !matches!(self.kind, B::Label | B::PreviewTile | B::Roundbox | B::Sepr | B::SeprLine | B::ListBox)
+            && !self.has(flag::HIDDEN | flag::SCROLLED)
+            && !(self.kind == B::Text && matches!(self.emboss, Emboss::None | Emboss::NoneOrStatus) && !labeledit)
+            && !(self.kind == B::ListRow && labeledit)
     }
 
     /// The icon to show now (`button_icon`).

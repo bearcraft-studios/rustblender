@@ -14,11 +14,11 @@ use rna::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Writes that end differently, and writes behind callbacks that aren't ported. They only go down.
-const KNOWN: (usize, usize) = (18, 1075);
+const KNOWN: (usize, usize) = (18, 1067);
 
 /// How many update callbacks the writes ask for that aren't ported: what they would change is
 /// missing from the writes that differ, or no one notices. It only goes down.
-const UPDATES: usize = 145;
+const UPDATES: usize = 144;
 
 /// Where every struct of an ID is, by the paths of the script.
 fn places(rna: &Rna) -> HashMap<String, PointerRna> {
@@ -189,16 +189,16 @@ fn writes_are_the_originals() {
             continue;
         }
         let now = snapshot(&rna, ptr);
-        // Only what can be read on both sides.
+        // Only what can be read on both sides; files don't say how many use an ID.
         let ours: BTreeMap<&str, &str> = now
             .iter()
-            .filter(|(k, v)| then.get(*k) != Some(*v) && *v != "?")
+            .filter(|(k, v)| *k != "users" && then.get(*k) != Some(*v) && *v != "?")
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         let theirs: BTreeMap<&str, &str> = changed
             .split('\u{1f}')
             .filter_map(|c| c.split_once('='))
-            .filter(|(k, _)| now.get(*k).is_some_and(|v| v != "?"))
+            .filter(|(k, _)| *k != "users" && now.get(*k).is_some_and(|v| v != "?"))
             .collect();
         if ours == theirs {
             equal += 1;

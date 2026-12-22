@@ -108,6 +108,7 @@ class Referee:
         self.sync_is_dirty = f("ED_outliner_select_sync_is_dirty", ctypes.c_bool, P)
         self.mode_column = f("ed::outliner::outliner_shows_mode_column", ctypes.c_bool, P)
         self.warning_column = f("ed::outliner::outliner_has_element_warnings", ctypes.c_bool, P)
+        self.tot_rect_set = f("ui::view2d_totRect_set", None, P, ctypes.c_int, ctypes.c_int)
         self.scroll_to_active = f("ed::outliner::outliner_scroll_to_active", None, P, P, ctypes.c_short)
         self.tvc = ctypes.create_string_buffer(128)
         self.event = ctypes.create_string_buffer(256)
@@ -182,6 +183,18 @@ class Referee:
                 new_active = self.sync(b.c, ctypes.addressof(self.tvc), self.space, ctypes.addressof(idcode))
                 if new_active and self.d.get("SpaceOutliner", self.space, "flag") & SO_SCROLL_TO_ACTIVE:
                     self.scroll_to_active(self.space, self.region.as_pointer(), idcode.value)
+        self.place()
+        self.end_draw()
+
+    def end_draw(self):
+        """The end of `draw_outliner` (`outliner_update_viewable_area`): the view takes the tree's size, which
+        moves one that was never drawn. The names end where only drawing knows; all of them fit into the region,
+        so the width isn't looked at."""
+        if self.region.width < 16 * UNIT:
+            raise SystemExit("the region is so narrow that the width of the tree matters")
+        v2d = self.region.as_pointer() + self.d.members["ARegion"]["v2d"][0]
+        tree = self.d.get("View2D", v2d, "tot")[3] - (self.starty + UNIT + OL_Y_OFFSET)
+        self.tot_rect_set(v2d, 10 * UNIT, int(tree) + int(0.45 * UNIT + 2.0) + OL_Y_OFFSET)
         self.place()
 
     def place(self):

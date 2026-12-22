@@ -6,7 +6,7 @@
 //! The Outliner: a tree of what is in the scene, with switches for each line.
 //!
 //! Ported from space_outliner/outliner_draw.cc (v5.3.1) for the View Layer display. The columns for
-//! users, modes and warnings wait for what they tell; names are edited once text fields are.
+//! modes and warnings wait for what they tell; names are edited once text fields are.
 
 pub mod restrict;
 pub mod select;
@@ -19,7 +19,7 @@ use crate::interface::items::{Items, Link};
 use crate::interface::layout::{Builder, LayoutType};
 use crate::interface::property::rect_at;
 use crate::interface::style::{Align, Ui, float_color, style_scaled};
-use crate::interface::theme::{Rgba8, theme_space};
+use crate::interface::theme::{Rgba8, ThemeColor, theme_space};
 use crate::interface::widgets::{draw_block, draw_icon, theme_color};
 use crate::regions::Place;
 use blenfont::Icon;
@@ -35,6 +35,8 @@ const Y_OFFSET: i32 = 2;
 const VIEW_LAYER: i16 = 15;
 /// `SO_MODE_COLUMN`.
 const MODE_COLUMN: i16 = 1 << 6;
+/// `SO_USERS_COLUMN`.
+const USERS_COLUMN: i16 = 1 << 9;
 
 /// The columns of switches (`SO_RESTRICT_*`).
 mod column {
@@ -489,7 +491,7 @@ pub fn lay_out(p: &Place<'_, '_>, c: &Context, store: &mut Store, v2d: &View2D) 
         column::VIEWPORT,
         column::RENDER,
     ];
-    let n = columns.iter().filter(|c| shown(**c)).count();
+    let n = columns.iter().filter(|c| shown(**c)).count() + usize::from(space.flag & USERS_COLUMN != 0);
     // `outliner_right_columns_width`, with room for the scroll bar.
     let right = if n == 0 { 0.0 } else { (n as i32 * unit) as f32 + scroll_width(&p.ui) };
     let fs = style_scaled(p.ui.style, p.ui.user).widget;
@@ -561,10 +563,78 @@ fn buttons(m: &Making<'_, '_, '_>, lines: &[Line], space: &dna::SpaceOutliner) -
         let mut s = Switches { i, m, places: Places::new(m, space), lines, next: 0 };
         s.list(&m.tree.roots, Counts::ALL);
         i = s.i;
+        if space.flag & USERS_COLUMN != 0 {
+            user_buttons(&mut i, m, lines);
+        }
     }
     i.finish();
     i.b.block.calculate_bounds(0.0);
     (i.b.block, i.problems.into_inner())
+}
+
+/// `BLI_str_format_integer_unit`: a number in up to four letters.
+fn format_integer_unit(number: i32) -> String {
+    let (mut v, mut order) = (number as f32, 0);
+    while v.abs() >= 1000.0 && order < 3 {
+        v /= 1000.0;
+        order += 1;
+    }
+    let dot = number.unsigned_abs() > 99_999 && v.abs() > 99.0;
+    if dot {
+        v /= 100.0;
+        order += 1;
+    }
+    let unit = ["", "K", "M", "B"].get(order).copied().unwrap_or_default();
+    format!("{}{}{}{unit}", if number < 0 { "-" } else { "" }, if dot { "." } else { "" }, v.abs().floor() as i32)
+}
+
+/// `outliner_draw_userbuts` for the View Layer and Scenes displays: how many use each ID, and the
+/// shield that keeps it without any.
+fn user_buttons(i: &mut Items<'_, '_>, m: &Making<'_, '_, '_>, lines: &[Line]) {
+    const EXTRAUSER: i32 = 1 << 4;
+    const FAKEUSER: i16 = 1 << 9;
+    let unit = m.p.ui.unit();
+    let x = (m.cur.xmax - (unit as f32 + scroll_width(&m.p.ui)).trunc()) as i32;
+    for l in lines {
+        // `outliner_is_element_in_view`.
+        if ((l.y + 2 * unit) as f32) < m.cur.ymin || (l.y as f32) > m.cur.ymax {
+            continue;
+        }
+        let Some(e) = m.element(l.element) else { continue };
+        let Some(at) = e.id.filter(|_| matches!(e.kind, kind::SOME_ID | kind::LAYER_COLLECTION)) else { continue };
+        let Some(id) = i.ok(m.p.rna.main().and_then(|d| d.dna::<dna::ID>(at).copied())) else { continue };
+        if id.tag & EXTRAUSER != 0 {
+            continue;
+        }
+        let (text, place) = (format_integer_unit(id.us), rect_at([x, l.y], [unit; 2]));
+        if id.name.starts_with(b"OB") {
+            let but = i.add(ButtonType::But, &text, Icon::NONE, place);
+            if let Some(b) = i.b.block.buttons.get_mut(but) {
+                b.tip = Some("Number of users".to_owned());
+            }
+            continue;
+        }
+        let Some(ptr) = i.ok(m.p.rna.id_pointer_create(at)) else { continue };
+        let Some(prop) = i.ok(m.p.rna.struct_find_property(&ptr, "use_fake_user")).flatten() else { continue };
+        let link = Link { ptr, prop, index: -1 };
+        let Some(but) = i.define_property(ButtonType::IconToggle, Some(""), Icon::FAKE_USER_OFF, place, link, 0) else {
+            continue;
+        };
+        let fake = id.flag & FAKEUSER != 0;
+        let alone = id.us - i32::from(fake) == 0 && !fake;
+        let color = if alone { m.p.ui.color(ThemeColor::RedAlert) } else { [0; 4] };
+        let Some(b) = i.b.block.buttons.get_mut(but) else { continue };
+        if id.lib.is_null() {
+            b.flag |= flag::DRAG_LOCK;
+        } else {
+            b.flag |= flag::DISABLED;
+            b.disabled_info = Some(
+                "Cannot edit fake user on a linked datablock, consider referencing it through a Custom Property"
+                    .to_owned(),
+            );
+        }
+        b.icon_overlay = Some(Box::new((text, color)));
+    }
 }
 
 /// Where each column is; 0 is not at all.
@@ -582,8 +652,8 @@ impl Places {
     fn new(m: &Making<'_, '_, '_>, space: &dna::SpaceOutliner) -> Places {
         let unit = m.p.ui.unit();
         let scroll = scroll_width(&m.p.ui);
-        let mut n = 0;
-        // From right to left.
+        // From right to left, after the users.
+        let mut n = i32::from(space.flag & USERS_COLUMN != 0);
         let mut next = |c: u8| {
             if space.show_restrict_flags & c == 0 {
                 return 0;
