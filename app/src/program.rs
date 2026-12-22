@@ -67,10 +67,6 @@ pub static STARTUP: &[u8] = include_bytes!("../../assets/startup.blend");
 /// Window pictures hold display values, so writing them converts nothing.
 pub const WINDOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Arrays of data (a mesh's points) the interface's scripts never read are left out of the copy they
-/// see; until there is one Main for everything, that copy would double a big file.
-const LARGEST_DATA: usize = 1 << 16;
-
 pub type RegionKey = (AreaRef, RegionId);
 
 /// A picture of the window: a region's, or an open popup's by its place among them.
@@ -181,17 +177,11 @@ fn target(gpu: &Gpu) -> Target<'_> {
     Target { device: &gpu.device, queue: &gpu.queue, pipeline_cache: gpu.pipeline_cache.as_ref().map(|c| &c.cache) }
 }
 
-/// The blocks of a file the interface's scripts can see. A file without an interface gets the
+/// The blocks of a file as the interface's scripts see and change them: shared with the file until they are
+/// written to. A file without an interface gets the
 /// windows, workspaces and screens of `windows`.
-fn visible_data(file: &BlendFile, windows: Option<&BlendFile>) -> Result<FileData, String> {
-    let blocks = |f: &BlendFile| -> Result<Vec<blenloader::writefile::BlockOut<'static>>, String> {
-        let (blocks, _) = blenloader::upgrade::upgraded_blocks(f).map_err(|e| e.to_string())?;
-        Ok(blocks
-            .into_iter()
-            .filter(|b| &b.code != b"DATA" || b.data.len() <= LARGEST_DATA)
-            .map(|b| blenloader::writefile::BlockOut { data: b.data.into_owned().into(), ..b })
-            .collect())
-    };
+fn visible_data(file: &Arc<BlendFile>, windows: Option<&Arc<BlendFile>>) -> Result<FileData, String> {
+    let blocks = |f| blenloader::upgrade::upgraded_blocks(f).map(|(blocks, _)| blocks).map_err(|e| e.to_string());
     let mut all = blocks(file)?;
     if let Some(w) = windows {
         let of_window = |code: &[u8; 4]| matches!(code, b"WM\0\0" | b"WS\0\0" | b"SN\0\0" | b"SR\0\0");
@@ -203,7 +193,8 @@ fn visible_data(file: &BlendFile, windows: Option<&BlendFile>) -> Result<FileDat
             inside
         }));
     }
-    Ok(FileData::new(&all))
+    let files: Vec<&Arc<BlendFile>> = std::iter::once(file).chain(windows).collect();
+    Ok(FileData::of_files(&all, &files))
 }
 
 /// What a 3D view region shows, from its view.
@@ -394,8 +385,11 @@ fn find_button(block: &Block, at: [f32; 2]) -> Option<usize> {
 
 impl Program {
     pub fn new(file: BlendFile, ctx: Context, win: WindowId, own_window: bool) -> Result<Program, String> {
-        let startup =
-            if own_window { None } else { Some(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?) };
+        let startup = if own_window {
+            None
+        } else {
+            Some(Arc::new(BlendFile::from_bytes(STARTUP.to_vec()).map_err(|e| e.to_string())?))
+        };
         let file = Arc::new(file);
         let (mut evaluated, display) = crate::scene_view::evaluated_scene(&file, false, None)?;
         let mut data = visible_data(&file, startup.as_ref())?;

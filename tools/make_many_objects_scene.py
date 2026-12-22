@@ -6,17 +6,23 @@
     blender -b --factory-startup --python-exit-code 1 --python make_many_objects_scene.py -- OUT.blend OBJECTS GRID [CHANGED.blend]
 
 OBJECTS meshes of their own, every fifth mirrored and subdivided, every tenth with an empty as its parent; and
-"Grid", a mesh of GRID x GRID vertices with a Smooth modifier (0: none). Nothing in it comes from a user. CHANGED is
+"Grid", a mesh of GRID x GRID vertices with a Smooth modifier (0: none). Nothing in it comes from a user:
+it only runs with all folders neutral, as the top of make_test_blends.py says. CHANGED is
 the same file after the changes of app/src/program/upload_tests.rs.
 """
 
 import math
+import os
 import sys
 
 import bpy
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import neutral_folders  # noqa: E402
+
 out, objects, grid, *changed = sys.argv[sys.argv.index("--") + 1:]
 objects, grid = int(objects), int(grid)
+neutral_folders.check(out, *changed)
 
 bpy.data.objects.remove(bpy.data.objects["Cube"])
 col = bpy.context.scene.collection
@@ -51,11 +57,17 @@ if grid:
     ob.modifiers.new("Smooth", "SMOOTH").factor = 0.1
     col.objects.link(ob)
 bpy.ops.wm.save_as_mainfile(filepath=out, compress=True, relative_remap=False)
-if changed:
+if changed and grid:
+    # As a script changes a big mesh: the points of a row, one after the other.
+    vertices = bpy.data.meshes["Grid"].vertices
+    for i in range(grid):
+        vertices[grid * (grid // 2) + i].co.z = 1.5
+if changed and objects:
     obs = bpy.data.objects
     obs["Object0007"].location[2] = 0.7
     bpy.data.meshes["Mesh0007"].vertices[3].co[2] = 0.8
     obs["Object0010"].location[2] = 0.6
     obs["Object0010"].modifiers["Subdivision"].levels = 2
     obs["Parent0013"].location[2] = 0.5
+if changed:
     bpy.ops.wm.save_as_mainfile(filepath=changed[0], compress=True, relative_remap=False)

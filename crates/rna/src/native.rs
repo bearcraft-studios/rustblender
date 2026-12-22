@@ -45,6 +45,16 @@ pub(crate) fn raw_read(prim: Prim, b: &[u8]) -> Option<Raw> {
 }
 
 /// Writes a number as C's casts do: cut to the member's width.
+fn raw_size(prim: Prim) -> usize {
+    match prim {
+        Prim::I8 | Prim::U8 => 1,
+        Prim::I16 | Prim::U16 => 2,
+        Prim::I32 | Prim::U32 | Prim::F32 => 4,
+        Prim::I64 | Prim::U64 | Prim::F64 => 8,
+        Prim::Other => 0,
+    }
+}
+
 fn raw_write(prim: Prim, b: &mut [u8], v: Raw) -> Option<()> {
     let i = match v {
         Raw::I(i) => i,
@@ -154,7 +164,7 @@ impl Rna<'_> {
     }
 
     fn write_raw(&mut self, prim: Prim, at: DataPtr, v: Raw) -> Res<()> {
-        let b = self.main_mut()?.bytes_mut(at).ok_or(RnaError::NoData)?;
+        let b = self.main_mut()?.bytes_mut(at, raw_size(prim)).ok_or(RnaError::NoData)?;
         raw_write(prim, b, v).ok_or(RnaError::WrongType)
     }
 
@@ -356,7 +366,7 @@ impl Rna<'_> {
         // Paths and bytes are cut anywhere, text between characters.
         let bytes = matches!(p.subtype, PROP_FILEPATH | PROP_DIRPATH | PROP_FILENAME | PROP_BYTESTRING);
         let value = if bytes { value.get(..room).unwrap_or(value) } else { utf8_prefix(value, room) };
-        let d = self.main_mut()?.bytes_mut(at).and_then(|b| b.get_mut(..size)).ok_or(RnaError::NoData)?;
+        let d = self.main_mut()?.bytes_mut(at, size).ok_or(RnaError::NoData)?;
         for (i, b) in d.iter_mut().enumerate().take(value.len() + 1) {
             *b = value.get(i).copied().unwrap_or(0);
         }

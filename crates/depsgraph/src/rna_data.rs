@@ -104,7 +104,7 @@ impl RnaData for MainData<'_> {
         block.bytes().get(usize::try_from(at.addr.0.checked_sub(block.addr)?).ok()?..)
     }
 
-    fn bytes_mut(&mut self, _: DataPtr) -> Option<&mut [u8]> {
+    fn bytes_mut(&mut self, _: DataPtr, _: usize) -> Option<&mut [u8]> {
         None
     }
 
@@ -160,10 +160,11 @@ impl RnaData for OneId<'_> {
         block.bytes().get(usize::try_from(at.addr.0.checked_sub(block.addr)?).ok()?..)
     }
 
-    fn bytes_mut(&mut self, at: DataPtr) -> Option<&mut [u8]> {
+    fn bytes_mut(&mut self, at: DataPtr, len: usize) -> Option<&mut [u8]> {
         let OneId::Mut(data) = self else { return None };
         let addr = data.blocks().get(at.block as usize)?.addr;
-        data.bytes_at_mut(Ptr(addr))?.get_mut(usize::try_from(at.addr.0.checked_sub(addr)?).ok()?..)
+        let start = usize::try_from(at.addr.0.checked_sub(addr)?).ok()?;
+        data.bytes_at_mut(Ptr(addr))?.get_mut(start..start.checked_add(len)?)
     }
 
     fn sdna_index(&self, at: DataPtr) -> usize {

@@ -158,6 +158,35 @@ fn a_change_sends_only_what_changed() {
     assert!(moved > 100 && wrong == 0, "{moved} pixels changed, {wrong} are wrong");
 }
 
+/// The points of a mesh with arrays of more than 64 KB, changed by a script as Blender's script changed them
+/// (`make_many_objects_scene.py -- v503_grid.blend 0 90 v503_grid_changed.blend`).
+#[test]
+fn a_script_edits_a_big_mesh() {
+    const EDIT: &str = "import bpy\nvertices = bpy.data.meshes['Grid'].vertices\nfor i in range(90):\n    \
+                        vertices[90 * 45 + i].co.z = 1.5\n";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("tests/data");
+    let Some(mut w) = Window::open(&root.join("v503_grid.blend")) else { return };
+    let start = w.picture();
+    // What opening the window has left.
+    w.p.data.borrow_mut().take_changes();
+    w.p.scripts.py.run("edit", EDIT, false).unwrap_or_else(|e| panic!("{e}"));
+    let written: Vec<_> = w.p.data.borrow_mut().take_changes();
+    let bytes: usize =
+        written.iter().map(|c| if let rna::ChangeKind::Bytes(_, b) = &c.what { b.len() } else { 0 }).sum();
+    assert_eq!(bytes, 90 * 4, "only what the script wrote goes on to the scene");
+    drop(w);
+    let mut w = Window::open(&root.join("v503_grid.blend")).unwrap();
+    w.p.scripts.py.run("edit", EDIT, false).unwrap_or_else(|e| panic!("{e}"));
+    w.p.do_notifiers();
+    let changed = w.picture();
+    let mut theirs = Window::open(&root.join("v503_grid_changed.blend")).unwrap();
+    let theirs = theirs.picture();
+    let differ = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b).count();
+    let (moved, wrong) = (differ(&start, &changed), differ(&theirs, &changed));
+    println!("UPLOAD big mesh: {moved} pixels changed, {wrong} differ from the file Blender changed");
+    assert!(moved > 100 && wrong == 0, "{moved} pixels changed, {wrong} are wrong");
+}
+
 /// Prints what changes cost in the scene `RUSTBLENDER_SCENE` names.
 #[test]
 #[ignore = "a measurement"]

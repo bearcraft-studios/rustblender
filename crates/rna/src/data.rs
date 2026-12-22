@@ -13,10 +13,12 @@
 //! current DNA; the running program's Main will be another.
 
 use crate::callbacks::{Res, RnaError};
+use blenloader::BlendFile;
 use blenloader::writefile::BlockOut;
 use dna::{DnaStruct, Ptr};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Where some data is: its address and the block holding it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -40,7 +42,8 @@ pub trait RnaData: Send + Sync {
     fn find(&self, from: DataPtr, addr: Ptr) -> Option<DataPtr>;
     /// The bytes from `at` to the end of its block.
     fn bytes(&self, at: DataPtr) -> Option<&[u8]>;
-    fn bytes_mut(&mut self, at: DataPtr) -> Option<&mut [u8]>;
+    /// `len` bytes from `at` on, to write to.
+    fn bytes_mut(&mut self, at: DataPtr, len: usize) -> Option<&mut [u8]>;
     /// The SDNA struct of the block (0 for raw data).
     fn sdna_index(&self, at: DataPtr) -> usize;
     /// The ID that owns the block.
@@ -65,7 +68,7 @@ impl dyn RnaData + '_ {
     }
 
     pub fn write<T: bytemuck::NoUninit>(&mut self, at: DataPtr, value: T) -> Res<()> {
-        let d = self.bytes_mut(at).and_then(|b| b.get_mut(..size_of::<T>())).ok_or(RnaError::NoData)?;
+        let d = self.bytes_mut(at, size_of::<T>()).ok_or(RnaError::NoData)?;
         d.copy_from_slice(bytemuck::bytes_of(&value));
         Ok(())
     }
@@ -83,7 +86,7 @@ impl dyn RnaData + '_ {
     }
 
     pub fn dna_mut<T: DnaStruct>(&mut self, at: DataPtr) -> Res<&mut T> {
-        let b = self.bytes_mut(at).and_then(|b| b.get_mut(..size_of::<T>())).ok_or(RnaError::NoData)?;
+        let b = self.bytes_mut(at, size_of::<T>()).ok_or(RnaError::NoData)?;
         bytemuck::try_from_bytes_mut(b).map_err(|_| RnaError::NoData)
     }
 
@@ -124,13 +127,42 @@ impl AlignedBytes {
     }
 }
 
+/// Where the bytes of a block are: still in the file, until they are written to.
+enum BlockData {
+    File(Arc<BlendFile>, u32),
+    Owned(AlignedBytes),
+}
+
+impl BlockData {
+    fn get(&self) -> &[u8] {
+        match self {
+            BlockData::File(f, i) => f.block(*i).map_or(&[], |b| b.data()),
+            BlockData::Owned(b) => b.get(),
+        }
+    }
+
+    fn get_mut(&mut self) -> &mut [u8] {
+        if let BlockData::File(..) = self {
+            *self = BlockData::Owned(AlignedBytes::new(self.get()));
+        }
+        match self {
+            BlockData::Owned(b) => b.get_mut(),
+            BlockData::File(..) => &mut [],
+        }
+    }
+}
+
+/// What is written is kept in pieces of this many bytes, so that a change to a big array costs no copy of
+/// it.
+const PAGE: usize = 4096;
+
 struct Block {
     code: [u8; 4],
     sdna_index: u32,
     base: u64,
     /// The ID block it belongs to.
     owner: u32,
-    data: AlignedBytes,
+    data: BlockData,
 }
 
 /// The blocks of a file in the current DNA, as data properties can be read from.
@@ -149,8 +181,8 @@ pub struct FileData {
 /// The blocks written to since the changes were taken.
 #[derive(Default)]
 struct Written {
-    /// The bytes each had before, by its place.
-    before: BTreeMap<u32, Box<[u8]>>,
+    /// The bytes each had before, by its place and the piece ([`PAGE`]) that was written to.
+    before: BTreeMap<(u32, usize), Box<[u8]>>,
     added: BTreeSet<u32>,
     freed: Vec<Change>,
 }
@@ -183,6 +215,28 @@ impl FileData {
     /// the Main of versioning's `into_blocks`).
     #[must_use]
     pub fn new(blocks: &[BlockOut<'_>]) -> FileData {
+        FileData::of_files(blocks, &[])
+    }
+
+    /// As [`FileData::new`]; blocks whose data still is in one of `files` are shared with it and not
+    /// copied until they are written to.
+    #[must_use]
+    pub fn of_files(blocks: &[BlockOut<'_>], files: &[&Arc<BlendFile>]) -> FileData {
+        let mut in_files: FxHashMap<(usize, usize), (&Arc<BlendFile>, u32)> = FxHashMap::default();
+        for f in files {
+            let all = (0..f.blocks().len() as u32).filter_map(|i| Some((i, f.block(i)?.data())));
+            // Structs are read in place, raw numbers from anywhere.
+            let is_read = |(i, d): &(u32, &[u8])| {
+                let is_raw = f.blocks().get(*i as usize).is_some_and(|b| b.sdna_index == 0);
+                !d.is_empty() && (is_raw || (d.as_ptr() as usize).is_multiple_of(align_of::<u64>()))
+            };
+            let all = all.filter(is_read);
+            in_files.extend(all.map(|(i, d)| ((d.as_ptr() as usize, d.len()), (*f, i))));
+        }
+        let data_of = |d: &[u8]| match in_files.get(&(d.as_ptr() as usize, d.len())) {
+            Some((f, i)) => BlockData::File(Arc::clone(f), *i),
+            None => BlockData::Owned(AlignedBytes::new(d)),
+        };
         let mut out = FileData::default();
         let mut owner = 0;
         for b in blocks {
@@ -200,7 +254,7 @@ impl FileData {
                 sdna_index: b.sdna_index,
                 base: b.old,
                 owner,
-                data: AlignedBytes::new(&b.data),
+                data: data_of(&b.data),
             });
         }
         out.ids.sort_unstable();
@@ -232,12 +286,13 @@ impl FileData {
             let bytes = self.blocks.get(i as usize).map(|b| b.data.get().to_vec());
             out.extend(bytes.and_then(|b| change(i, ChangeKind::Added(b))));
         }
-        for (i, before) in written.before {
-            let Some(now) = self.blocks.get(i as usize).map(|b| b.data.get()) else { continue };
+        for ((i, page), before) in written.before {
+            let now = self.blocks.get(i as usize).and_then(|b| b.data.get().get(page * PAGE..));
+            let Some(now) = now else { continue };
             let mut run: Option<(usize, Vec<u8>)> = None;
             for (n, (old, new)) in before.chunks(4).zip(now.chunks(4)).enumerate() {
                 if old != new {
-                    run.get_or_insert_with(|| (n * 4, Vec::new())).1.extend(new);
+                    run.get_or_insert_with(|| (page * PAGE + n * 4, Vec::new())).1.extend(new);
                 } else if let Some((at, bytes)) = run.take() {
                     out.extend(change(i, ChangeKind::Bytes(at, bytes)));
                 }
@@ -270,7 +325,7 @@ impl FileData {
     fn find_in(&self, list: &[(u64, u32)], addr: u64) -> Option<u32> {
         let end = list.partition_point(|&(base, _)| base <= addr);
         let &(base, i) = list.get(end.checked_sub(1)?)?;
-        let len = self.blocks.get(i as usize)?.data.len as u64;
+        let len = self.blocks.get(i as usize)?.data.get().len() as u64;
         // An empty block is still found by its own address.
         (addr == base || addr - base < len).then_some(i)
     }
@@ -291,16 +346,20 @@ impl RnaData for FileData {
         b.data.get().get(usize::try_from(at.addr.0.checked_sub(b.base)?).ok()?..)
     }
 
-    fn bytes_mut(&mut self, at: DataPtr) -> Option<&mut [u8]> {
+    fn bytes_mut(&mut self, at: DataPtr, len: usize) -> Option<&mut [u8]> {
+        let base = self.blocks.get(at.block as usize)?.base;
+        let start = usize::try_from(at.addr.0.checked_sub(base)?).ok()?;
+        let end = start.checked_add(len)?;
         if self.is_followed(at.block)
             && let (Some(c), Some(b)) = (&mut self.changes, self.blocks.get(at.block as usize))
             && !c.added.contains(&at.block)
         {
-            c.before.entry(at.block).or_insert_with(|| b.data.get().into());
+            let pages = b.data.get().chunks(PAGE).enumerate().skip(start / PAGE);
+            for (page, bytes) in pages.take(end.div_ceil(PAGE) - start / PAGE) {
+                c.before.entry((at.block, page)).or_insert_with(|| bytes.into());
+            }
         }
-        let b = self.blocks.get_mut(at.block as usize)?;
-        let start = usize::try_from(at.addr.0.checked_sub(b.base)?).ok()?;
-        b.data.get_mut().get_mut(start..)
+        self.blocks.get_mut(at.block as usize)?.data.get_mut().get_mut(start..end)
     }
 
     fn sdna_index(&self, at: DataPtr) -> usize {
@@ -333,7 +392,7 @@ impl RnaData for FileData {
             sdna_index: sdna_index as u32,
             base,
             owner,
-            data: AlignedBytes::new(bytes),
+            data: BlockData::Owned(AlignedBytes::new(bytes)),
         });
         if self.is_followed(i)
             && let Some(c) = &mut self.changes
@@ -347,14 +406,14 @@ impl RnaData for FileData {
         if self.is_followed(at.block)
             && let (Some(c), Some(b)) = (&mut self.changes, self.blocks.get(at.block as usize))
         {
-            c.before.remove(&at.block);
+            c.before.retain(|(i, _), _| *i != at.block);
             if !c.added.remove(&at.block) {
                 let id = self.blocks.get(b.owner as usize).map_or(Ptr::NULL, |o| Ptr(o.base));
                 c.freed.push(Change { id, block: Ptr(b.base), sdna_index: b.sdna_index, what: ChangeKind::Freed });
             }
         }
         let Some(b) = self.blocks.get_mut(at.block as usize) else { return };
-        b.data = AlignedBytes::new(&[]);
+        b.data = BlockData::Owned(AlignedBytes::new(&[]));
         b.code = [0; 4];
         let owner = b.owner;
         if let Some(s) = self.scopes.get_mut(&owner) {
@@ -370,6 +429,34 @@ mod tests {
 
     fn block(code: &[u8; 4], old: u64, data: &[u8]) -> BlockOut<'static> {
         BlockOut { code: *code, sdna_index: 0, old, nr: 1, data: Cow::Owned(data.to_vec()) }
+    }
+
+    /// A write to a big array keeps and tells only what is around it, and an array of a file is the
+    /// file's until then.
+    #[test]
+    fn a_big_array_is_copied_when_it_is_written_to() {
+        let name = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/v503_grid.blend");
+        let file = Arc::new(BlendFile::open(name).unwrap());
+        let (blocks, _) = blenloader::upgrade::upgraded_blocks(&file).unwrap();
+        let mut d = FileData::of_files(&blocks, &[&file]);
+        d.keep_changes(0);
+        let big = |b: &Block| &b.code == b"DATA" && b.data.get().len() > 1 << 16;
+        let shared = |d: &FileData| d.blocks.iter().filter(|b| matches!(b.data, BlockData::File(..))).count();
+        let i = d.blocks.iter().position(big).unwrap();
+        assert!(d.blocks.iter().filter(|b| big(b)).all(|b| matches!(b.data, BlockData::File(..))));
+        let before = shared(&d);
+        let block = DataPtr { addr: Ptr(d.blocks[i].base), block: i as u32 };
+        let new = !d.blocks[i].data.get()[PAGE];
+        let data: &mut dyn RnaData = &mut d;
+        data.write::<u8>(block.offset(PAGE), new).unwrap();
+        assert_eq!(shared(&d), before - 1);
+        let kept: usize = d.changes.as_ref().unwrap().before.values().map(|b| b.len()).sum();
+        assert_eq!(kept, PAGE);
+        let written = d.take_changes();
+        let [Change { what: ChangeKind::Bytes(at, bytes), .. }] = written.as_slice() else { panic!("{written:?}") };
+        assert_eq!((*at, bytes.len(), bytes[0]), (PAGE, 4, new));
+        assert_eq!(d.bytes(block.offset(PAGE)).unwrap()[0], new);
+        assert!(d.take_changes().is_empty());
     }
 
     /// Pointers are looked up in their own ID first: two IDs may use one address for their data.
