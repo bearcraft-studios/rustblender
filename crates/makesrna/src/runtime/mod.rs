@@ -57,6 +57,7 @@ mod rna_texture;
 mod types;
 #[rustfmt::skip]
 mod update;
+mod update_events;
 mod vertex_groups;
 
 use rna::{CollectionPropertyIterator, Data, DataPtr, IterState, PointerRna, Registry, Res, Rna, RnaError, StructId};
@@ -72,6 +73,7 @@ pub fn registry() -> Registry {
     refine::register(&mut r);
     types::register(&mut r);
     update::register(&mut r);
+    update_events::register(&mut r);
     rna_ID::register(&mut r);
     rna_armature::register(&mut r);
     rna_attribute::register(&mut r);

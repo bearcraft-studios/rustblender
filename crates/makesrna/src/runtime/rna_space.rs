@@ -444,7 +444,7 @@ fn inner(r: &Rna, owner: Option<DataPtr>, name: &str, at: Option<DataPtr>) -> Re
     r.pointer_create(owner, of_name(r, name)?, at.map_or(Data::Null, Data::Dna))
 }
 
-static FUNCS: &[(&str, Func)] = &[
+pub(super) static FUNCS: &[(&str, Func)] = &[
     ("rna_3DViewShading_type_get", Func::EnumGet(shading_type)),
     ("rna_3DViewShading_type_update", Func::Update(shading_type_update)),
     ("rna_3DViewShading_type_itemf", Func::EnumItems(shading_types)),

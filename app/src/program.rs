@@ -10,6 +10,9 @@ mod drag_toggle;
 mod handlers;
 mod listen;
 mod navigate;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+mod notify_tests;
 mod outliner_ops;
 mod popups;
 mod screen_ops;

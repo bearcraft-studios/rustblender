@@ -211,7 +211,7 @@ pub fn set_property(py: &mut Interp, s: &Rc<Session>, ptr: &PointerRna, prop: Pr
             New::Enum(v) => r.enum_set(ptr, prop, v),
             New::Pointer(v) => r.pointer_set(ptr, prop, &v),
         }?;
-        r.property_update(ptr, prop)
+        if r.property_update_check(ptr, prop)? { r.property_update(ptr, prop) } else { Ok(()) }
     });
     done.map_err(|e| failed(py, &what, &e))
 }

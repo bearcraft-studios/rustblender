@@ -1569,6 +1569,7 @@ version = "0.0.1"
 dependencies = [
  "bytemuck",
  "env_logger",
+ "flate2",
  "log",
  "png",
  "pollster",

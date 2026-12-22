@@ -348,7 +348,8 @@ impl Program {
             }
         }
         let evaluated = self.evaluated.as_ref().map(|e| address(&e.main, e.graph.scene));
-        let scene = evaluated.or_else(|| self.data.borrow().ids(*b"SC").first().map(|s| s.addr)).unwrap_or_default();
+        let window = || self.scripts.s.read(|r| Ok(r.context.and_then(|c| c.scene))).ok().flatten().map(|s| s.addr);
+        let scene = evaluated.or_else(window).unwrap_or_default();
         // Those about another scene or screen are for windows that show it.
         let screen = self.ctx.active_screen(self.win).map(|s| s.address);
         let workspace = Some(self.workspace_address());

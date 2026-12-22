@@ -623,6 +623,14 @@ impl Rna<'_> {
         Ok(true)
     }
 
+    /// Whether a change of the property asks for an update (`RNA_property_update_check`). A script's
+    /// assignment only updates then; a button always does.
+    pub fn property_update_check(&self, ptr: &PointerRna, prop: impl Into<PropRef>) -> Res<bool> {
+        let r = self.rna_or_id(ptr, prop.into())?;
+        let p = self.brna.prop(r.prop);
+        Ok(r.is_idprop || p.noteflag != 0 || p.ex.is_some() || !matches!(p.funcs.update.get(), Ok(None)))
+    }
+
     /// `RNA_property_update`: calls the property's update callback and asks for what its change
     /// needs ([`Rna::events`]).
     pub fn property_update(&mut self, ptr: &PointerRna, prop: impl Into<PropRef>) -> Res<()> {

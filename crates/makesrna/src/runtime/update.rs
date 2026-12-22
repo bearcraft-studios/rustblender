@@ -54,7 +54,7 @@ fn tag(r: &mut Rna, p: &PointerRna, flags: i32) -> Res<()> {
 
 #[rustfmt::skip]
 #[allow(clippy::unnecessary_wraps)]
-static FUNCS: &[(&str, Func)] = &[
+pub(super) static FUNCS: &[(&str, Func)] = &[
     ("rna_Armature_dependency_update", Func::Update(|r, p, _| { r.relations_tag_update(); tag(r, p, 0)?; r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id); Ok(()) })),
     ("rna_Armature_redraw_data", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_SYNC_TO_EVAL)?; r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id); r.add_notifier(consts::NC_SPACE | consts::ND_SPACE_OUTLINER, None); Ok(()) })),
     ("rna_Armature_update", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_SYNC_TO_EVAL)?; Ok(()) })),
