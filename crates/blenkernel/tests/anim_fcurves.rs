@@ -168,12 +168,3 @@ fn automatic_handles_are_found_again() {
     assert!(keys > 300, "{keys}");
     assert_eq!(differ, 0, "of {keys} keys");
 }
-
-#[test]
-fn the_file_carries_no_user_paths() {
-    let file = BlendFile::open(data_dir().join("v503_fcurves.blend")).unwrap();
-    let d = file.bytes();
-    for at in (0..d.len()).filter(|&i| d[i..].starts_with(b"\\Users\\")) {
-        assert!(d[at + 7..].starts_with(b"Public"), "a user folder at byte {at}");
-    }
-}

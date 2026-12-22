@@ -170,18 +170,6 @@ fn normals_and_triangles_have_the_originals_bits() {
     assert_eq!(p.differing, 0);
 }
 
-/// The original stores folders in every file it saves; these were saved from a neutral one.
-#[test]
-fn the_files_carry_no_user_path() {
-    for name in ["v503_ngons.blend", "v503_legacy.blend"] {
-        let file = BlendFile::open(data(name)).unwrap();
-        let needle = b"\\Users\\";
-        for (i, _) in file.bytes().windows(needle.len()).enumerate().filter(|(_, w)| w == needle) {
-            assert!(file.bytes()[i + needle.len()..].starts_with(b"Public"), "{name}: a user folder at byte {i}");
-        }
-    }
-}
-
 /// What `every_type_checks` of `tools/blenlib_reference.py` stores on element `i`.
 fn every_type(kind: &str, size: usize) -> AttrValues<'static> {
     fn row<T: Clone, const N: usize>(size: usize, f: impl Fn(i64, i64) -> T) -> Cow<'static, [[T; N]]> {

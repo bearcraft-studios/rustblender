@@ -21,7 +21,7 @@ install (brush assets, 4.3 on) in every file. So: point USERPROFILE, HOME, HOMED
 TEMP and TMP at a neutral folder (e.g. C:\Users\Public\blendercraft-tests\home and ...\tmp),
 launch Blender through a junction inside that folder (mklink /J ...\b503 <blender folder>), save
 into that folder, then copy the .blend and .json files into tests/data. The test
-`test_files_carry_no_user_paths` checks the result.
+`crates/blenloader/tests/user_paths.rs` checks the result.
 """
 
 import json

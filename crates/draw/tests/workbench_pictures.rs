@@ -211,13 +211,3 @@ fn compare_modes(gpu: &Gpu) {
     }
     assert!(failed.is_empty(), "too far from the original's pictures:\n{}", failed.join("\n"));
 }
-
-/// The scene is public: it must not name a user's folders (see crates/blenloader's test of the same).
-#[test]
-fn the_scene_carries_no_user_paths() {
-    let f = BlendFile::open(data().join("scene.blend")).unwrap();
-    let needle = b"\\Users\\";
-    for (i, w) in f.bytes().windows(needle.len() + 6).enumerate() {
-        assert!(!w.starts_with(needle) || w.ends_with(b"Public"), "a user folder at byte {i}");
-    }
-}

@@ -10,7 +10,7 @@ Outside Blender, this drives every portable Blender it is given, one at a time, 
 
 NEUTRAL_DIR must not name anyone (C:\Users\Public\blendercraft-versions): Blender writes the save
 path, the home folder and its own install path into files, so home, temp, the save folder and a
-junction to each Blender all live there. `test_files_carry_no_user_paths` checks the result.
+junction to each Blender all live there. `crates/blenloader/tests/user_paths.rs` checks the result.
 
 Inside Blender (`blender -b --factory-startup --python make_version_files.py -- OUT_DIR TAG THEME...`)
 it builds each theme from the factory start-up file and saves OUT_DIR/TAG_THEME.blend, compressed.

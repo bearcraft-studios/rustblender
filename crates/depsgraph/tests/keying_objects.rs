@@ -16,7 +16,6 @@ use blenkernel::anim_data::AnimData;
 use blenkernel::anim_enums::*;
 use blenkernel::anim_sys::AnimatedData;
 use blenkernel::bmain::Main;
-use blenloader::BlendFile;
 use depsgraph::anim::{read_actions, read_animdata};
 use depsgraph::anim_props::PropTable;
 use serde_json::Value;
@@ -164,13 +163,4 @@ fn keys_go_in_through_objects_as_in_the_original() {
     );
     assert!(steps > 400);
     assert_eq!((answers, differ), (0, 0));
-}
-
-#[test]
-fn the_file_carries_no_user_paths() {
-    let file = BlendFile::open(data_dir().join("v503_keying.blend")).unwrap();
-    let d = file.bytes();
-    for at in (0..d.len()).filter(|&i| d[i..].starts_with(b"\\Users\\")) {
-        assert!(d[at + 7..].starts_with(b"Public"), "a user folder at byte {at}");
-    }
 }

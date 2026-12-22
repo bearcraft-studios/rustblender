@@ -16,8 +16,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use blenloader::BlendFile;
-
 fn data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data")
 }
@@ -173,16 +171,5 @@ fn old_actions_get_slots_as_in_the_original() {
         }
         println!("{tag}: {differ} of {compared} values differ ({bits} not bit for bit)");
         assert_eq!(differ, 0);
-    }
-}
-
-#[test]
-fn the_files_carry_no_user_paths() {
-    for name in ["v503_animation", "v402_oldanim", "v306_oldanim", "v293_oldanim"] {
-        let file = BlendFile::open(data_dir().join(format!("{name}.blend"))).unwrap();
-        let d = file.bytes();
-        for at in (0..d.len()).filter(|&i| d[i..].starts_with(b"\\Users\\")) {
-            assert!(d[at + 7..].starts_with(b"Public"), "{name}: a user folder at byte {at}");
-        }
     }
 }

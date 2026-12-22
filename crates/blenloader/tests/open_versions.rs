@@ -76,32 +76,6 @@ fn original_block_header_files() {
     }
 }
 
-/// The test files are public: they must not carry a user's folder names. The original stores the
-/// save path, its file browser's default folder and paths to its own install in each file, so
-/// they are made from neutral folders (see `tools/make_test_blends.py`).
-#[test]
-fn test_files_carry_no_user_paths() {
-    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/data");
-    let mut files = vec![data.join("../../crates/blenloader/src/versioning/nodes.blend")];
-    for dir in [data.clone(), data.join("versions")] {
-        let blends = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
-        files.extend(blends.filter(|p| p.extension().is_some_and(|e| e == "blend")));
-    }
-    assert!(files.len() > 90, "{} files", files.len());
-    for file in files {
-        let tag = file.file_stem().unwrap().to_string_lossy().into_owned();
-        let f = BlendFile::open(&file).unwrap();
-        let d = f.bytes();
-        let needle = b"\\Users\\";
-        let mut at = 0;
-        while let Some(i) = d[at..].windows(needle.len()).position(|w| w == needle) {
-            let rest = &d[at + i + needle.len()..];
-            assert!(rest.starts_with(b"Public"), "{tag}: a user folder at byte {}", at + i);
-            at += i + 1;
-        }
-    }
-}
-
 /// The attributes in the `AttributeStorage` at byte `at` of a block: name, domain, type and values.
 fn attributes_at(main: &blenloader::bmain::Main<'_>, block: usize, at: usize) -> Vec<(String, i8, i16, Vec<f32>)> {
     let storage: dna::AttributeStorage =

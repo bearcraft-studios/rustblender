@@ -8,7 +8,6 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
-use blenloader::BlendFile;
 use draw::until_imbuf::png_image;
 use draw::{Gpu, Renderer};
 use std::path::PathBuf;
@@ -112,16 +111,4 @@ fn an_object_flashes_when_a_mode_is_handed_over_to_it() {
     // Some of the picture, not all of it, and less as it fades.
     assert!(full.over[1] > 100 && full.over[1] < plain.len() / 4, "{:?}", full.over);
     assert!(half.mean > 0.0 && half.mean < full.mean, "{} and {}", half.mean, full.mean);
-}
-
-/// The files are public: they must not name a user's folders.
-#[test]
-fn the_files_carry_no_user_paths() {
-    for name in names() {
-        let f = BlendFile::open(data().join(format!("{name}.blend"))).unwrap();
-        let needle = b"\\Users\\";
-        for (i, w) in f.bytes().windows(needle.len() + 6).enumerate() {
-            assert!(!w.starts_with(needle) || w.ends_with(b"Public"), "{name}: a user folder at byte {i}");
-        }
-    }
 }
