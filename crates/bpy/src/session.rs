@@ -37,6 +37,9 @@ pub struct Registered {
     pub class: Rc<Class>,
 }
 
+/// Types of one region.
+pub type RegionTypes = Rc<[Registered]>;
+
 /// What the scripts of a program know and share.
 pub struct Session {
     pub brna: &'static BlenderRna,
@@ -48,6 +51,8 @@ pub struct Session {
     classes: RefCell<FxHashMap<StructId, Rc<Class>>>,
     root: Rc<Class>,
     registered: RefCell<Vec<Registered>>,
+    /// The panels and headers of each editor's regions, found once until something is registered.
+    region_types: RefCell<FxHashMap<[String; 3], RegionTypes>>,
     /// What went wrong while drawing, with how often.
     pub problems: RefCell<Vec<(String, usize)>>,
     /// What the changes ask of the program, until it takes them.
@@ -138,6 +143,7 @@ impl Session {
             classes: RefCell::default(),
             root: root_class(),
             registered: RefCell::default(),
+            region_types: RefCell::default(),
             problems: RefCell::default(),
             events: RefCell::default(),
             subscribers: RefCell::default(),
@@ -276,6 +282,7 @@ impl Session {
             class.set(&"bl_idname".into(), Value::str(&idname));
         }
         {
+            self.region_types.borrow_mut().clear();
             let mut all = self.registered.borrow_mut();
             all.retain(|r| r.kind != kind || r.idname != idname);
             all.push(Registered { kind, idname, class: class.clone() });
@@ -289,6 +296,7 @@ impl Session {
 
     pub fn unregister(&self, class: &Rc<Class>) {
         class.set(&"is_registered".into(), Value::Bool(false));
+        self.region_types.borrow_mut().clear();
         self.registered.borrow_mut().retain(|r| !Rc::ptr_eq(&r.class, class));
     }
 
@@ -306,6 +314,30 @@ impl Session {
     #[must_use]
     pub fn all(&self, kind: &str) -> Vec<Registered> {
         self.registered.borrow().iter().filter(|r| r.kind == kind).cloned().collect()
+    }
+
+    /// The `Panel` or `Header` types of a region (`ARegionType::paneltypes`, `headertypes`), in the order they
+    /// ask for, then as they came.
+    #[must_use]
+    pub fn types_of_region(&self, kind: &str, space: &str, region: &str) -> RegionTypes {
+        let key = [kind, space, region].map(str::to_owned);
+        if let Some(found) = self.region_types.borrow().get(&key) {
+            return found.clone();
+        }
+        // Headers may leave the region out.
+        let of = |r: &Registered, name| self.word(&r.class, name);
+        let of_region = |r: &Registered| match of(r, "bl_region_type") {
+            Some(name) => name == region,
+            None => kind == "Header" && region == "HEADER",
+        };
+        let is = |r: &&Registered| r.kind == kind && of(r, "bl_space_type").as_deref() == Some(space) && of_region(r);
+        let mut found: Vec<Registered> = self.registered.borrow().iter().filter(is).cloned().collect();
+        if kind == "Panel" {
+            found.sort_by_key(|r| r.class.find("bl_order").and_then(|v| v.as_int()).unwrap_or(0));
+        }
+        let found: RegionTypes = found.into();
+        self.region_types.borrow_mut().insert(key, found.clone());
+        found
     }
 
     // Asking a class.
@@ -543,16 +575,8 @@ impl Scripts {
     /// The header a region shows: the class of its editor and kind of region.
     pub fn header_class(&mut self, space: &str, region: &str) -> Option<Rc<Class>> {
         let s = self.s.clone();
-        for r in s.all("Header") {
-            let of = |n: &str, other: &str| s.word(&r.class, n).unwrap_or_else(|| other.to_owned());
-            if of("bl_space_type", "") == space
-                && of("bl_region_type", "HEADER") == region
-                && s.poll(&mut self.py, &r.class).unwrap_or(false)
-            {
-                return Some(r.class);
-            }
-        }
-        None
+        let types = s.types_of_region("Header", space, region);
+        types.iter().find(|r| s.poll(&mut self.py, &r.class).unwrap_or(false)).map(|r| r.class.clone())
     }
 
     /// What a region's header shows now.
@@ -665,13 +689,7 @@ impl Scripts {
         let shown = if of.space == "PROPERTIES" { self.properties_context() } else { None };
         let tab = shown.as_ref().filter(|_| of.region == "WINDOW").map(|s| space_buttons::context_string(s.mainb));
         let word = |c: &Class, n: &str| s.word(c, n).unwrap_or_default();
-        let mut all: Vec<_> = s
-            .all("Panel")
-            .into_iter()
-            .filter(|r| word(&r.class, "bl_space_type") == of.space && word(&r.class, "bl_region_type") == of.region)
-            .collect();
-        // Types are kept in the order they ask for, then as they came.
-        all.sort_by_key(|r| r.class.find("bl_order").and_then(|v| v.as_int()).unwrap_or(0));
+        let all = s.types_of_region("Panel", of.space, of.region);
         let mut top: Vec<_> = all
             .iter()
             .filter(|r| {

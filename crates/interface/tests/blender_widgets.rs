@@ -155,8 +155,9 @@ fn widgets_are_blenders() {
         }
         let picture = gpu::Offscreen::new(&gpu, w, h, format);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let back = float_color(ui.color(ThemeColor::Back));
-        painter.draw(target, &mut encoder, &picture.view, (w, h), Some(back), &list, &fonts);
+        let [r, g, b, a] = float_color(ui.color(ThemeColor::Back)).map(f64::from);
+        let clear = wgpu::Color { r, g, b, a };
+        painter.draw(target, &mut encoder, &picture.view, (w, h), Some(clear), &list, &fonts);
         gpu.queue.submit([encoder.finish()]);
         let ours = picture.read_rgba(&gpu).unwrap();
         assert_eq!(ours.len(), theirs.len());

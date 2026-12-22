@@ -71,7 +71,9 @@ impl Window {
         let notify = t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
         self.draw();
+        let sent = t.elapsed();
         wait_idle(&self.painter.gpu).unwrap();
+        log::debug!("window: FIRST sent in {sent:?}, the GPU done at {:?}", t.elapsed());
         let draw = t.elapsed().as_secs_f64() * 1e3;
         let redraws = 1 + self.settle();
         Cost { notify, draw, bytes: uploads::bytes() - before, redraws }
@@ -196,10 +198,10 @@ fn cost_of_changes() {
     let mut w = Window::open(Path::new(&path)).unwrap();
     w.settle();
     let mut say = |what: &str, change: &dyn Fn(&mut Window)| {
-        let mut all: Vec<Cost> = (0..5).map(|_| w.cost(change)).collect();
+        let mut all: Vec<Cost> = (0..21).map(|_| w.cost(change)).collect();
         let bytes = all[0].bytes;
         all.sort_by(|a, b| (a.notify + a.draw).total_cmp(&(b.notify + b.draw)));
-        let c = all[2];
+        let c = all[10];
         println!("UPLOAD {what}: notifiers {:.2} ms, first drawing {:.2} ms, {bytes} bytes", c.notify, c.draw);
     };
     let step = std::cell::Cell::new(0.0);

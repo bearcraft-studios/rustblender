@@ -161,15 +161,15 @@ impl ListPainter {
         ListPainter { pipeline, layout, texels: Texels::new(device, Vec::new(), Vec::new()) }
     }
 
-    /// Draws `list` into `view`, over what is there or over the colour `clear` (as it is: this
-    /// one is not multiplied with its opacity).
+    /// Draws `list` into `view`, over what is there or over the colour `clear` (as it is:
+    /// not multiplied with its opacity).
     pub fn draw(
         &mut self,
         gpu: Target<'_>,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         size: (u32, u32),
-        clear: Option<Color>,
+        clear: Option<wgpu::Color>,
         list: &DrawList,
         fonts: &Fonts,
     ) {
@@ -216,10 +216,7 @@ impl ListPainter {
             entries: &entries,
         });
 
-        let load = clear.map_or(wgpu::LoadOp::Load, |c| {
-            let [r, g, b, a] = c.map(f64::from);
-            wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a })
-        });
+        let load = clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("ui list"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -307,15 +307,15 @@ fn begin<'a>(
     })
 }
 
-/// `ED_region_clear`: fills region pictures with their background (display values; premultiplied
-/// where the region is blended over others).
-pub fn clear_pictures<'a>(gpu: Target<'_>, list: impl Iterator<Item = (&'a Picture, [u8; 4], bool)>) {
-    let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("regions") });
-    for (picture, background, blend) in list {
-        let [r, g, b, a] = color(background).map(f64::from);
-        let clear =
-            if blend { wgpu::Color { r: r * a, g: g * a, b: b * a, a } } else { wgpu::Color { r, g, b, a: 1.0 } };
-        drop(begin(&mut encoder, "region", &picture.view, wgpu::LoadOp::Clear(clear)));
-    }
-    gpu.queue.submit([encoder.finish()]);
+/// What a region is cleared with: its background (display values; premultiplied where the region is blended
+/// over others).
+#[must_use]
+pub fn clear_color(background: [u8; 4], blend: bool) -> wgpu::Color {
+    let [r, g, b, a] = color(background).map(f64::from);
+    if blend { wgpu::Color { r: r * a, g: g * a, b: b * a, a } } else { wgpu::Color { r, g, b, a: 1.0 } }
+}
+
+/// `ED_region_clear`: fills a region's picture with a colour.
+pub fn clear_picture(encoder: &mut wgpu::CommandEncoder, picture: &Picture, clear: wgpu::Color) {
+    drop(begin(encoder, "region", &picture.view, wgpu::LoadOp::Clear(clear)));
 }

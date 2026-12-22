@@ -47,7 +47,7 @@ use editors::outliner::{self, Outliner};
 use editors::regions;
 use editors::screen::draw::{RegionPaint, WindowPaint, window_drawn, window_paint};
 use interface::list::DrawList;
-use interface::window::{clear_pictures, color};
+use interface::window::{clear_color, clear_picture, color};
 use interface::{Frame, ListPainter, Placed, Shape, Target, WindowPainter};
 use rna::{Data, DataPtr, FileData, PointerRna, RnaData};
 use std::cell::RefCell;
@@ -136,6 +136,8 @@ pub struct Program {
     pub problems: Vec<String>,
     /// How long scripts and layouts took for the last frame.
     pub layout_time: Duration,
+    /// What the scripts took of it in the last region.
+    script_time: Duration,
     /// The key maps (`wmWindowManager::defaultconf`) and the operators they call.
     keyconf: Rc<KeyConfig>,
     ops: Rc<OperatorTypes<Program>>,
@@ -443,6 +445,7 @@ impl Program {
             eventstate_modifier: 0,
             problems: Vec::new(),
             layout_time: Duration::ZERO,
+            script_time: Duration::ZERO,
             keyconf: Rc::new(keyconf),
             ops: Rc::new(handlers::operator_types()),
             modal,
@@ -585,6 +588,7 @@ impl Program {
 
     /// Lays out what a region shows, if it is one the scripts fill.
     fn lay_out(&mut self, r: &RegionPaint) -> Option<Shown> {
+        let started = Instant::now();
         let key = (r.area, r.region);
         let size = [rct::size_x(&r.rect) + 1, rct::size_y(&r.rect) + 1];
         let place = self.place(key);
@@ -612,6 +616,8 @@ impl Program {
             region_type::WINDOW if r.spacetype == space_type::OUTLINER => Asked::Tree,
             _ => return None,
         };
+
+        self.script_time = started.elapsed();
 
         let v2d = self.ctx.region(self.win, r.area, r.region)?.v2d;
         let mut store = matches!(asked, Asked::Tree).then(|| self.trees.remove(&key)).flatten();
@@ -685,6 +691,7 @@ impl Program {
         let rebuild = r.do_draw & region_draw::NO_REBUILD == 0 || !self.shown.contains_key(&key);
         if rebuild {
             let t = Instant::now();
+            self.script_time = Duration::ZERO;
             match self.lay_out(r) {
                 Some(s) => self.shown.insert(key, s),
                 None => self.shown.remove(&key),
@@ -997,6 +1004,7 @@ impl Painter {
     /// regions, unless the frame itself changed or `all` is asked for. Returns how many regions were
     /// drawn.
     pub fn draw(&mut self, p: &mut Program, view: &wgpu::TextureView, size: (u32, u32), all: bool) -> usize {
+        let started = Instant::now();
         p.layout_time = Duration::ZERO;
         p.do_notifiers();
         if std::mem::take(&mut p.display_changed)
@@ -1017,29 +1025,49 @@ impl Painter {
                 dirty.push((r, *at));
             }
         }
+        log::debug!("window: what to draw was found in {:?}", started.elapsed());
         let mut again = Vec::new();
+        // The regions go to the GPU together.
+        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         for (r, at) in &dirty {
+            let started = Instant::now();
             if r.spacetype == space_type::VIEW3D && r.regiontype == region_type::WINDOW && self.draw_view(p, r, at) {
                 p.subscribe((r.area, r.region));
+                log::debug!("window: 3D view drawn in {:?}", started.elapsed());
                 if self.renderer.needs_redraw() {
                     again.push((r.area, r.region));
                 }
                 continue;
             }
+            let laid_before = p.layout_time;
             let filled = p.region_list(r);
+            let listed = started.elapsed();
             let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
             // What a tool header lies over shows between its parts.
             let clear =
                 if filled && r.overlap && r.regiontype == region_type::TOOL_HEADER { [0; 4] } else { r.background };
-            clear_pictures(target(&self.gpu), std::iter::once((picture, clear, r.overlap)));
+            let clear = clear_color(clear, r.overlap);
             if filled {
-                let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                let size = (at.width, at.height);
-                self.lists.draw(target(&self.gpu), &mut encoder, &picture.view, size, None, &p.list, &p.fonts);
-                self.gpu.queue.submit([encoder.finish()]);
+                let (gpu, size) = (target(&self.gpu), (at.width, at.height));
+                self.lists.draw(gpu, &mut encoder, &picture.view, size, Some(clear), &p.list, &p.fonts);
+            } else {
+                clear_picture(&mut encoder, picture, clear);
             }
+            let laid = p.layout_time - laid_before;
+            log::debug!(
+                "window: region {}/{} drawn in {:?}: scripts {:?}, layout {:?}, shapes {:?}, recorded {:?}",
+                r.spacetype,
+                r.regiontype,
+                started.elapsed(),
+                if laid.is_zero() { laid } else { p.script_time },
+                laid.saturating_sub(p.script_time),
+                listed.saturating_sub(laid),
+                started.elapsed().saturating_sub(listed),
+            );
         }
-        if dirty.is_empty() && !whole {
+        if !dirty.is_empty() {
+            self.gpu.queue.submit([encoder.finish()]);
+        } else if !whole {
             return 0;
         }
         let drawn = dirty.len();
@@ -1052,8 +1080,10 @@ impl Painter {
         }
         let damage = if whole { None } else { union_of(dirty.iter().map(|(_, at)| at)) };
         let frame = frame_shapes(&paint);
+        let composing = Instant::now();
         self.window.compose(target(&self.gpu), view, size, &places, &frame, damage);
         window_drawn(&mut p.ctx, p.win);
+        log::debug!("window: composed in {:?}, {drawn} regions in {:?}", composing.elapsed(), started.elapsed());
         // A view still gathers samples of its edges.
         for (area, region) in again {
             if let Some(r) = p.ctx.region_mut(p.win, area, region) {
@@ -1071,10 +1101,17 @@ impl Painter {
         p.popups.get(n)?.popup.draw(&p.ui(0, region_type::TEMPORARY), &mut list);
         p.list = list;
         let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
-        clear_pictures(target(&self.gpu), std::iter::once((picture, [0; 4], true)));
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let size = (at.width, at.height);
-        self.lists.draw(target(&self.gpu), &mut encoder, &picture.view, size, None, &p.list, &p.fonts);
+        self.lists.draw(
+            target(&self.gpu),
+            &mut encoder,
+            &picture.view,
+            size,
+            Some(wgpu::Color::TRANSPARENT),
+            &p.list,
+            &p.fonts,
+        );
         self.gpu.queue.submit([encoder.finish()]);
         Some(at)
     }
