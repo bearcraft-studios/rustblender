@@ -216,6 +216,20 @@ fn tile_lookup(co: vec2<f32>) -> vec3<f32> {
     return vec3<f32>((co - tile_pos) * tile_info.zw + tile_info.xy, tile_layer);
 }
 
+#ifdef USE_IMAGE_CLIP
+// How much of a sample lies within an image that ends at its edges: the device has no transparent border
+// to blend with, so what is outside has the colour of the last texels.
+fn image_coverage(uvs: vec2<f32>) -> f32 {
+    if (push.image_clip == 1) {
+        return f32(all(uvs >= vec2<f32>(0.0)) && all(uvs < vec2<f32>(1.0)));
+    }
+    let size = vec2<f32>(textureDimensions(image_texture));
+    let texel = uvs * size - 0.5;
+    let inside = clamp(min(texel + 1.0, size - texel), vec2<f32>(0.0), vec2<f32>(1.0));
+    return inside.x * inside.y;
+}
+#endif
+
 fn image_color(uvs: vec2<f32>) -> vec3<f32> {
     // Sampled before anything depends on them: both need the derivatives of `uvs`.
     let dx = dpdx(uvs);
@@ -230,6 +244,11 @@ fn image_color(uvs: vec2<f32>) -> vec3<f32> {
         }
     } else {
         color = textureSampleGrad(image_texture, image_texture_samp, uvs, dx, dy);
+#ifdef USE_IMAGE_CLIP
+        if (push.image_clip != 0) {
+            color *= image_coverage(uvs);
+        }
+#endif
     }
     // Straight alpha is expected by the shading.
     if (push.image_premult != 0 && !(color.a == 0.0 || color.a == 1.0)) {

@@ -8,6 +8,7 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
+use blenkernel::bmain::Main;
 use draw::until_imbuf::png_image;
 use draw::{Gpu, Renderer};
 use std::path::PathBuf;
@@ -38,10 +39,10 @@ fn names() -> Vec<String> {
     names
 }
 
-fn compare_all(gpu: &Gpu, but: &[&str]) {
+fn compare_all(gpu: &Gpu) {
     let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
     let mut failed = Vec::new();
-    for name in names().into_iter().filter(|n| !but.contains(&n.as_str())) {
+    for name in names() {
         let png = png_image::read(&std::fs::read(data().join(format!("{name}.png"))).unwrap()).unwrap();
         let size = (png.width, png.height);
         let ours =
@@ -71,10 +72,59 @@ fn overlays_look_like_the_originals() {
         eprintln!("no GPU: skipped");
         return;
     };
-    compare_all(&gpu, &[]);
+    compare_all(&gpu);
 }
 
 /// The same with the draws made on the CPU, as on devices with only what WebGPU promises.
+#[test]
+fn an_image_ends_at_its_edges_without_border_colors() {
+    let _turn = GPU.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(mut gpu) = Gpu::headless() else {
+        eprintln!("no GPU: skipped");
+        return;
+    };
+    // All image textures with this interpolation and extension.
+    let set = |interpolation: i32, extension: i32| {
+        move |main: &mut Main| {
+            const SH_NODE_TEX_IMAGE: i16 = 143;
+            for id in main.all_ids_mut().iter_mut().flatten() {
+                let Some(nodes) = id.data.own::<dna::bNodeTree>().filter(|_| &id.data.code == b"NT").map(|t| t.nodes)
+                else {
+                    continue;
+                };
+                let of_images = |(_, n): &(_, &dna::bNode)| n.type_legacy == SH_NODE_TEX_IMAGE;
+                let all: Vec<_> = id.data.list::<dna::bNode>(nodes).filter(of_images).map(|(_, n)| n.storage).collect();
+                for at in all {
+                    let bytes = id.data.bytes_at_mut(at).unwrap();
+                    let storage: &mut dna::NodeTexImage =
+                        bytemuck::from_bytes_mut(&mut bytes[..size_of::<dna::NodeTexImage>()]);
+                    (storage.interpolation, storage.extension) = (interpolation as _, extension as _);
+                }
+            }
+        }
+    };
+    let path = data().join("drawn.after.blend");
+    let draw = |gpu: &Gpu, interpolation, extension| {
+        let mut renderer = Renderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let change = set(interpolation, extension);
+        overlay_view::draw_changed(gpu, &mut renderer, &path, (640, 360), true, &[], &change).unwrap()
+    };
+    const EXTEND: i32 = 1;
+    const CLIP: i32 = 2;
+    let with: Vec<_> = [0, 1].map(|i| draw(&gpu, i, CLIP)).into();
+    if !gpu.caps.clamp_to_border {
+        return;
+    }
+    gpu.caps.clamp_to_border = false;
+    for (i, with) in with.iter().enumerate() {
+        let (without, extended) = (draw(&gpu, i as i32, CLIP), draw(&gpu, i as i32, EXTEND));
+        let (d, smeared) = (overlay_view::compare(&without, with), overlay_view::compare(&extended, with));
+        eprintln!("CLIP {i}: {:?} off, {:?} if the edges went on", d.over, smeared.over);
+        assert!(smeared.over[2] > 200, "nothing shows what is outside: {:?}", smeared.over);
+        assert!(d.over[2] <= 4, "{:?}", d.over);
+    }
+}
+
 #[test]
 fn overlays_look_the_same_on_a_plain_device() {
     let _turn = GPU.lock().unwrap_or_else(PoisonError::into_inner);
@@ -87,8 +137,7 @@ fn overlays_look_the_same_on_a_plain_device() {
     gpu.caps.dual_source_blending = false;
     gpu.caps.clamp_to_border = false;
     gpu.caps.depth_copies = false;
-    // An image cut off at its edges ("Clip") goes on with its last pixels where the device has no border colour.
-    compare_all(&gpu, &["drawn.after", "drawn.after_through"]);
+    compare_all(&gpu);
 }
 
 /// The original's flash fades with the clock, so there is no picture of it to compare with.

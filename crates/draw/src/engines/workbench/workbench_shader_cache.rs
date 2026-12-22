@@ -96,6 +96,9 @@ pub fn prepass(
             .push_constant("image_premult", PushType::I32, 0)
             .push_constant("image_transparency_cutoff", PushType::F32, 0)
             .define("USE_TEXTURE");
+        if !caps.clamp_to_border {
+            info = info.push_constant("image_clip", PushType::I32, 0).define("USE_IMAGE_CLIP");
+        }
     }
     info
 }

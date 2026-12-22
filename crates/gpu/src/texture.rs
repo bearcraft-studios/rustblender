@@ -147,7 +147,8 @@ pub enum ExtendMode {
     Extend,
     Repeat,
     MirroredRepeat,
-    /// Transparent black outside.
+    /// Transparent black outside. Without `Capabilities::clamp_to_border` it samples as `Extend`, and the
+    /// shader has to leave out what is outside.
     ClampToBorder,
 }
 

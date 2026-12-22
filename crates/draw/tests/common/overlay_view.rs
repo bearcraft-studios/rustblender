@@ -51,8 +51,22 @@ pub fn draw(
     is_image_render: bool,
     mode_transfer: &[(String, f32)],
 ) -> Result<Vec<[f32; 4]>, String> {
+    draw_changed(gpu, renderer, path, size, is_image_render, mode_transfer, &|_| ())
+}
+
+/// As [`draw`], of the file's data after `change`.
+pub fn draw_changed(
+    gpu: &Gpu,
+    renderer: &mut Renderer,
+    path: &Path,
+    size: (u32, u32),
+    is_image_render: bool,
+    mode_transfer: &[(String, f32)],
+    change: &dyn Fn(&mut Main),
+) -> Result<Vec<[f32; 4]>, String> {
     let file = Arc::new(BlendFile::open(path).map_err(|e| e.to_string())?);
-    let main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    let mut main = Main::from_file(&file).map_err(|e| e.to_string())?;
+    change(&mut main);
     let scene = DisplayScene::read(&file).with_originals(&file, &main);
     let view = view3d::saved_view(&file, |ob| scene.object_world(ob)).ok_or("no 3D view")?;
     let gpu_scene = GpuScene::build(gpu, &file, &scene)?;

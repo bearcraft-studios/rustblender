@@ -21,7 +21,7 @@ use crate::intern::draw_pass::{Pass, SubPassId};
 use crate::intern::draw_pointcloud::TRIS_PER_POINT;
 use crate::intern::draw_state::DrawState;
 use crate::intern::draw_view::View;
-use gpu::texture::{USAGE_ATTACHMENT, USAGE_GENERAL, USAGE_SHADER_READ};
+use gpu::texture::{ExtendMode, USAGE_ATTACHMENT, USAGE_GENERAL, USAGE_SHADER_READ};
 use gpu::{Batch, Context, FrameBuffer, PrimType, SamplerState, Shader, Texture};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -139,6 +139,10 @@ impl MeshPass {
         self.pass.push_constant(sub, "is_image_tile", false);
         self.pass.push_constant(sub, "image_premult", t.premultiplied);
         self.pass.push_constant(sub, "image_transparency_cutoff", if t.alpha_cutoff { 0.1f32 } else { f32::MIN });
+        if !ctx.caps.clamp_to_border {
+            let clips = t.sampler.extend_x == ExtendMode::ClampToBorder;
+            self.pass.push_constant(sub, "image_clip", if clips { 1 + i32::from(t.sampler.linear) } else { 0 });
+        }
         self.texture_subs.insert(key, sub);
         Some(sub)
     }
