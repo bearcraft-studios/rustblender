@@ -1610,6 +1610,80 @@ def theme_gpencilanim():
             print("tweak", adt.use_tweak_mode, adt.action and adt.action.name)
 
 
+def theme_names():
+    """New data-blocks that versioning adds among others of their kind: names not in order, in both
+    cases, and names that are taken and end in a number (with smaller numbers free)."""
+    clear_scene()
+    scene = bpy.context.scene
+    scene.frame_set(1)
+    if version() < 403:
+        # Each becomes new grease pencil; one that is the annotation too is copied for that.
+        for n, name in enumerate(("Stroke.005", "apple", "Cherry", "banana.002")):
+            ob, _ = gpencil_legacy("Names%d" % n, 1)
+            ob.data.name = name
+            # Animation that moves to the object, which has no action: a new one is named after it.
+            drive_and_key(ob.data, [('layers["Layer1"].tint_factor', -1)], ("walk.004", "Zoo", "Walk.004", "run")[n])
+        scene.grease_pencil = bpy.data.grease_pencils["Stroke.005"]
+        bpy.data.grease_pencils.new("Stroke.002")
+        bpy.data.actions.new("walk")
+        bpy.data.actions.new("Walk.002")
+    # The compositing nodes of a scene became a node group.
+    other = bpy.data.scenes.new("Other")
+    for sc in (scene, other):
+        if version() < 500:
+            sc.use_nodes = True
+    for kind, names in (("GeometryNodeTree", ("Zebra", "alpha.001", "Realize Instances 2.93 Legacy", "Auto Smooth")),
+                        ("ShaderNodeTree", ("mid", "Compositing Nodetree", "beta")),
+                        ("CompositorNodeTree", ("Compositing Nodetree.002", "Compositor Nodetree", "Gamma"))):
+        for name in names:
+            attempt("group " + name, bpy.data.node_groups.new, name, kind)
+    for name in ("smooth", "Smooth.003"):
+        me = grid_mesh(name)
+        attempt("auto smooth", setattr, me, "use_auto_smooth", True)
+        attempt("auto smooth", setattr, me, "auto_smooth_angle", 0.7)
+        for p in me.polygons:
+            p.use_smooth = True
+        new_object(name, me)
+
+
+def theme_nodeanim():
+    """Animation of the inputs of nodes that gained some since: by an action, by drivers, and by the
+    strips of the NLA, two materials sharing one action."""
+    clear_scene()
+    bpy.context.scene.frame_set(1)
+    mats = []
+    for n in range(3):
+        mat = bpy.data.materials.new("Animated%d" % n)
+        mat.use_nodes = True
+        mats.append(mat)
+        tree = mat.node_tree
+        node = next(x for x in tree.nodes if x.type == "BSDF_PRINCIPLED")
+        node.name = 'Shader "%d"' % n
+        paths = ['nodes["Shader \\"%d\\""].inputs[%d].default_value' % (n, i) for i in range(len(node.inputs))]
+        keyed = [p for p, s in zip(paths, node.inputs) if s.name not in ("Normal", "Tangent", "Coat Normal")]
+        for p in keyed[:8] + keyed[-3:]:
+            for frame in (1, 20):
+                attempt("key " + p, tree.keyframe_insert, p, frame=frame)
+        for p in keyed[9:12]:
+            fc = attempt("driver " + p, tree.driver_add, p)
+            for c in (fc if isinstance(fc, list) else [fc] if fc else []):
+                c.driver.type = "AVERAGE"
+        if tree.animation_data and tree.animation_data.action:
+            tree.animation_data.action.name = "Inputs%d" % n
+    # The third is animated by a strip only.
+    adt = mats[2].node_tree.animation_data
+    track = adt.nla_tracks.new()
+    attempt("strip", track.strips.new, "Strip", 1, adt.action)
+    adt.action = None
+    # A copy uses the same action.
+    copy = mats[0].copy()
+    copy.name = "Copy"
+    for i, mat in enumerate(mats + [copy]):
+        me = grid_mesh("Plane%d" % i)
+        me.materials.append(mat)
+        new_object("Plane%d" % i, me)
+
+
 THEMES = {
     "nodes_shader": theme_nodes_shader,
     "nodes_geometry": theme_nodes_geometry,
@@ -1618,6 +1692,8 @@ THEMES = {
     "strips": theme_strips,
     "gpencil": theme_gpencil,
     "gpencilanim": theme_gpencilanim,
+    "names": theme_names,
+    "nodeanim": theme_nodeanim,
     "curves": theme_curves,
     "particles": theme_particles,
     "modifiers": theme_modifiers,

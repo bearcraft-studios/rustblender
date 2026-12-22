@@ -268,6 +268,7 @@ def digest_file():
         except Exception:  # noqa: BLE001
             continue
         out["data.%s.len" % coll_name] = len(ids)
+        out["data.%s.<order>" % coll_name] = [x.name_full for x in ids]
         for idb in ids:
             path = 'data.%s["%s"]' % (coll_name, idb.name_full)
             try:
