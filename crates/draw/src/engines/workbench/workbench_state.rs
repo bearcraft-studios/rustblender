@@ -136,6 +136,32 @@ impl ViewShading {
         }
     }
 
+    /// The shading of a running view, or of an evaluated scene's display settings.
+    #[must_use]
+    pub fn of(s: &dna::View3DShading) -> Self {
+        Self {
+            shading_type: i64::from(s.r#type),
+            light: i64::from(s.light),
+            color_type: ColorType::from_dna(i64::from(s.color_type)),
+            flag: i64::from(s.flag),
+            cavity_type: i64::from(s.cavity_type),
+            background_type: i64::from(s.background_type),
+            studio_light: dna::str_of(&s.studio_light).into_owned(),
+            matcap: dna::str_of(&s.matcap).into_owned(),
+            shadow_intensity: s.shadow_intensity,
+            single_color: s.single_color,
+            studiolight_rot_z: s.studiolight_rot_z,
+            object_outline_color: s.object_outline_color,
+            xray_alpha: s.xray_alpha,
+            xray_alpha_wire: s.xray_alpha_wire,
+            cavity_valley_factor: s.cavity_valley_factor,
+            cavity_ridge_factor: s.cavity_ridge_factor,
+            background_color: s.background_color,
+            curvature_ridge_factor: s.curvature_ridge_factor,
+            curvature_valley_factor: s.curvature_valley_factor,
+        }
+    }
+
     /// `SHADING_XRAY_ENABLED`.
     fn xray_enabled(&self) -> bool {
         let (flag, alpha) = self.xray();
@@ -185,18 +211,17 @@ impl Default for SceneDisplay {
 
 impl SceneDisplay {
     #[must_use]
-    pub fn read(s: &StructRef<'_>) -> Self {
-        let d = Self::default();
+    pub fn of(s: &dna::SceneDisplay) -> Self {
         Self {
-            light_direction: s.floats::<3>("light_direction").unwrap_or(d.light_direction),
-            shadow_shift: s.float("shadow_shift").unwrap_or(d.shadow_shift),
-            shadow_focus: s.float("shadow_focus").unwrap_or(d.shadow_focus),
-            matcap_ssao_distance: s.float("matcap_ssao_distance").unwrap_or(d.matcap_ssao_distance),
-            matcap_ssao_attenuation: s.float("matcap_ssao_attenuation").unwrap_or(d.matcap_ssao_attenuation),
-            matcap_ssao_samples: s.int("matcap_ssao_samples").unwrap_or(d.matcap_ssao_samples).max(1),
-            viewport_aa: s.int("viewport_aa").unwrap_or(d.viewport_aa),
-            render_aa: s.int("render_aa").unwrap_or(d.render_aa),
-            shading: s.sub("shading").map_or(d.shading, |s| ViewShading::read(&s)),
+            light_direction: s.light_direction,
+            shadow_shift: s.shadow_shift,
+            shadow_focus: s.shadow_focus,
+            matcap_ssao_distance: s.matcap_ssao_distance,
+            matcap_ssao_attenuation: s.matcap_ssao_attenuation,
+            matcap_ssao_samples: i64::from(s.matcap_ssao_samples).max(1),
+            viewport_aa: i64::from(s.viewport_aa),
+            render_aa: i64::from(s.render_aa),
+            shading: ViewShading::of(&s.shading),
         }
     }
 }

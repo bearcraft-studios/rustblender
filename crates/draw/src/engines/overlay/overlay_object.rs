@@ -17,8 +17,6 @@ use blenkernel::bmain::IdData;
 use blenkernel::constraint::{Constraint, ConstraintData};
 use blenkernel::id_read::IdReader;
 use blenkernel::scene::{DisplayObject, EvaluatedId};
-use blenloader::BlendFile;
-use blenloader::addresses::NO_SCOPE;
 use dna::Ptr;
 
 /// `Object.empty_drawtype`.
@@ -147,6 +145,8 @@ pub struct OverlayObject {
     /// Something of it is what another object is (a parent, a target, what a camera focuses on, the shape of
     /// a bone), so it is read again when any of them changes.
     pub shows_others: bool,
+    /// The images it shows, as they were when they were read.
+    pub images: Vec<(Ptr, EvaluatedId)>,
     pub empty_drawtype: i64,
     pub empty_drawsize: f32,
     pub boundtype: i64,
@@ -166,7 +166,7 @@ pub struct OverlayObject {
 }
 
 fn location(scene: &DisplayScene, object: Ptr) -> Option<[f32; 3]> {
-    let (m, _) = scene.object_world(Some(scene.evaluated_id(object)?.block))?;
+    let (m, _) = scene.object_world(scene.evaluated_id(object)?.block)?;
     let [.., [x, y, z, _]] = m.0;
     Some([x, y, z])
 }
@@ -204,15 +204,15 @@ fn read_probe(prb: &dna::LightProbe) -> LightProbeData {
 }
 
 /// An image's pixels, its shape of a pixel, and its flags.
-fn read_image(file: &BlendFile, image: Ptr) -> Option<(Option<MaterialImage>, [f32; 2], i64)> {
-    let ima = file.resolve(NO_SCOPE, image.0)?.first()?;
-    let pixel = |name: &str| ima.float(name).filter(|a| *a > 0.0).unwrap_or(1.0);
-    let flag = ima.int("flag").unwrap_or(0);
-    Some((MaterialImage::read_image(&ima), [pixel("aspx"), pixel("aspy")], flag))
+fn read_image(scene: &DisplayScene, image: Ptr) -> Option<(Option<MaterialImage>, [f32; 2], i64)> {
+    let data = &scene.evaluated_id(image)?.data;
+    let ima = data.own::<dna::Image>().filter(|_| &data.code == b"IM")?;
+    let pixel = [ima.aspx, ima.aspy].map(|a| if a > 0.0 { a } else { 1.0 });
+    Some((MaterialImage::read(data), pixel, i64::from(ima.flag)))
 }
 
 /// The images of a camera. Movie clips wait for their reader.
-fn read_camera_images(file: &BlendFile, data: &IdData, cam: &dna::Camera) -> Vec<CameraImage> {
+fn read_camera_images(scene: &DisplayScene, data: &IdData, cam: &dna::Camera) -> Vec<CameraImage> {
     const SHOW_BG_IMAGE: i16 = 1 << 10;
     const DISABLED: i16 = 1 << 3;
     const SOURCE_IMAGE: i16 = 0;
@@ -224,7 +224,7 @@ fn read_camera_images(file: &BlendFile, data: &IdData, cam: &dna::Camera) -> Vec
         if bg.flag & DISABLED != 0 || bg.source != SOURCE_IMAGE {
             return None;
         }
-        let (image, [aspx, aspy], flag) = read_image(file, bg.ima)?;
+        let (image, [aspx, aspy], flag) = read_image(scene, bg.ima)?;
         let image = image?;
         let aspect = (image.width.max(1) as f32 * aspx) / (image.height.max(1) as f32 * aspy);
         Some(CameraImage {
@@ -253,13 +253,7 @@ fn has_edit_cage(data: &IdData, ob: &dna::Object) -> bool {
     last.is_some_and(|m| m & ON_CAGE == 0)
 }
 
-fn read_camera(
-    file: &BlendFile,
-    data: &IdData,
-    cam: &dna::Camera,
-    scene: &DisplayScene,
-    o: &DisplayObject,
-) -> CameraData {
+fn read_camera(data: &IdData, cam: &dna::Camera, scene: &DisplayScene, o: &DisplayObject) -> CameraData {
     const CAM_ORTHO: u8 = 1;
     let focus_distance = match location(scene, cam.dof.focus_object) {
         Some(to) => {
@@ -281,13 +275,13 @@ fn read_camera(
         shift: [cam.shiftx, cam.shifty],
         sensor_fit: i64::from(cam.sensor_fit),
         focus_distance: focus_distance.max(1e-5),
-        images: read_camera_images(file, data, cam),
+        images: read_camera_images(scene, data, cam),
     }
 }
 
-fn read_empty_image(file: &BlendFile, ob: &dna::Object) -> EmptyImage {
+fn read_empty_image(scene: &DisplayScene, ob: &dna::Object) -> EmptyImage {
     const USE_ALPHA_BLEND: u8 = 1 << 0;
-    let (image, aspect, _) = read_image(file, ob.data).unwrap_or((None, [1.0; 2], 0));
+    let (image, aspect, _) = read_image(scene, ob.data).unwrap_or((None, [1.0; 2], 0));
     EmptyImage {
         image,
         aspect,
@@ -342,7 +336,7 @@ fn read_field(pd: &dna::PartDeflect) -> ForceFieldData {
 
 impl OverlayObject {
     #[must_use]
-    pub fn read(file: &BlendFile, scene: &DisplayScene, o: &DisplayObject) -> Self {
+    pub fn read(scene: &DisplayScene, o: &DisplayObject) -> Self {
         let Some(ob_data) = o.ob.as_ref().map(|e| &e.data) else { return Self::default() };
         let Some(ob) = ob_data.own::<dna::Object>() else { return Self::default() };
         let data = o.ob_data.as_ref().map(|e| &e.data);
@@ -352,7 +346,7 @@ impl OverlayObject {
         const OB_MODE_EDIT: i32 = 1 << 0;
         let empty_drawtype = i64::from(ob.empty_drawtype);
         // Only parents that are shown get a line.
-        let is_shown = |p: &&EvaluatedId| scene.shown_objects.contains(&p.block);
+        let is_shown = |p: &&EvaluatedId| p.block.is_some_and(|b| scene.shown_objects.contains(&b));
         let parent = scene.evaluated_id(ob.parent).filter(is_shown);
         let armature = data.filter(|_| o.kind == ARMATURE).map(|arm| {
             let is_edit = ob.mode & OB_MODE_EDIT != 0;
@@ -363,11 +357,16 @@ impl OverlayObject {
         let shown_data = data.and_then(|d| match &d.code {
             b"LA" => d.own().map(|la| OverlayData::Light(read_light(la))),
             b"LP" => d.own().map(|prb| OverlayData::LightProbe(read_probe(prb))),
-            b"CA" => d.own().map(|cam| OverlayData::Camera(read_camera(file, d, cam, scene, o))),
+            b"CA" => d.own().map(|cam| OverlayData::Camera(read_camera(d, cam, scene, o))),
             b"LT" => d.own().map(|lt| OverlayData::Lattice(Box::new(LatticeData::read(d, lt)))),
             _ => None,
         });
+        let backgrounds = data.zip(camera).into_iter();
+        let backgrounds =
+            backgrounds.flat_map(|(d, c)| d.list::<dna::CameraBGImage>(c.bg_images).map(|(_, bg)| bg.ima));
+        let shown_images = backgrounds.chain(is_image.then_some(ob.data));
         Self {
+            images: shown_images.filter_map(|i| Some((i, scene.evaluated_id(i)?.clone()))).collect(),
             shows_others: !ob.parent.is_null()
                 || !ob.constraints.first_.is_null()
                 || camera.is_some_and(|c| !c.dof.focus_object.is_null())
@@ -383,7 +382,7 @@ impl OverlayObject {
             field: ob_data.one::<dna::PartDeflect>(ob.pd).filter(|pd| pd.forcefield != 0).map(read_field),
             rigidbody_shape: ob_data.one::<dna::RigidBodyOb>(ob.rigidbody_object).map(|rb| i64::from(rb.shape)),
             data: if is_image {
-                OverlayData::EmptyImage(Box::new(read_empty_image(file, ob)))
+                OverlayData::EmptyImage(Box::new(read_empty_image(scene, ob)))
             } else {
                 shown_data.unwrap_or_default()
             },

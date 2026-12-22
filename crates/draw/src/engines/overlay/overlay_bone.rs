@@ -326,7 +326,7 @@ fn read_pose(
             const OB_EMPTY: i16 = 0;
             const OB_MESH: i16 = 1;
             let kind = match shape.r#type {
-                OB_MESH => CustomShapeKind::Mesh(scene.evaluated_id(shape.data)?.block),
+                OB_MESH => CustomShapeKind::Mesh(scene.evaluated_id(shape.data)?.block?),
                 OB_EMPTY if i64::from(shape.empty_drawtype) != empty_type::IMAGE => {
                     CustomShapeKind::Empty { drawtype: i64::from(shape.empty_drawtype), drawsize: shape.empty_drawsize }
                 }

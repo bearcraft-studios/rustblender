@@ -9,13 +9,13 @@
 // stage. Attributes for materials, their length and intercept, and the batches of the edit mode
 // wait for EEVEE and for editing.
 
-use super::draw_attributes::{AttributeValues, attribute_values};
+use super::draw_attributes::{AttributeValues, evaluated_attribute};
 use super::draw_command::{EXPAND_INDEX_SLOT, EXPAND_POS_SLOT};
 use super::until_blenkernel_curves::{
     CurveType, bezier_evaluated_offsets, catmull_rom_evaluated_num, catmull_rom_hull, knots_mode, nurbs_basis, ranges,
 };
+use blenkernel::bmain::IdData;
 use blenkernel::customdata::cd;
-use blenloader::{BlendFile, cast_slice};
 use bytemuck::{Pod, Zeroable};
 use gpu::batch::VertexBuffer;
 use gpu::create_info::{Frequency, PushType};
@@ -142,22 +142,23 @@ const CURVE: i64 = 4;
 const PROP_INT8: i64 = 45;
 
 impl CurvesData {
-    /// Reads curves block `data`. `None` for other data.
+    /// Reads curves as they are evaluated. `None` for other data.
     #[must_use]
-    pub fn read(file: &BlendFile, data: u32) -> Option<Self> {
-        let block = file.block(data).filter(|b| b.bhead().code_str() == "CV")?;
-        let geometry = block.first()?.sub("geometry")?;
-        let count = |names: [&str; 2]| names.iter().find_map(|n| geometry.int(n)).and_then(|n| usize::try_from(n).ok());
-        let points_num = count(["point_num", "point_size"])?;
-        let curves_num = count(["curve_num", "curve_size"])?;
+    pub fn read(data: &IdData) -> Option<Self> {
+        let geometry = &data.own::<dna::Curves>().filter(|_| &data.code == b"CV")?.geometry;
+        let points_num = usize::try_from(geometry.point_num).ok()?;
+        let curves_num = usize::try_from(geometry.curve_num).ok()?;
         if curves_num == 0 || points_num == 0 {
             return Some(Self::default());
         }
-        let offsets = cast_slice::<i32>(geometry.deref("curve_offsets")?.data());
+        let offsets = data.array::<i32>(geometry.curve_offsets, geometry.curve_num.checked_add(1)?);
         let curves = ranges(offsets.get(..curves_num + 1)?);
-        let curve_layers = if geometry.has("curve_data_legacy") { "curve_data_legacy" } else { "curve_data" };
-        let per_point = |kind: i64, name: &str| attribute_values(&geometry, name, POINT, "point_data", kind);
-        let per_curve = |kind: i64, name: &str| attribute_values(&geometry, name, CURVE, curve_layers, kind);
+        let storage = &geometry.attribute_storage;
+        let per_point =
+            |kind: i64, name: &str| evaluated_attribute(data, storage, &geometry.point_data, (name, POINT, kind));
+        let per_curve = |kind: i64, name: &str| {
+            evaluated_attribute(data, storage, &geometry.curve_data_legacy, (name, CURVE, kind))
+        };
         let positions = per_point(cd::PROP_FLOAT3, "position")?;
         let radii = per_point(cd::PROP_FLOAT, "radius");
         let types = per_curve(PROP_INT8, "curve_type");
@@ -169,7 +170,7 @@ impl CurvesData {
         let orders = per_curve(PROP_INT8, "nurbs_order");
         let modes = per_curve(PROP_INT8, "knots_mode");
         let weights = per_point(cd::PROP_FLOAT, "nurbs_weight");
-        let custom_knots = geometry.deref("custom_knots").map(|b| cast_slice::<f32>(b.data()));
+        let custom_knots = data.array::<f32>(geometry.custom_knots, geometry.custom_knot_num);
         let byte =
             |v: &Option<AttributeValues<'_>>, i: usize, d: i8| v.as_ref().and_then(|v| v.get::<i8>(i)).unwrap_or(d);
 
@@ -230,7 +231,7 @@ impl CurvesData {
                     let (order, mode) = (byte(&orders, c, 4).max(0) as usize, byte(&modes, c, 0));
                     info.resolution = order as u32;
                     let own = if mode == knots_mode::CUSTOM { points.len() + order } else { 0 };
-                    let custom = custom_knots.as_deref().and_then(|k| k.get(custom_at..custom_at + own)).unwrap_or(&[]);
+                    let custom = custom_knots.get(custom_at..custom_at + own).unwrap_or(&[]);
                     custom_at += own;
                     match nurbs_basis(points.len(), order, cyclic, mode, resolution, custom) {
                         Some(b) => {

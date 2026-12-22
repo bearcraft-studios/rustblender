@@ -8,10 +8,9 @@
 // vertices and a break per point is five triangles here (wgpu has no break without an index
 // buffer). Gaussian splats, a kind of point cloud of their own, are not ported.
 
-use super::draw_attributes::attribute_values;
+use super::draw_attributes::evaluated_attribute;
+use blenkernel::bmain::IdData;
 use blenkernel::customdata::cd;
-
-use blenloader::BlendFile;
 use gpu::batch::VertexBuffer;
 use gpu::vertex_format::VertexAttribute;
 use gpu::{Batch, BatchBuffers, PrimType};
@@ -31,24 +30,23 @@ pub struct PointCloudData {
 }
 
 impl PointCloudData {
-    /// Reads point cloud block `data`. `None` for other data and for Gaussian splats.
+    /// Reads a point cloud as it is evaluated. `None` for other data and for Gaussian splats.
     #[must_use]
-    pub fn read(file: &BlendFile, data: u32) -> Option<Self> {
-        let block = file.block(data).filter(|b| b.bhead().code_str() == "PT")?;
-        let pt = block.first()?;
-        const GSPLAT: i64 = 1;
-        if pt.int("type") == Some(GSPLAT) {
-            log::warn!("{}: Gaussian splats are not drawn yet", block.id_name());
+    pub fn read(data: &IdData) -> Option<Self> {
+        let pt = data.own::<dna::PointCloud>().filter(|_| &data.code == b"PT")?;
+        const GSPLAT: i16 = 1;
+        if pt.r#type == GSPLAT {
+            log::warn!("{}: Gaussian splats are not drawn yet", dna::str_of(&pt.id.name));
             return None;
         }
-        let n = usize::try_from(pt.int("totpoint")?).ok()?;
-        let member = if pt.has("pdata_legacy") { "pdata_legacy" } else { "pdata" };
+        let n = usize::try_from(pt.totpoint).ok()?;
         const POINT: i64 = 0;
-        let positions = attribute_values(&pt, "position", POINT, member, cd::PROP_FLOAT3)?;
-        let radii = attribute_values(&pt, "radius", POINT, member, cd::PROP_FLOAT);
+        let of = |name, kind| evaluated_attribute(data, &pt.attribute_storage, &pt.pdata_legacy, (name, POINT, kind));
+        let positions = of("position", cd::PROP_FLOAT3)?;
+        let radii = of("radius", cd::PROP_FLOAT);
         let chosen = |is_chosen: &dyn Fn(usize) -> bool| (0..n).filter(|i| is_chosen(*i)).map(|i| i as u32).collect();
-        let bools = attribute_values(&pt, ".selection", POINT, member, cd::PROP_BOOL);
-        let floats = attribute_values(&pt, ".selection", POINT, member, cd::PROP_FLOAT);
+        let bools = of(".selection", cd::PROP_BOOL);
+        let floats = of(".selection", cd::PROP_FLOAT);
         let selected = match (&bools, &floats) {
             (Some(b), _) => Some(chosen(&|i| b.get::<u8>(i).is_some_and(|v| v != 0))),
             (_, Some(f)) => Some(chosen(&|i| f.get::<f32>(i).is_some_and(|v| v > 0.0))),

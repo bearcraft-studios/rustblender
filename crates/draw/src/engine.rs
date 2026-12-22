@@ -9,7 +9,7 @@ use crate::engines::overlay::{self, CameraScene, OverlayInput, OverlayPreference
 use crate::engines::overlay::{
     overlay_outline::flat_axis_index, overlay_private, overlay_shader_shared::Theme, overlay_wireframe::Wireframe,
 };
-use crate::engines::workbench::workbench_materials::{MaterialImage, MaterialTexture};
+use crate::engines::workbench::workbench_materials::{MaterialImage, MaterialTexture, active_image};
 use crate::engines::workbench::workbench_state::shading_flag;
 use crate::engines::workbench::{
     self, CameraDof, ColorType, DrawInput, Instance, SceneDisplay, ViewShading, ViewportTextures, WorkbenchScene,
@@ -20,6 +20,7 @@ use crate::intern::draw_curves::{CurveShape, CurvesData, CurvesEvalCache, OB_CUR
 use crate::intern::draw_lines::QUAD_LINES_MAX;
 use crate::intern::draw_manager_text::PlacedText;
 use crate::intern::draw_pointcloud::{OB_POINTCLOUD, PointCloudBatchCache, PointCloudData};
+use blenkernel::scene::EvaluatedId;
 use blenkernel::view3d::{Shading, find_view3d};
 use blenkernel::{DisplayObject, DisplayScene};
 use blenlib::Float4x4;
@@ -29,6 +30,7 @@ use gpu::Context;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -77,15 +79,21 @@ pub struct SceneStats {
 pub struct GpuScene {
     pub objects: Vec<ObjectRef>,
     /// What `objects` were read of, one each.
-    shown: Vec<DisplayObject>,
+    shown: Arc<Vec<DisplayObject>>,
     meshes: HashMap<u32, MeshBatchCache>,
     pointclouds: HashMap<u32, PointCloudBatchCache>,
     curves: HashMap<u32, CurvesEvalCache>,
+    /// What `pointclouds` and `curves` were read of.
+    points: HashMap<u32, EvaluatedId>,
     /// What curves are drawn as (the render settings' "curves shape type").
     pub curve_shape: CurveShape,
     /// Lines of one kind a view may have for them to be drawn as quads (see `draw_lines`).
     pub quad_lines_max: u32,
     textures: HashMap<u32, MaterialTexture>,
+    /// The images of `textures`, each on the GPU once.
+    images: HashMap<dna::Ptr, (EvaluatedId, MaterialTexture)>,
+    /// What views were drawn with, besides `view_shading`.
+    shadings: Vec<ViewShading>,
     /// The solid mode settings of the scene and of the file's 3D view.
     pub display: SceneDisplay,
     pub view_shading: ViewShading,
@@ -183,33 +191,29 @@ impl GpuScene {
     /// file's 3D view and of its renders.
     pub fn build(gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<GpuScene, String> {
         let scene_struct = scene.scene.and_then(|s| file.block(s)).and_then(|b| b.first());
-        let display =
-            scene_struct.as_ref().and_then(|s| s.sub("display")).map(|d| SceneDisplay::read(&d)).unwrap_or_default();
         let view_shading = find_view3d(file)
             .and_then(|(v3d, ..)| v3d.sub("shading"))
             .map(|s| ViewShading::read(&s))
             .unwrap_or_default();
-        // The render settings' "transparent film" (`R_ALPHAPREMUL`).
-        const ALPHA_PREMUL: i64 = 1;
-        let render = scene_struct.as_ref().and_then(|s| s.sub("r"));
-        let alphamode = render.as_ref().and_then(|r| r.int("alphamode"));
-        let hair_type = render.as_ref().and_then(|r| r.int("hair_type"));
         let overlay = find_view3d(file)
             .map(|(v3d, rv3d, ..)| OverlaySettings::read(&v3d, &rv3d, scene_struct.as_ref()))
             .unwrap_or_default();
         let mut s = GpuScene {
             objects: scene.objects.par_iter().map(|o| ObjectRef::read(file, scene, o)).collect(),
-            shown: scene.objects.clone(),
+            shown: Arc::clone(&scene.objects),
             meshes: HashMap::new(),
             pointclouds: HashMap::new(),
             curves: HashMap::new(),
-            curve_shape: CurveShape::from_dna(hair_type.unwrap_or(0)),
+            points: HashMap::new(),
+            curve_shape: CurveShape::from_dna(0),
             quad_lines_max: QUAD_LINES_MAX,
             textures: HashMap::new(),
-            display,
+            images: HashMap::new(),
+            display: SceneDisplay::default(),
             view_shading,
+            shadings: Vec::new(),
             camera_dof: None,
-            film_transparent: alphamode == Some(ALPHA_PREMUL),
+            film_transparent: false,
             overlay,
             camera_scene: CameraScene::default(),
             camera: None,
@@ -218,21 +222,68 @@ impl GpuScene {
             stats: SceneStats::default(),
         };
         s.set_cameras(scene);
-        for ob in &s.objects {
-            if let Some(data) = ob.data.filter(|d| ob.ob_type == OB_POINTCLOUD && !s.pointclouds.contains_key(d))
-                && let Some(points) = PointCloudData::read(file, data)
-            {
-                s.pointclouds.insert(data, points.upload(&gpu.device));
-            }
-            if let Some(data) = ob.data.filter(|d| ob.ob_type == OB_CURVES && !s.curves.contains_key(d))
-                && let Some(curves) = CurvesData::read(file, data)
-            {
-                s.curves.insert(data, curves.upload(&gpu.device));
-            }
-        }
-        let shadings = [s.display.shading.clone(), s.view_shading.clone()];
-        s.ensure(gpu, file, scene, &shadings.each_ref())?;
+        s.set_settings(scene);
+        s.load_points(gpu, scene);
+        s.ensure_shadings(gpu, file, scene)?;
         Ok(s)
+    }
+
+    /// What the scene's settings say about drawing it.
+    fn set_settings(&mut self, scene: &DisplayScene) {
+        /// The render settings' "transparent film".
+        const R_ALPHAPREMUL: u8 = 1;
+        let Some(sc) = scene.scene_eval() else { return };
+        self.display = SceneDisplay::of(&sc.display);
+        self.curve_shape = CurveShape::from_dna(i64::from(sc.r.hair_type));
+        self.film_transparent = sc.r.alphamode == R_ALPHAPREMUL;
+    }
+
+    /// Point clouds and curves on the GPU, those evaluated since anew.
+    fn load_points(&mut self, gpu: &Gpu, scene: &DisplayScene) {
+        let shown: HashMap<u32, &EvaluatedId> = scene
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, OB_POINTCLOUD | OB_CURVES))
+            .filter_map(|o| Some((o.data?, o.ob_data.as_ref()?)))
+            .collect();
+        self.points.retain(|d, of| shown.get(d) == Some(&&*of));
+        self.pointclouds.retain(|d, _| self.points.contains_key(d));
+        self.curves.retain(|d, _| self.points.contains_key(d));
+        for (data, id) in shown {
+            if self.points.contains_key(&data) {
+                continue;
+            }
+            self.pointclouds.extend(PointCloudData::read(&id.data).map(|p| (data, p.upload(&gpu.device))));
+            self.curves.extend(CurvesData::read(&id.data).map(|c| (data, c.upload(&gpu.device))));
+            self.points.insert(data, id.clone());
+        }
+    }
+
+    /// Extracts what a view with this shading needs, once.
+    pub fn ensure_view(
+        &mut self,
+        gpu: &Gpu,
+        file: &BlendFile,
+        scene: &DisplayScene,
+        shading: &ViewShading,
+    ) -> Result<(), String> {
+        let needs = |s: &ViewShading| (s.color_type, s.flag & shading_flag::SHADOW);
+        if [&self.view_shading, &self.display.shading]
+            .into_iter()
+            .chain(&self.shadings)
+            .any(|s| needs(s) == needs(shading))
+        {
+            return Ok(());
+        }
+        self.shadings.push(shading.clone());
+        self.ensure_shadings(gpu, file, scene)
+    }
+
+    /// Extracts what the views' shadings and the scene's need.
+    fn ensure_shadings(&mut self, gpu: &Gpu, file: &BlendFile, scene: &DisplayScene) -> Result<(), String> {
+        let mut shadings = self.shadings.clone();
+        shadings.extend([self.display.shading.clone(), self.view_shading.clone()]);
+        self.ensure(gpu, file, scene, &shadings.iter().collect::<Vec<_>>())
     }
 
     /// Extracts what drawing with `shadings` needs and is not there yet: colours, UVs and images,
@@ -289,7 +340,7 @@ impl GpuScene {
             self.update = next_update();
         }
         if shadings.iter().any(|s| s.color_type == ColorType::Texture) {
-            self.load_textures(gpu, file);
+            self.load_textures(gpu, scene);
         }
         self.stats.meshes = self.meshes.len();
         self.stats.objects =
@@ -312,17 +363,21 @@ impl GpuScene {
             .zip(before)
             .enumerate()
             .map(|(i, (o, before))| {
-                let same = |b: &ObjectRef| !b.overlay.shows_others && shown.get(i) == Some(o);
+                let is_same = |(at, image): &(dna::Ptr, _)| scene.evaluated_id(*at) == Some(image);
+                let same = |b: &ObjectRef| {
+                    !b.overlay.shows_others && b.overlay.images.iter().all(is_same) && shown.get(i) == Some(o)
+                };
                 before.filter(same).unwrap_or_else(|| ObjectRef::read(file, scene, o))
             })
             .collect();
-        self.shown.clone_from(&scene.objects);
+        self.shown = Arc::clone(&scene.objects);
         let is_evaluated = |key: u32| key & blenkernel::scene::EVALUATED_MESH_KEYS != 0;
         self.meshes.retain(|key, _| !is_evaluated(*key) || scene.evaluated_meshes.contains_key(key));
         self.set_cameras(scene);
+        self.set_settings(scene);
+        self.load_points(gpu, scene);
         self.update = next_update();
-        let shadings = [self.display.shading.clone(), self.view_shading.clone()];
-        self.ensure(gpu, file, scene, &shadings.each_ref())
+        self.ensure_shadings(gpu, file, scene)
     }
 
     /// What cameras show, and the world's colour, as the depsgraph evaluated them.
@@ -330,7 +385,7 @@ impl GpuScene {
         self.world_color = scene.world_color;
         self.camera_scene = read_camera_scene(scene).unwrap_or_default();
         self.camera = scene.camera.map(|(world, _)| world);
-        let world_of = |ob| Some(scene.object_world(Some(scene.evaluated_id(ob)?.block))?.0);
+        let world_of = |ob| Some(scene.object_world(scene.evaluated_id(ob)?.block)?.0);
         let cam = scene.camera_eval();
         self.camera_dof = self.camera.zip(cam).map(|(world, cam)| CameraDof::read(cam, &world, &world_of));
         // The camera of the view may be another one than the scene's.
@@ -355,23 +410,28 @@ impl GpuScene {
     }
 
     /// The images of all materials the objects use.
-    fn load_textures(&mut self, gpu: &Gpu, file: &BlendFile) {
-        let mut wanted: Vec<u32> =
+    fn load_textures(&mut self, gpu: &Gpu, scene: &DisplayScene) {
+        let materials: HashSet<u32> =
             self.objects.iter().flat_map(|o| o.material_blocks.iter().flatten().copied()).collect();
-        wanted.sort_unstable();
-        wanted.dedup();
-        wanted.retain(|m| !self.textures.contains_key(m));
-        let images: Vec<(u32, MaterialImage)> =
-            wanted.par_iter().filter_map(|m| Some((*m, MaterialImage::read(file, *m)?))).collect();
-        if images.is_empty() {
-            return;
-        }
-        let mut uploaded: HashMap<u64, MaterialTexture> = HashMap::new();
-        for (material, image) in images {
-            let mut t = uploaded.entry(image.key()).or_insert_with(|| image.upload(&gpu.device, &gpu.queue)).clone();
-            t.sampler = image.sampler;
-            self.textures.insert(material, t);
-        }
+        let wanted: Vec<_> = materials
+            .into_iter()
+            .filter_map(|m| {
+                let (image, sampler) = active_image(scene, &scene.evaluated_ids.of_block(m)?.data)?;
+                Some((m, image, sampler, scene.evaluated_id(image)?))
+            })
+            .collect();
+        self.images.retain(|at, (image, _)| wanted.iter().any(|(_, i, _, now)| i == at && *now == image));
+        let missing: HashMap<_, _> =
+            wanted.iter().filter(|(_, i, ..)| !self.images.contains_key(i)).map(|(_, i, _, now)| (*i, *now)).collect();
+        let read: Vec<_> =
+            missing.into_par_iter().filter_map(|(i, id)| Some((i, id, MaterialImage::read(&id.data)?))).collect();
+        self.images.extend(read.into_iter().map(|(i, id, m)| (i, (id.clone(), m.upload(&gpu.device, &gpu.queue)))));
+        self.textures = wanted
+            .iter()
+            .filter_map(|(m, i, sampler, _)| {
+                Some((*m, MaterialTexture { sampler: *sampler, ..self.images.get(i)?.1.clone() }))
+            })
+            .collect();
         self.update = next_update();
     }
 
@@ -434,6 +494,8 @@ pub struct FrameSettings {
     pub is_persp: bool,
     pub clip_end: f32,
     pub shading: Shading,
+    /// All of a running view's shading; `None` takes what `shading` leaves out from the file's view.
+    pub view_shading: Option<ViewShading>,
     /// Grid and selection outline (the viewport); off for a render through the camera, which is
     /// drawn with the scene's display settings and all its samples.
     pub overlays: bool,
@@ -571,7 +633,10 @@ impl Renderer {
             viewmat: frame.viewmat,
             winmat: frame.winmat,
             size: (w.max(1), h.max(1)),
-            view_shading: (!is_render).then(|| merged_shading(&scene.view_shading, &frame.shading)),
+            view_shading: (!is_render).then(|| match &frame.view_shading {
+                Some(s) => ViewShading { shading_type: s.shading_type.min(draw_type::SOLID), ..s.clone() },
+                None => merged_shading(&scene.view_shading, &frame.shading),
+            }),
             display: scene.display.clone(),
             world_color: if is_render { frame.background } else { scene.world_color },
             film_transparent: false,

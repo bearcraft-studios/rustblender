@@ -10,6 +10,7 @@
 // `AttributeStorage` and `CustomData` here.
 
 use blenkernel::attribute_storage::{self as storage, AttrData, AttrValues};
+use blenkernel::bmain::IdData;
 use blenkernel::scene::EvaluatedAttributes;
 use blenloader::{BlockRef, StructRef};
 
@@ -125,6 +126,29 @@ pub fn attribute_values<'a>(
     }
     let layer = blenkernel::customdata::find_layer(owner, member, kind, Some(name))?;
     Some(AttributeValues { single: false, data: layer.block.data() })
+}
+
+/// As [`attribute_values`], of an ID as it is evaluated.
+#[must_use]
+pub fn evaluated_attribute<'a>(
+    data: &'a IdData,
+    storage: &dna::AttributeStorage,
+    legacy: &dna::CustomData,
+    (name, domain, kind): (&str, i64, i64),
+) -> Option<AttributeValues<'a>> {
+    let attributes = data.structs::<dna::Attribute>(storage.dna_attributes, storage.dna_attributes_num);
+    if let Some(a) = attributes.iter().find(|a| data.string(a.name) == name) {
+        let (at, single) = if a.storage_type == 0 {
+            let array = data.one::<dna::AttributeArray>(a.data)?;
+            (array.data, array.is_single != 0)
+        } else {
+            (data.one::<dna::AttributeSingle>(a.data)?.data, true)
+        };
+        return (i64::from(a.domain) == domain).then_some(AttributeValues { single, data: data.bytes_at(at)? });
+    }
+    let layers = data.structs::<dna::CustomDataLayer>(legacy.layers, legacy.totlayer);
+    let layer = layers.iter().find(|l| i64::from(l.r#type) == kind && dna::str_of(&l.name) == name)?;
+    Some(AttributeValues { single: false, data: data.bytes_at(layer.data)? })
 }
 
 /// Finds an attribute in `attribute_storage`: domain, type, whether it is a single value, values.

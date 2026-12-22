@@ -27,11 +27,11 @@ const LAYER_COLLECTION_EXCLUDE: i64 = 1 << 4;
 const LAYER_COLLECTION_HIDE: i64 = 1 << 7;
 const COLLECTION_HIDE_VIEWPORT: i64 = 1 << 0;
 
-/// An ID as the depsgraph evaluated it, with its block in the file. Two are equal while neither was
+/// An ID as the depsgraph evaluated it, with its block in the file (none for a node tree within another ID). Two are equal while neither was
 /// evaluated again.
 #[derive(Clone)]
 pub struct EvaluatedId {
-    pub block: u32,
+    pub block: Option<u32>,
     pub data: IdData,
 }
 
@@ -44,6 +44,31 @@ impl PartialEq for EvaluatedId {
 impl std::fmt::Debug for EvaluatedId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EvaluatedId").field("block", &self.block).finish_non_exhaustive()
+    }
+}
+
+/// Evaluated IDs by the addresses of their originals, which pointers in evaluated data still are.
+#[derive(Debug, Clone, Default)]
+pub struct EvaluatedIds {
+    ids: FxHashMap<Ptr, EvaluatedId>,
+    /// The original of each block of the file.
+    of_block: FxHashMap<u32, Ptr>,
+}
+
+impl EvaluatedIds {
+    pub fn insert(&mut self, original: Ptr, id: EvaluatedId) {
+        self.of_block.extend(id.block.map(|b| (b, original)));
+        self.ids.insert(original, id);
+    }
+
+    #[must_use]
+    pub fn get(&self, original: Ptr) -> Option<&EvaluatedId> {
+        self.ids.get(&original)
+    }
+
+    #[must_use]
+    pub fn of_block(&self, block: u32) -> Option<&EvaluatedId> {
+        self.get(*self.of_block.get(&block)?)
     }
 }
 
@@ -118,7 +143,7 @@ pub const EVALUATED_MESH_KEYS: u32 = 1 << 31;
 #[derive(Debug, Clone, Default)]
 pub struct DisplayScene {
     pub scene: Option<u32>,
-    pub objects: Vec<DisplayObject>,
+    pub objects: Arc<Vec<DisplayObject>>,
     /// Scene camera: world matrix and camera data block.
     pub camera: Option<(Float4x4, Option<u32>)>,
     /// The world's colour (linear), the render background. Without a world a render is transparent black.
@@ -133,9 +158,8 @@ pub struct DisplayScene {
     /// World matrices as the depsgraph evaluated them, by object block; they come before the
     /// file's own in [`Self::object_world`].
     pub evaluated_worlds: FxHashMap<u32, Float4x4>,
-    /// The IDs the depsgraph evaluated, by the address of the original: pointers in evaluated data are
-    /// still those of the originals.
-    pub evaluated_ids: FxHashMap<Ptr, EvaluatedId>,
+    /// The IDs the depsgraph evaluated.
+    pub evaluated_ids: EvaluatedIds,
 }
 
 impl DisplayScene {
@@ -163,13 +187,13 @@ impl DisplayScene {
     /// The evaluated ID an evaluated one points to.
     #[must_use]
     pub fn evaluated_id(&self, original: Ptr) -> Option<&EvaluatedId> {
-        self.evaluated_ids.get(&original)
+        self.evaluated_ids.get(original)
     }
 
     /// The evaluated scene.
     #[must_use]
     pub fn scene_eval(&self) -> Option<&dna::Scene> {
-        self.evaluated_ids.values().find(|e| Some(e.block) == self.scene && e.data.code == *b"SC")?.data.own()
+        self.evaluated_ids.of_block(self.scene?)?.data.own()
     }
 
     /// The evaluated data of the scene's camera.
@@ -187,13 +211,12 @@ impl DisplayScene {
         for (_, id) in main.all_ids() {
             let of_code = || file.ids(id.data.code).map(|b| (b.id_name(), b.index)).collect();
             let names = blocks.entry(id.data.code).or_insert_with(of_code);
-            if let Some(block) = id.name.get(2..).and_then(|n| names.get(n)) {
-                self.evaluated_ids.insert(id.data.addr, EvaluatedId { block: *block, data: id.data.clone() });
-            }
+            // Node trees within other IDs all have the same name.
+            let block = id.name.get(2..).filter(|_| id.owner.is_none()).and_then(|n| names.get(n)).copied();
+            self.evaluated_ids.insert(id.data.addr, EvaluatedId { block, data: id.data.clone() });
         }
-        let of_block: FxHashMap<u32, &EvaluatedId> = self.evaluated_ids.values().map(|e| (e.block, e)).collect();
-        for o in &mut self.objects {
-            let of = |b: u32| of_block.get(&b).map(|e| (*e).clone());
+        for o in Arc::make_mut(&mut self.objects) {
+            let of = |b: u32| self.evaluated_ids.of_block(b).cloned();
             (o.ob, o.ob_data) = (of(o.object), o.data.and_then(of));
         }
         self
@@ -266,7 +289,7 @@ impl DisplayScene {
         Self {
             scene: Some(scene_block.index),
             shown_objects: objects.iter().map(|o| o.object).collect(),
-            objects,
+            objects: Arc::new(objects),
             camera,
             world_color: world_color(&scene),
             all_objects,

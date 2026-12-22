@@ -106,6 +106,7 @@ fn main() -> Result<(), String> {
         let draw = |renderer: &mut Renderer, gpu_scene: &GpuScene, turned: u32| -> Result<(f64, f64), String> {
             let spin = axis_angle_to_mat3([0.0, 0.0, 1.0], (0.5 * turned as f32).to_radians()).to_4x4();
             let frame = FrameSettings {
+                view_shading: None,
                 viewmat: view.viewmat.mul(&spin),
                 winmat: view.winmat(w, h),
                 is_persp: !view.params.is_ortho,

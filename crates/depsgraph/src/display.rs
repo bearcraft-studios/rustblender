@@ -24,6 +24,7 @@
 //! attribute; the bone overlay in edit mode with the graph; the evaluated edit mesh's materials of a mesh in
 //! edit mode (`get_evaluated_object_data_with_materials`); Grease Pencil's materials.
 
+use crate::builder::eval_copy_is_needed;
 use crate::builder::lookup::data_materials;
 use crate::depsgraph::{Depsgraph, EvalMode};
 use crate::mesh_data_update::{EvaluatedMesh, gpu_subdiv_written, mesh_data_of};
@@ -202,11 +203,14 @@ fn display_scene(
 ) {
     // Every evaluated ID by its original, and every object's evaluated place, for cameras and what they focus on.
     for (id_node, node) in (0u32..).zip(&graph.id_nodes) {
-        let (Some(block), Some(e)) = (blocks.of(node.id), graph.eval(id_node)) else { continue };
-        if node.code == *b"OB" {
+        let (block, Some(e)) = (blocks.of(node.id), graph.eval(id_node)) else { continue };
+        if let Some(block) = block.filter(|_| node.code == *b"OB") {
             out.evaluated_worlds.insert(block, e.object.object_to_world);
         }
-        out.evaluated_ids.insert(e.data.addr, EvaluatedId { block, data: e.data.clone() });
+        // Of images and the like there is no copy: the original is what is shown.
+        let original = main.id(node.id).filter(|_| !eval_copy_is_needed(node.code));
+        let data = original.map_or(&e.data, |id| &id.data).clone();
+        out.evaluated_ids.insert(data.addr, EvaluatedId { block, data });
     }
     let world = out.scene_eval().and_then(|s| out.evaluated_id(s.world));
     out.world_color = world.and_then(|w| w.data.own::<dna::World>()).map(|w| [w.horr, w.horg, w.horb]);
@@ -215,15 +219,17 @@ fn display_scene(
     let material_ids: FxHashMap<u32, IdRef> =
         main.ids(*b"MA").iter().filter_map(|id| Some((blocks.of(*id)?, *id))).collect();
     let mut materials = FxHashMap::default();
+    let mut objects = Vec::new();
     for shown in graph.object_iter(main, ObjectIterSettings::RENDER_ENGINE) {
         if let Some(block) = blocks.of(shown.ob)
             && let Some(o) =
                 display_object(graph, main, blocks, &material_ids, &shown, block, active, out, meshes, &mut materials)
         {
             out.shown_objects.insert(block);
-            out.objects.push(o);
+            objects.push(o);
         }
     }
+    out.objects = Arc::new(objects);
     let camera = main.own::<dna::Scene>(graph.scene).and_then(|s| main.find(s.camera));
     out.camera = camera.and_then(|c| {
         let block = blocks.of(c)?;
@@ -248,8 +254,7 @@ fn display_object(
         return None;
     }
     let ob = main.own::<dna::Object>(shown.ob)?;
-    let original = out.all_objects.get(&block)?;
-    let name = original.name.clone();
+    let name = main.id(shown.ob)?.name.get(2..)?.to_owned();
     let eval = graph.eval(shown.id_node)?;
     let data_eval = eval.object.data_eval.as_ref();
     let slots = evaluated_material_blocks(graph, main, blocks, shown, &eval.data, data_eval);

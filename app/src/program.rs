@@ -33,6 +33,7 @@ use blenloader::BlendFile;
 use bpy::layout::replay;
 use bpy::{PanelSteps, PanelsOf, Scripts, Shared};
 use depsgraph::display::EvaluatedScene;
+use draw::engines::workbench::ViewShading;
 use draw::{Gpu, GpuScene, Renderer};
 use editors::context::Context as Place;
 use editors::interface::button::{Block, ButtonType, flag};
@@ -1101,7 +1102,12 @@ impl Painter {
             return false;
         };
         let view = region_view(&p.file, &p.display, v3d, rv3d);
-        let settings = frame_settings(&view, &p.display, false, at.width, at.height);
+        let mut settings = frame_settings(&view, &p.display, false, at.width, at.height);
+        let shading = ViewShading::of(&v3d.shading);
+        if let Err(e) = self.scene.ensure_view(&self.gpu, &p.file, &p.display, &shading) {
+            log::warn!("{e}");
+        }
+        settings.view_shading = Some(shading);
         let (picture, _) = self.window.picture(target(&self.gpu), at.key, at.width, at.height);
         // Each view keeps its own samples.
         let key = {

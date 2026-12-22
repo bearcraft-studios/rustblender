@@ -56,6 +56,7 @@ pub fn frame_settings(view: &ViewSetup, scene: &DisplayScene, camera: bool, w: u
         is_persp: !view.params.is_ortho,
         clip_end: view.params.clip_end,
         shading: view.shading.clone(),
+        view_shading: None,
         overlays: !camera,
         background: if camera { scene.world_color } else { Some(FrameSettings::theme_background()) },
     }

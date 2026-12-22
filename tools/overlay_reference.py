@@ -227,7 +227,68 @@ def scene_edited():
     link("lattice", lt, (3.4, -2.0, 0.6), (0.1, 0.2, 0.5))
     view = {**EXTRAS, "shading.color_type": "OBJECT"}
     through = {**view, "view": "CAMERA"}
-    return {"before": view, "before_through": through, "after": {"EDITS": True, **view}, "after_through": through}
+    return {"before": view, "before_through": through, "after": {"EDITS": "overlay_edits.py", **view}, "after_through": through}
+
+
+def scene_drawn():
+    """Images, a point cloud, curves and the scene's display settings before and after drawn_edits.py."""
+    def picture(name, width, height, color):
+        image = bpy.data.images.new(name, width, height, alpha=True)
+        x, y = np.meshgrid(np.arange(width) / width, np.arange(height) / height)
+        image.pixels.foreach_set(np.stack(color(x, y), -1).astype(np.float32).ravel())
+        image.pack()
+        return image
+
+    checked = lambda x, y: ((x * 4).astype(int) + (y * 4).astype(int)) % 2
+    one = np.ones_like
+    ramp = picture("ramp", 32, 32, lambda x, y: (x, y, 0.4 * one(x), one(x)))
+    picture("checks", 16, 16, lambda x, y: (checked(x, y), 0.3 * one(x), 1 - x, one(x)))
+    clear = picture("see through", 16, 16, lambda x, y: (0.9 * one(x), 0.6 * one(x), y, 1.0 * checked(x, y)))
+    for i, (name, image) in enumerate((("swapped", ramp), ("sampled", ramp), ("clear", clear))):
+        data = bpy.data.meshes.new(name)
+        data.from_pydata([(-0.7, 0, 0), (0.7, 0, 0), (0.7, 0, 1.4), (-0.7, 0, 1.4)], [], [(0, 1, 2, 3)])
+        data.uv_layers.new(name="UVMap").data.foreach_set("uv", [-0.3, -0.3, 1.4, -0.3, 1.4, 1.4, -0.3, 1.4])
+        material = bpy.data.materials.new(name)
+        material.use_nodes = True
+        node = material.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        material.node_tree.nodes.active = node
+        data.materials.append(material)
+        link(name, data, (-2.8 + i * 1.7, 1.6, 0.1), (0, 0, 0.3))
+    link("floor", mesh("cube", "floor", 3.0), (0, -0.6, -1.5), (0, 0, 0.1), (2.4, 2.0, 1.0))
+    link("cube", mesh("cube", "cube", 0.8), (2.6, 1.0, 0.4), (0, 0, 0.5))
+    e = link("picture", None, (-2.8, -1.4, 0.7), (1.2, 0, 0.4))
+    e.empty_display_type, e.empty_display_size, e.data = "IMAGE", 1.5, ramp
+
+    rng = np.random.default_rng(7)
+    points = bpy.data.pointclouds.new("points")
+    points.resize(40)
+    points.attributes["position"].data.foreach_set("vector", (rng.random(120) * 1.6).astype(np.float32))
+    radius = points.attributes.get("radius") or points.attributes.new("radius", "FLOAT", "POINT")
+    radius.data.foreach_set("value", (0.05 + rng.random(40) * 0.08).astype(np.float32))
+    link("points", points, (-1.6, -2.2, 0.1))
+    curves = bpy.data.hair_curves.new("curves")
+    curves.add_curves([6] * 12)
+    at = np.array([(c % 4 * 0.4 + 0.05 * i * i, c // 4 * 0.4, 0.3 * i) for c in range(12) for i in range(6)], np.float32)
+    curves.attributes["position"].data.foreach_set("vector", at.ravel())
+    radius = curves.attributes.get("radius") or curves.attributes.new("radius", "FLOAT", "POINT")
+    radius.data.foreach_set("value", np.full(72, 0.03, np.float32))
+    link("curves", curves, (0.9, -1.8, 0.0))
+
+    cam = bpy.data.cameras.new("camera")
+    link("camera", cam, (0.4, -9.0, 4.0), (1.2, 0, 0.0))
+    cam.show_background_images = True
+    background = cam.background_images.new()
+    background.image, background.alpha, background.scale = bpy.data.images["checks"], 0.5, 0.6
+    background.display_depth = "FRONT"
+    scene = bpy.context.scene
+    scene.camera = bpy.data.objects["camera"]
+    scene.render.hair_type = "STRIP"
+    view = {
+        **EXTRAS, "shading.color_type": "TEXTURE", "shading.show_shadows": True, "shading.show_cavity": True,
+        "shading.cavity_type": "WORLD"}
+    through = {**view, "view": "CAMERA"}
+    return {"before": view, "before_through": through, "after": {"EDITS": "drawn_edits.py", **view}, "after_through": through}
 
 
 def scene_edit():
@@ -465,7 +526,7 @@ def set_rig(mode, kind, *shown):
 SCENES = {
     "grid": scene_grid, "objects": scene_objects, "empties": scene_empties, "lights": scene_lights,
     "backgrounds": scene_backgrounds, "lattice": scene_lattice, "pointcloud": scene_pointcloud,
-    "weights": scene_weights, "cameras": scene_cameras, "edited": scene_edited, "edit": scene_edit, "bones": scene_bones,
+    "weights": scene_weights, "cameras": scene_cameras, "edited": scene_edited, "drawn": scene_drawn, "edit": scene_edit, "bones": scene_bones,
 }
 
 
@@ -568,8 +629,8 @@ def main():
                 elif k == "SELECT":
                     select(v)
                 elif k == "EDITS":
-                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "overlay_edits.py")) as f:
-                        exec(compile(f.read(), "overlay_edits.py", "exec"), {})
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), v)) as f:
+                        exec(compile(f.read(), v, "exec"), {})
                     layer.update()
                 elif k == "RIG":
                     set_rig(*v)

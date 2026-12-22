@@ -140,7 +140,7 @@ impl ObjectRef {
             bounds: None,
             materials,
             material_blocks,
-            overlay: OverlayObject::read(file, scene, o),
+            overlay: OverlayObject::read(scene, o),
         }
     }
 
