@@ -19,6 +19,7 @@ use editors::interface::layout::{LayoutAlign, LayoutId};
 use editors::interface::property::WHOLE;
 use editors::interface::style::Align;
 use editors::interface::templates;
+use editors::interface::tree_view;
 use python::Res;
 use python::{Interp, Kwargs, Object, Value, object};
 use rna::{PointerRna, PropRef, PropertyKind};
@@ -121,7 +122,7 @@ struct Properties {
     step: usize,
 }
 
-const SETTINGS: [(&str, Value); 12] = [
+const SETTINGS: [(&str, Value); 13] = [
     ("active", Value::Bool(true)),
     ("active_default", Value::Bool(false)),
     ("activate_init", Value::Bool(false)),
@@ -134,6 +135,8 @@ const SETTINGS: [(&str, Value); 12] = [
     ("use_property_split", Value::Bool(false)),
     ("use_property_decorate", Value::Bool(true)),
     ("direction", Value::None),
+    // `Layout::PROPERTY_SPLIT_FACTOR`, which scripts only read.
+    ("property_split_factor", Value::Float(0.4000000059604645)),
 ];
 
 /// Those that layouts inside take over.
@@ -357,6 +360,18 @@ impl Layout {
                     if let Some(idname) = step.text(word).map(str::to_owned) {
                         let off = !s.operator_applies(py, &idname)?;
                         step.args.push((format!("{word} off"), Arg::Bool(off)));
+                    }
+                }
+                self.push(step);
+                Ok(Value::None)
+            }
+            "template_shape_key_tree" => {
+                // `context_active_object`: the one the editor shows, or the active one.
+                for name in ["object", "active_object"] {
+                    let ob = py.attribute(&s.context_value(), &name.into())?;
+                    if let Some(p) = pointer_of(&ob).filter(|p| !p.is_null()) {
+                        step.args.push(("object".into(), Arg::Data(p.clone())));
+                        break;
                     }
                 }
                 self.push(step);
@@ -860,6 +875,12 @@ fn one(i: &mut Items<'_, '_>, at: LayoutId, s: &Step) -> Vec<LayoutId> {
         "template_reports_banner" | "template_running_jobs" => {}
         "template_input_status" => {
             i.b.row(at, true);
+        }
+        "template_shape_key_tree" => {
+            let object = s.data("object");
+            if !object.is_null() {
+                tree_view::shape_keys(i, at, &object);
+            }
         }
         "template_status_info" => templates::status_info(i, at, VERSION, false),
         "template_ID_tabs" => {

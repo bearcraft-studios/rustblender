@@ -8,7 +8,7 @@
 //! `tests/data/buttons.json` is made by `tools/draw_ui.py OUT --buttons` with Blender 5.3.1.
 //! `BC_BUTTONS=file.json` compares another, and prints all buttons that differ.
 
-#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use blenfont::Fonts;
 use bpy::layout::replay;
@@ -55,6 +55,15 @@ fn theirs(b: &Value) -> Row {
     let int = |i: usize| b[i].as_i64().unwrap();
     let icon = if int(2) > 1100 { 9999 } else { int(2) };
     (int(0), b[1].as_str().unwrap().to_owned(), icon, int(3) & state, [at(5), at(6), at(7), at(8)])
+}
+
+/// Blender's buttons were read after they were drawn, which cuts a number that is too long for its field; ours
+/// are cut in `widgets::clip_number`, which isn't run here.
+fn is_same(ours: &Row, theirs: &Row) -> bool {
+    const NUM: i64 = 7;
+    let is_cut = theirs.0 == NUM && !theirs.1.is_empty() && ours.1.starts_with(&theirs.1);
+    let state = |r: &Row| (r.0, r.2, r.3, r.4);
+    ours == theirs || (is_cut && state(ours) == state(theirs))
 }
 
 /// Blocks with their names and buttons, and what went wrong with how often.
@@ -133,7 +142,24 @@ fn every_script_loads_by_itself() {
 
 #[test]
 fn headers_are_blenders() {
-    let file = blenloader::BlendFile::open(root("assets/startup.blend")).unwrap();
+    let local = std::env::var("BC_BUTTONS").ok();
+    let path = local.map_or_else(|| root("crates/bpy/tests/data/buttons.json"), Into::into);
+    compare("assets/startup.blend", &path, |_| true);
+}
+
+/// The tree of shape keys: fewer than it has rows, and more. tools/make_shape_key_files.py made the files, and
+/// shape_keys_*.json has the Properties editor's blocks of `draw_ui.py --buttons`.
+#[test]
+fn shape_keys_are_blenders() {
+    for name in ["few", "many"] {
+        let json = root(&format!("crates/bpy/tests/data/shape_keys_{name}.json"));
+        compare(&format!("tests/data/v503_shape_keys_{name}.blend"), &json, |block| block == "DATA_PT_shape_keys");
+    }
+}
+
+/// The buttons in the regions of a file against `path`'s, of the blocks that are wanted.
+fn compare(file: &str, path: &Path, is_wanted: fn(&str) -> bool) {
+    let file = blenloader::BlendFile::open(root(file)).unwrap();
     let (blocks, _) = blenloader::upgrade::upgraded_blocks(&file).unwrap();
     let user = userdef::factory();
     let mut read = FileData::new(&blocks);
@@ -146,8 +172,6 @@ fn headers_are_blenders() {
     scripts.load_interface().unwrap_or_else(|e| panic!("{e}"));
     println!("{} classes registered in {:?}", scripts.s.all("Panel").len(), start.elapsed());
 
-    let local = std::env::var("BC_BUTTONS").ok();
-    let path = local.clone().map_or_else(|| root("crates/bpy/tests/data/buttons.json"), Into::into);
     let reference: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
 
     let (theme, style, fonts) = (theme_default(), style_default(), Fonts::bundled());
@@ -226,13 +250,13 @@ fn headers_are_blenders() {
         if names != wanted_names {
             println!("   blocks {names:?}\n  for {wanted_names:?}");
         }
-        for block in wanted {
+        for block in wanted.iter().filter(|b| is_wanted(b[0].as_str().unwrap())) {
             let want: Vec<_> = block[1].as_array().unwrap().iter().map(theirs).collect();
             let none = Vec::new();
             let ours = blocks.iter().find(|b| Some(b.0.as_str()) == block[0].as_str()).map_or(&none, |b| &b.1);
             compared += want.len().max(ours.len());
             for n in 0..want.len().max(ours.len()) {
-                if ours.get(n) == want.get(n) {
+                if ours.get(n).zip(want.get(n)).is_some_and(|(a, b)| is_same(a, b)) {
                     same += 1;
                 } else {
                     println!("   {n}: {:?}\n  for {:?}", ours.get(n), want.get(n));
@@ -241,5 +265,6 @@ fn headers_are_blenders() {
         }
     }
     println!("{same} of {compared} buttons are the same");
+    assert!(compared > 0);
     assert_eq!(same, compared);
 }

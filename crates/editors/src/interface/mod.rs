@@ -22,6 +22,7 @@ pub mod style;
 pub mod templates;
 pub mod theme;
 pub mod theme_default;
+pub mod tree_view;
 pub mod units;
 mod units_table;
 pub mod view2d;
