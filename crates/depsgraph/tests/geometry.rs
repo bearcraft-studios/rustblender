@@ -184,6 +184,71 @@ fn a_surface_deform_bind_goes_to_the_original() {
     assert_eq!(evaluate(&mut main, 7.0, true), (0, vec![]), "it is bound again");
 }
 
+/// What the Mesh Deform modifier of an object has in the original object: whole numbers, then the others.
+fn stored_cage(main: &Main, object: &str) -> (Ptr, Vec<i32>, Vec<f32>) {
+    let ob = &main.id(main.find_name(object).unwrap()).unwrap().data;
+    let (at, _) = ob.list::<dna::ModifierData>(ob.own::<dna::Object>().unwrap().modifiers).nth(1).unwrap();
+    let md = ob.one::<dna::MeshDeformModifierData>(at).unwrap();
+    let mut whole = vec![md.verts_num, md.cage_verts_num, md.influences_num, md.dyngridsize];
+    let mut numbers = md.bindmat.as_flattened().to_vec();
+    numbers.extend(md.dyncellmin);
+    numbers.push(md.dyncellwidth);
+    numbers.extend(ob.array::<f32>(md.bindcagecos, 3 * md.cage_verts_num));
+    whole.extend(ob.array::<i32>(md.bindoffsets, md.verts_num + 1));
+    whole.extend(ob.array::<i32>(md.dynverts, md.verts_num));
+    for cell in ob.structs::<dna::MDefCell>(md.dyngrid, md.dyngridsize.pow(3)) {
+        whole.extend([cell.offset, cell.influences_num]);
+    }
+    for all in [md.bindinfluences, md.dyninfluences] {
+        for inf in ob.structs::<dna::MDefInfluence>(all, md.influences_num) {
+            whole.push(inf.vertex);
+            numbers.push(inf.weight);
+        }
+    }
+    (at, whole, numbers)
+}
+
+/// Without what the file has bound, and asked to bind at its first frame, a Mesh Deform modifier gets what Blender's
+/// operator left there, in the original object and once. Only the active graph does it.
+#[test]
+fn a_mesh_deform_bind_goes_to_the_original() {
+    for object in ["OBBoundCage", "OBBoundCageGrid"] {
+        let mut main = open();
+        let scene = main.curscene.unwrap();
+        let id = main.find_name(object).unwrap();
+        let (at, whole, numbers) = stored_cage(&main, object);
+        assert!(numbers.len() > 200, "the file has a bind");
+        main.edit(id, |data| {
+            data.modify::<dna::MeshDeformModifierData>(at, |md| {
+                (md.bindcagecos, md.bindinfluences, md.bindoffsets) = (Ptr::NULL, Ptr::NULL, Ptr::NULL);
+                (md.dyngrid, md.dyninfluences, md.dynverts) = (Ptr::NULL, Ptr::NULL, Ptr::NULL);
+                (md.verts_num, md.cage_verts_num, md.influences_num) = (0, 0, 0);
+                md.bindfunc = Ptr(1);
+            })
+        });
+        let evaluate = |main: &mut Main, frame: f32, is_active: bool| {
+            main.scene_frame_set(scene, frame);
+            let mut graph = graph_of(main);
+            graph.is_active = is_active;
+            graph.update_for_newframe(main);
+            let e = graph.evaluated(id).unwrap();
+            let mesh = EvaluatedMesh::of(e.object.data_eval.as_ref()).unwrap();
+            (mesh.bound.len(), mesh.errors.iter().map(|e| e.1.to_string()).collect::<Vec<_>>())
+        };
+        let error = "Attempt to bind from inactive dependency graph".to_owned();
+        assert_eq!(evaluate(&mut main, 1.0, false), (0, vec![error]));
+        assert_eq!(stored_cage(&main, object).1[..4], [0, 0, 0, whole[3]]);
+        assert_eq!(evaluate(&mut main, 1.0, true), (1, vec![]));
+        let (_, new_whole, new_numbers) = stored_cage(&main, object);
+        assert_eq!(new_whole, whole, "{object}");
+        assert_eq!(new_numbers.len(), numbers.len());
+        for (a, b) in new_numbers.iter().zip(&numbers) {
+            assert!((a - b).abs() < 1e-5 * b.abs().max(1.0), "{a} instead of {b}");
+        }
+        assert_eq!(evaluate(&mut main, 7.0, true), (0, vec![]), "it is bound again");
+    }
+}
+
 fn assert_near(ours: &[[f32; 3]], theirs: &[[f32; 3]]) {
     assert_eq!(ours.len(), theirs.len());
     for (a, b) in ours.as_flattened().iter().zip(theirs.as_flattened()) {

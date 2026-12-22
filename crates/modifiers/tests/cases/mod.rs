@@ -24,6 +24,7 @@ use blenkernel::attribute_storage::AttrDomain;
 use blenlib::math_matrix::Float4x4;
 use bmesh::MeshData;
 use common::{Diff, Report, compare_mesh, fixture, floats, groups, ints, load_mesh};
+use modifiers::mod_meshdeform::{MeshDeformBind, MeshDeformBound};
 use modifiers::mod_surfacedeform::{SDefVert, SurfaceBound};
 use modifiers::modifier::{Bound, ModifierCaches};
 use modifiers::{Modifier, ModifierEvalContext, Object, PosedArmature, mesh_calc_modifiers};
@@ -150,7 +151,45 @@ fn reorder_like(ours: &MeshData, theirs: &Value) -> Option<MeshData> {
     Some(out)
 }
 
-/// Binds the Surface Deform modifiers of a case as the operator does it, and compares what each vertex is bound to
+/// What modifiers of a case are bound to, by the number the settings have for it.
+#[derive(Default)]
+struct Binds {
+    surface: HashMap<dna::Ptr, Arc<[SDefVert]>>,
+    mesh: HashMap<dna::Ptr, Arc<MeshDeformBind>>,
+}
+
+/// Compares what a Mesh Deform modifier was bound to with Blender's, of long arrays the numbers the reference has.
+fn mesh_deform_bind(d: &mut Diff, bound: &MeshDeformBound, theirs: &Value) {
+    fn sampled<T: Copy>(items: impl Iterator<Item = T>) -> Vec<T> {
+        let items: Vec<T> = items.collect();
+        items.iter().step_by((items.len() / 1000).max(1)).copied().collect()
+    }
+    let bind = &*bound.bind;
+    let mut mat = bound.bindmat.as_flattened().to_vec();
+    if let Some(grid) = bound.grid {
+        mat.extend([grid.cellmin.as_slice(), &[grid.cellwidth]].concat());
+    }
+    d.floats("bind matrix", &mat, &floats(&theirs["mat"]));
+    d.floats("bound cage", bind.cagecos.as_flattened(), &floats(&theirs["cagecos"]));
+    let influences = if bound.grid.is_some() { &bind.dyninfluences } else { &bind.influences };
+    let size = bound.grid.map_or(0, |grid| grid.size);
+    let counts = [bound.verts_num as i32, bind.cagecos.len() as i32, influences.len() as i32, size];
+    d.equal("bind counts", &counts, &ints(&theirs["counts"]));
+    let vertices = sampled(influences.iter().map(|i| i.vertex));
+    let whole = if bound.grid.is_some() {
+        let cells = bind.dyngrid.iter();
+        let inside = sampled(bind.dynverts.iter().copied());
+        vec![sampled(cells.clone().map(|c| c.offset)), sampled(cells.map(|c| c.influences_num)), inside, vertices]
+    } else {
+        vec![sampled(bind.offsets.iter().copied()), vertices]
+    };
+    for (n, whole) in whole.iter().enumerate() {
+        d.equal(&format!("bind array {n}"), whole, &ints(&theirs["ints"][n]));
+    }
+    d.floats("bind weights", &sampled(influences.iter().map(|i| i.weight)), &floats(&theirs["weights"]));
+}
+
+/// Binds the Surface Deform and Mesh Deform modifiers of a case as the operator does it, and compares what each vertex is bound to
 /// with Blender's, or why it failed. The binds by the number the settings have for them: ours, which then deform the mesh.
 /// And what the modifiers keep: one that couldn't be bound says so once, until its settings are copied again.
 fn surface_binds(
@@ -159,17 +198,20 @@ fn surface_binds(
     mesh: &MeshData,
     object: &Object,
     objects: &HashMap<dna::Ptr, Object>,
-) -> (HashMap<dna::Ptr, Arc<[SDefVert]>>, ModifierCaches) {
-    let mut binds = HashMap::new();
+) -> (Binds, ModifierCaches) {
+    let mut binds = Binds::default();
     let mut caches = ModifierCaches::default();
     for surface in case["surfaces"].as_array().into_iter().flatten() {
         let of = |md: &Value| Modifier::from_bytes(md[0].as_i64().unwrap() as i32, &bytes(&md[1])).unwrap();
         let mut stack: Vec<Modifier> = surface["md"].as_array().unwrap().iter().map(of).collect();
-        if let Some(Modifier::SurfaceDeform(md)) = stack.last_mut().filter(|_| case["target"].is_object()) {
-            md.flags |= modifiers::dna_modifier_types::MOD_SDEF_BIND;
+        match stack.last_mut().filter(|_| case["target"].is_object()) {
+            Some(Modifier::SurfaceDeform(md)) => md.flags |= modifiers::dna_modifier_types::MOD_SDEF_BIND,
+            Some(Modifier::MeshDeform(md)) => md.bindfunc = dna::Ptr(1),
+            _ => {}
         }
         let mut ctx = ModifierEvalContext::new(object, objects);
-        ctx.surface_binds.clone_from(&binds);
+        ctx.surface_binds.clone_from(&binds.surface);
+        ctx.mesh_binds.clone_from(&binds.mesh);
         let (_, errors) = mesh_calc_modifiers(&stack, &ctx, mesh.clone());
         d.checks += 1;
         let error = errors.last().and_then(Option::as_deref);
@@ -177,11 +219,22 @@ fn surface_binds(
             d.wrong.push(format!("error {error:?} at the bind instead of {}", surface["error"]));
         }
         caches = ctx.caches.take();
+        let theirs = &surface["bind"];
+        let number = dna::Ptr(surface["number"].as_u64().unwrap());
         let bound = match ctx.take_bound().pop() {
             Some((_, Bound::Surface(bound))) => bound,
+            Some((_, Bound::Cage(bound))) => {
+                d.checks += 1;
+                if theirs.is_null() {
+                    d.wrong.push("bound, Blender not".into());
+                } else {
+                    mesh_deform_bind(d, &bound, theirs);
+                }
+                binds.mesh.insert(number, bound.bind);
+                continue;
+            }
             _ => SurfaceBound::default(),
         };
-        let theirs = &surface["bind"];
         d.checks += 1;
         if theirs.is_null() != bound.verts.is_none() {
             d.wrong.push(format!("bound {}, Blender {}", bound.verts.is_some(), !theirs.is_null()));
@@ -215,7 +268,7 @@ fn surface_binds(
         }
         d.equal("bind places", &whole, &their_whole);
         d.floats("bind weights", &numbers, &their_numbers);
-        binds.insert(dna::Ptr(surface["number"].as_u64().unwrap()), verts);
+        binds.surface.insert(number, verts);
     }
     (binds, caches)
 }
@@ -235,7 +288,7 @@ fn run(
     let mut d = Diff::default();
     let (binds, caches) = surface_binds(&mut d, case, mesh, object, objects.0);
     let mut ctx = ModifierEvalContext::new(object, objects.1);
-    ctx.surface_binds = binds;
+    (ctx.surface_binds, ctx.mesh_binds) = (binds.surface, binds.mesh);
     // A setting made after the bind copies the modifiers, a target that moves doesn't.
     if case["args"].get("then").is_none() {
         ctx.caches = RefCell::new(caches);
@@ -352,7 +405,7 @@ pub fn modifiers_as_blender(pose_rig: Option<PoseRig<'_>>) {
         let input = case["in"].as_str().unwrap();
         // The object has the materials of the mesh it is given.
         let mut object = Object { materials: meshes[input].materials.clone(), ..object.clone() };
-        // Surface Deform's target, before and after the bind.
+        // Surface Deform's target or Mesh Deform's cage, before and after the bind.
         let target = case.get("target").map(|target| {
             object.object_to_world = matrix(&case["own"]);
             ["bind", "now"].map(|when| {

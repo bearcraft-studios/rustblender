@@ -30,6 +30,7 @@ import struct
 import sys
 import time
 
+import bmesh
 import bpy
 from mathutils import Matrix
 
@@ -84,6 +85,7 @@ STRUCTS = {
     "CORRECTIVE_SMOOTH": "CorrectiveSmoothModifierData",
     "LAPLACIANDEFORM": "LaplacianDeformModifierData",
     "SURFACE_DEFORM": "SurfaceDeformModifierData",
+    "MESH_DEFORM": "MeshDeformModifierData",
     "SUBSURF": "SubsurfModifierData",
     "UV_PROJECT": "UVProjectModifierData",
     "UV_WARP": "UVWarpModifierData",
@@ -91,6 +93,10 @@ STRUCTS = {
     "BOOLEAN": "BooleanModifierData",
     "ARMATURE": "ArmatureModifierData",
 }
+
+
+# Those bound to the mesh of another object, and the setting that has it.
+BOUND_TO = {"SURFACE_DEFORM": "target", "MESH_DEFORM": "object"}
 
 
 def settings(md, numbers):
@@ -444,15 +450,56 @@ def cases():
     yield [twist, surf(bind="HERE"), bend, surf(bind="HERE", falloff=2.0, strength=0.5)], None, few
     yield [twist, surf(bind="HERE"), bend, surf()], None, few
 
+    # Mesh Deform, with the names of Surface Deform; "target" is the cage. Precision 5 is the default.
+    cage = lambda target="box", **props: ("MESH_DEFORM", {"target": target, "bind": True, "precision": 3, **props})
+    yield "MESH_DEFORM", {}, few
+    yield "MESH_DEFORM", {"bind": True}, few
+    yield "MESH_DEFORM", {"target": "box"}, few
+    for dynamic in (False, True):
+        kind = {"use_dynamic_bind": dynamic}
+        for precision in (2, 3, 4):
+            yield *cage(precision=precision, **kind), few
+            yield *cage("pocket", precision=precision, **kind), few
+        yield *cage("room", **kind), many
+        yield *cage("room", precision=4, **kind), few
+        yield *cage("pocket", precision=5, **kind), ["ico", "torus"]
+        yield *cage("ico", precision=5, **kind), ["cube"]
+        for target in ("barrel", "open", "inside_out", "twins", "frame", "plate", "small", "empty", "quad", "torus", "tube",
+                       "holed", "ngons", "odd", "doubled", "monkey"):
+            yield *cage(target, precision=4, **kind), few
+        # Mesh and cage one on the other, and a cage that doesn't move.
+        for target in ("cube", "box", "pocket"):
+            yield *cage(target, at="same", **kind), ["cube", "ico", "grid", "torus"]
+            yield *cage(target, at="same", now=target, turn=False, **kind), ["cube", "ico"]
+        for invert in (False, True):
+            limits = {"invert_vertex_group": invert, **kind}
+            yield *cage(vertex_group="Group", **limits), many
+            yield *cage("pocket", vertex_group="Missing", **limits), few
+            yield *cage(**limits), few
+            yield *cage(vertex_group="Side.L", then={"vertex_group": "Group"}, **limits), few
+        yield *cage(then={"precision": 6}, **kind), few
+        yield *cage(unbind=True, **kind), few
+        # Another cage than the one it was bound to: fewer vertices, more, as many.
+        for now in ("small", "room", "inside_out"):
+            yield *cage(now=now, **kind), few
+        for before in (True, "HERE"):
+            yield [twist, cage(bind=before, **kind)], None, many
+            # As many vertices as it was bound with, or not.
+            yield [("MIRROR", {}), cage(bind=before, **kind)], None, few
+            yield [twist, cage(bind="HERE", **kind), bend, cage("pocket", bind=before, precision=4, **kind)], None, few
+        multi = {"object": 5, "use_multi_modifier": True}
+        yield [cage(**kind), ("ARMATURE", multi)], None, few
+        yield [("ARMATURE", {"object": 5}), cage(**kind), ("ARMATURE", {**multi, "vertex_group": "Group"})], None, few
+
 
 def bind_stack(main, stack, known):
-    """Binds the Corrective Smooth, Laplacian Deform and Surface Deform modifiers of the stack that ask for it, as the operator does
+    """Binds the Corrective Smooth, Laplacian Deform, Surface Deform and Mesh Deform modifiers of the stack that ask for it, as the operator does
     it: with the modifiers before it off, so that its rest shape is the mesh as stored, or on ("HERE"). Returns ({pointer: number},
-    {number: the points it was bound to}, what Surface Deform modifiers were bound to); the pointers are the bound
+    {number: the points it was bound to}, what the modifiers of BOUND_TO were bound to); the pointers are the bound
     arrays', which the settings name by number."""
     numbers, coords, surfaces = {}, {}, []
     for n, (kind, props) in enumerate(stack):
-        if kind not in ("CORRECTIVE_SMOOTH", "LAPLACIANDEFORM", "SURFACE_DEFORM") or not props.get("bind"):
+        if kind not in ("CORRECTIVE_SMOOTH", "LAPLACIANDEFORM", *BOUND_TO) or not props.get("bind"):
             continue
         md = main.modifiers[n]
         before = list(main.modifiers[:n])
@@ -460,17 +507,18 @@ def bind_stack(main, stack, known):
         for m in before if props["bind"] != "HERE" else []:
             m.show_viewport = False
         bpy.context.view_layer.objects.active = main
-        if kind == "SURFACE_DEFORM":
+        if kind in BOUND_TO:
             stored = [settings(m, {**known, **numbers}) for m in main.modifiers[: n + 1]]
         with bpy.context.temp_override(object=main, active_object=main):
             if kind == "LAPLACIANDEFORM":
                 result = bpy.ops.object.laplaciandeform_bind(modifier=md.name)
-            elif kind == "SURFACE_DEFORM":
+            elif kind in BOUND_TO:
+                bind_it = bpy.ops.object.surfacedeform_bind if kind == "SURFACE_DEFORM" else bpy.ops.object.meshdeform_bind
                 for _ in range(2 if props.get("unbind") else 1):
-                    result = bpy.ops.object.surfacedeform_bind(modifier=md.name)
+                    result = bind_it(modifier=md.name)
             else:
                 result = bpy.ops.object.correctivesmooth_bind(modifier=md.name)
-        if kind == "SURFACE_DEFORM":
+        if kind in BOUND_TO:
             # The target as it was bound to, and the modifiers before it still off: why a bind failed.
             graph = bpy.context.evaluated_depsgraph_get()
             graph.update()
@@ -478,9 +526,9 @@ def bind_stack(main, stack, known):
         for m, was in zip(before, shown):
             m.show_viewport = was
         bpy.context.evaluated_depsgraph_get().update()
-        if kind == "SURFACE_DEFORM":
+        if kind in BOUND_TO:
             if not props.get("unbind"):
-                bind = surface_bind(md, 200 + n, numbers)
+                bind = (surface_bind if kind == "SURFACE_DEFORM" else mesh_bind)(md, 200 + n, numbers)
                 surfaces.append({"number": 200 + n, "md": stored, "bind": bind, "error": error})
             continue
         # `bind_coords` and `bind_coords_num` of CorrectiveSmoothModifierData (offsets 128 and 144), `vertexco` and
@@ -526,8 +574,96 @@ def surface_bind(md, number, numbers):
     return {"mat": raw[184:248].hex(), "counts": struct.unpack("<4I", raw[164:180]), "verts": out}
 
 
+def sampled(items):
+    """Some thousand of them at most."""
+    return list(items[:: max(1, len(items) // 1000)])
+
+
+def mesh_bind(md, number, numbers):
+    """What MeshDeformModifierData has bound: the counts, the matrix (and the grid of a dynamic bind), the cage, of the
+    other arrays every nth number."""
+    raw = ctypes.string_at(md.as_pointer(), LAYOUTS["MeshDeformModifierData"][0])
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "crates", "dna", "src", "generated.rs")
+    if not OFFSETS:
+        text = open(path, encoding="utf-8").read()
+        OFFSETS.update({f: int(n) for f, n in re.findall(r"offset_of!\(MeshDeformModifierData, (\w+)\) == (\d+)", text)})
+    whole = lambda field: struct.unpack_from("<i", raw, OFFSETS[field])[0]
+    array = lambda field, kind, num: (kind * num).from_address(struct.unpack_from("<Q", raw, OFFSETS[field])[0])
+    cagecos = struct.unpack_from("<Q", raw, OFFSETS["bindcagecos"])[0]
+    if not cagecos:
+        return None
+    numbers[cagecos] = number
+    verts, cage, influences, size = (whole(f) for f in ("verts_num", "cage_verts_num", "influences_num", "dyngridsize"))
+    mat = raw[OFFSETS["bindmat"] : OFFSETS["bindmat"] + 64].hex()
+    if md.use_dynamic_bind:
+        mat += raw[OFFSETS["dyncellmin"] : OFFSETS["dyncellmin"] + 16].hex()
+        pairs = array("dyninfluences", ctypes.c_int, 2 * influences)
+        cells = array("dyngrid", ctypes.c_int, 2 * size**3)
+        ints = [sampled(cells[::2]), sampled(cells[1::2]), sampled(array("dynverts", ctypes.c_int, verts)[:])]
+    else:
+        size = 0
+        pairs = array("bindinfluences", ctypes.c_int, 2 * influences) if influences else []
+        ints = [sampled(array("bindoffsets", ctypes.c_int, verts + 1)[:])] if verts else [[]]
+    weights = struct.unpack(f"<{influences}f", struct.pack(f"<{influences}i", *pairs[1::2]))
+    return {"counts": [verts, cage, influences, size], "mat": mat,
+            "cagecos": ref.floats(array("bindcagecos", ctypes.c_float, 3 * cage)[:]),
+            "ints": [*ints, sampled(pairs[::2])], "weights": ref.floats(sampled(weights))}
+
+
+# Where the fields of MeshDeformModifierData are.
+OFFSETS = {}
+
+
+def cages(meshes):
+    """Meshes for Mesh Deform to be bound to."""
+    def box(cuts, low, high, more=()):
+        bm = bmesh.new()
+        for lo, hi in ((low, high), *more):
+            made = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+            for v in made:
+                v.co = [lo[i] + (hi[i] - lo[i]) * (v.co[i] + 0.5) for i in range(3)]
+        if cuts:
+            bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=cuts, use_grid_fill=True)
+        return bm
+
+    def prism(outline, height):
+        n = len(outline)
+        verts = [(x, y, z * height(i)) for z in (-1, 1) for i, (x, y) in enumerate(outline)]
+        sides = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+        return verts, [], [tuple(range(n))[::-1], tuple(range(n, 2 * n)), *sides]
+
+    around = [(2.6 * math.cos(i * math.pi / 5), 2.4 * math.sin(i * math.pi / 5)) for i in range(10)]
+    made = {
+        "box": box(1, (-2.5, -2.4, -2.3), (2.4, 2.5, 2.6)),
+        "room": box(2, (-3, -3, -2.5), (7, 6, 2.5)),
+        "small": box(0, (-0.7, -0.7, -0.6), (0.8, 0.7, 0.9)),
+        "twins": box(0, (-2.2, -1.5, -1.5), (0.4, 1.4, 1.5), [((-0.3, -1.8, -1.2), (2.3, 1.6, 1.7))]),
+        # A room with a deep notch, whose floor and ceiling are concave.
+        "pocket": prism([(-3, -3), (3, -3), (3, 3), (1, 3), (0.8, -0.7), (-0.9, -0.8), (-1, 3), (-3, 3)], lambda i: 2.5),
+        # The faces above and below aren't flat.
+        "barrel": prism(around, lambda i: 2.2 + 0.3 * math.sin(2.1 * i)),
+        "plate": ([(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)], [], [(0, 1, 2, 3)]),
+    }
+    for name in ("open", "inside_out", "frame"):
+        bm = made[name] = box(1, (-2.5, -2.4, -2.3), (2.4, 2.5, 2.6))
+        if name == "open":
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.calc_center_median().z > 2.5], context="FACES")
+        elif name == "frame":
+            bmesh.ops.delete(bm, geom=bm.faces[:], context="FACES_ONLY")
+        else:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
+    for name, parts in made.items():
+        meshes[name] = me = bpy.data.meshes.new(name)
+        if isinstance(parts, tuple):
+            me.from_pydata(*parts)
+        else:
+            parts.to_mesh(me)
+            parts.free()
+    return made
+
+
 def surface_targets(meshes):
-    """More meshes for Surface Deform to be bound to, and all of its targets bent (`~name`)."""
+    """More meshes for Surface Deform and Mesh Deform to be bound to, and all of their targets bent (`~name`)."""
     hexes, corners, faces = [], {}, []
     for i in range(4):
         for j in range(4):
@@ -560,6 +696,7 @@ def surface_targets(meshes):
     meshes["sheet_more"].from_pydata([*verts, (4, 0, 0), (5, 0, 0), (4, 1, 0)], [], [*faces, tuple(len(verts) + i for i in range(3))])
     meshes["sheet_tris"] = bpy.data.meshes.new("sheet_tris")
     meshes["sheet_tris"].from_pydata(verts, [], [t for f in faces for t in ((f[0], *f[1:3]), (f[0], *f[2:]))])
+    more = cages(meshes)
     grid = meshes["grid"]
     ends = [grid.edges[0].vertices[i] for i in range(2)]
     step = max(abs(a - b) for a, b in zip(grid.vertices[ends[0]].co, grid.vertices[ends[1]].co))
@@ -568,7 +705,7 @@ def surface_targets(meshes):
         for v in meshes[name].vertices:
             v.co = (v.co.x + step / 2, v.co.y + step / 2, v.co.z + z)
     for name in ("ico", "hexes", "sheet", "cube", "quad", "torus", "tube", "holed", "monkey", "doubled", "rings", "flat",
-                 "grid", "half", "half_low", *made, "ngons", "odd", "empty"):
+                 "grid", "half", "half_low", *made, "ngons", "odd", "empty", *more):
         if f"~{name}" not in meshes:
             meshes[f"~{name}"] = me = meshes[name].copy()
             for v in me.vertices:
@@ -685,7 +822,7 @@ def reference_all(path, only=None, step=1, largest=None):
     col.objects.link(others[1][0])
     col.objects.link(others[3][0])
     numbers[col.as_pointer()] = 100
-    # The target of Surface Deform, with the mesh a case names and two places.
+    # The target of Surface Deform and cage of Mesh Deform, with the mesh a case names and two places.
     surface = bpy.data.objects.new("Surface", meshes["quad"])
     bpy.context.scene.collection.objects.link(surface)
     numbers[surface.as_pointer()] = 300
@@ -718,9 +855,9 @@ def reference_all(path, only=None, step=1, largest=None):
                 keys = props.get("keys", {})
                 props = {k: v for k, v in props.items() if k not in ("bind", "keys", "now", "turn", "then", "at", "unbind")}
                 md = main.modifiers.new(kind, kind)
-                if kind == "SURFACE_DEFORM" and "target" in props:
+                if kind in BOUND_TO and "target" in props:
                     surface.data = meshes[props.pop("target")]
-                    md.target = surface
+                    setattr(md, BOUND_TO[kind], surface)
                 link = {k: [others[x - 1][0] for x in v] if k == "projectors" else bpy.data.collections[v] if k == "collection" else others[v - 1][0] if isinstance(getattr(md, k, 0), (bpy.types.Object, type(None))) and isinstance(v, int)
                         else v for k, v in props.items()}
                 settings_of(md, link)
@@ -729,7 +866,7 @@ def reference_all(path, only=None, step=1, largest=None):
                         setattr(md, prop, value)
                         md.keyframe_insert(prop, frame=frame)
             count = len(main.modifiers)
-            sdef = next((props for kind, props in stack if kind == "SURFACE_DEFORM"), None)
+            sdef = next((props for kind, props in stack if kind in BOUND_TO), None)
             if sdef is not None:
                 same = sdef.get("at") == "same"
                 main.matrix_world = Matrix() if same else main_at

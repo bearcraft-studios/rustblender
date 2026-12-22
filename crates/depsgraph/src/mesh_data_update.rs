@@ -27,6 +27,7 @@ use bmesh::MeshData;
 use bmesh::customdata::{CdType, DeformWeight, LayerData};
 use dna::{MDeformVert, MDeformWeight, ModifierData, Ptr, str_of};
 use modifiers::dna_modifier_types as types;
+use modifiers::mod_meshdeform::MeshDeformBind;
 use modifiers::mod_surfacedeform::{SDefBind, SDefVert};
 use modifiers::modifier::{BoundData, ModifierCaches};
 use modifiers::{Modifier, ModifierEvalContext, mesh_calc_modifiers};
@@ -333,6 +334,46 @@ fn surface_bind_of(data: &IdData, md: &dna::SurfaceDeformModifierData) -> Option
     Some(verts.iter().map(vert).collect())
 }
 
+/// The bind of a Mesh Deform modifier, as its `blend_read` leaves it, with whether all its arrays are as long as
+/// their counts. An array that isn't is none, and its count 0; without `bindcagecos` there is no bind.
+fn cage_bind_of(data: &IdData, md: &mut dna::MeshDeformModifierData) -> (Option<MeshDeformBind>, bool) {
+    let mut is_whole = true;
+    let mut check = |len: usize, ptr: Ptr, num: i32| {
+        let is_ok = ptr.is_null() || i32::try_from(len) == Ok(num);
+        is_whole &= is_ok;
+        is_ok
+    };
+    let mut bind = MeshDeformBind::default();
+    let influences = |ptr: Ptr, num: i32| data.structs::<dna::MDefInfluence>(ptr, num).to_vec();
+    bind.influences = influences(md.bindinfluences, md.influences_num);
+    if !check(bind.influences.len(), md.bindinfluences, md.influences_num) {
+        (bind.influences, md.influences_num) = (Vec::new(), 0);
+    }
+    let offsets_num = md.verts_num.checked_add(1).filter(|_| md.verts_num > 0).unwrap_or(0);
+    bind.offsets = data.array::<i32>(md.bindoffsets, offsets_num).to_vec();
+    if !check(bind.offsets.len(), md.bindoffsets, offsets_num) {
+        bind.offsets = Vec::new();
+    }
+    bind.cagecos = data.array::<[f32; 3]>(md.bindcagecos, md.cage_verts_num).to_vec();
+    if !check(bind.cagecos.len(), md.bindcagecos, md.cage_verts_num) {
+        (md.bindcagecos, md.cage_verts_num) = (Ptr::NULL, 0);
+    }
+    let size3 = md.dyngridsize.checked_pow(3).unwrap_or(0);
+    bind.dyngrid = data.structs::<dna::MDefCell>(md.dyngrid, size3).to_vec();
+    if !check(bind.dyngrid.len(), md.dyngrid, size3) {
+        bind.dyngrid = Vec::new();
+    }
+    bind.dyninfluences = influences(md.dyninfluences, md.influences_num);
+    if !check(bind.dyninfluences.len(), md.dyninfluences, md.influences_num) {
+        (bind.dyninfluences, md.influences_num) = (Vec::new(), 0);
+    }
+    bind.dynverts = data.array::<i32>(md.dynverts, md.verts_num).to_vec();
+    if !check(bind.dynverts.len(), md.dynverts, md.verts_num) {
+        (bind.dynverts, md.verts_num) = (Vec::new(), 0);
+    }
+    ((!md.bindcagecos.is_null()).then_some(bind), is_whole)
+}
+
 /// The other objects a modifier looks at (`foreach_ID_link`). Every type is named: a new one has to say what it
 /// looks at before this compiles.
 fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
@@ -353,6 +394,7 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
         // The objects of its collection are in `boolean_collections`.
         Modifier::Boolean(md) => f(md.object),
         Modifier::SurfaceDeform(md) => f(md.target),
+        Modifier::MeshDeform(md) => f(md.object),
         Modifier::Subsurf(_)
         | Modifier::Build(_)
         | Modifier::Decimate(_)
@@ -369,13 +411,14 @@ fn foreach_object(md: &Modifier, mut f: impl FnMut(Ptr)) {
     }
 }
 
-/// The objects whose evaluated mesh a modifier reads: the caps of Array, the operand of Boolean and the target
-/// of Surface Deform.
+/// The objects whose evaluated mesh a modifier reads: the caps of Array, the operand of Boolean, the target
+/// of Surface Deform and the cage of Mesh Deform.
 fn meshes_read(md: &Modifier) -> Vec<Ptr> {
     match md {
         Modifier::Array(md) => vec![md.start_cap, md.end_cap],
         Modifier::Boolean(md) => vec![md.object],
         Modifier::SurfaceDeform(md) => vec![md.target],
+        Modifier::MeshDeform(md) => vec![md.object],
         _ => Vec::new(),
     }
 }
@@ -607,6 +650,19 @@ pub fn mesh_build_data(cx: &EvalContext<'_>, ob: &EvalId, data: &IdData) -> Eval
                         ctx.surface_binds.insert(md.verts, verts);
                     } else {
                         (*kept, md.verts, md.bind_verts_num) = (None, Ptr::NULL, 0);
+                    }
+                }
+                Modifier::MeshDeform(md) if !md.bindcagecos.is_null() => {
+                    let mut caches = ctx.caches.borrow_mut();
+                    let kept = &mut caches.mesh_deform.entry(md.modifier.persistent_uid).or_default().bind;
+                    if let Some((at, bind)) = kept.as_ref().filter(|(at, _)| *at == md.bindcagecos) {
+                        ctx.mesh_binds.insert(*at, Arc::clone(bind));
+                    } else {
+                        let (bind, is_whole) = cage_bind_of(&ob.data, md);
+                        let bind = bind.map(|bind| (md.bindcagecos, Arc::new(bind)));
+                        ctx.mesh_binds.extend(bind.clone());
+                        // The counts of a broken one are corrected at every evaluation.
+                        *kept = bind.filter(|_| is_whole);
                     }
                 }
                 _ => {}

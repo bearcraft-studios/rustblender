@@ -24,8 +24,14 @@ use blenkernel::layer::base_eval_flags;
 use blenkernel::object_update::{
     object_eval_parent, object_eval_transform_final, object_sync_to_original, object_to_mat4,
 };
-use dna::{CorrectiveSmoothModifierData, ModifierData, Object, Ptr, SDefBind, SDefVert, SurfaceDeformModifierData};
-use modifiers::dna_modifier_types::{eModifierType_CorrectiveSmooth, eModifierType_SurfaceDeform};
+use dna::{
+    CorrectiveSmoothModifierData, MeshDeformModifierData, ModifierData, Object, Ptr, SDefBind, SDefVert,
+    SurfaceDeformModifierData,
+};
+use modifiers::dna_modifier_types::{
+    eModifierType_CorrectiveSmooth, eModifierType_MeshDeform, eModifierType_SurfaceDeform,
+};
+use modifiers::mod_meshdeform::{MDefInfluence, MeshDeformBound};
 use modifiers::mod_surfacedeform::SurfaceBound;
 use modifiers::modifier::{Bound, BoundData};
 use rayon::prelude::*;
@@ -235,6 +241,7 @@ impl Depsgraph {
             match bound {
                 Bound::Points(coords) => corrective_smooth_bind_to_original(main, id, uid, &coords),
                 Bound::Surface(bound) => surface_deform_bind_to_original(main, id, uid, &bound),
+                Bound::Cage(bound) => mesh_deform_bind_to_original(main, id, uid, &bound),
             }
         }
         objects.sort_unstable();
@@ -340,6 +347,49 @@ fn surface_deform_bind_to_original(main: &mut Main, id: IdRef, uid: i32, bound: 
                 md.target_verts_num = counts.target_verts_num;
                 md.target_polys_num = counts.target_polys_num;
             }
+        })
+    });
+}
+
+/// What `ED_mesh_deform_bind_callback` writes into the original modifier (`mmd_orig`), in the place of a bind it had.
+/// It takes away the `bindfunc` that asked for it too, as the operator does afterwards.
+fn mesh_deform_bind_to_original(main: &mut Main, id: IdRef, uid: i32, bound: &MeshDeformBound) {
+    let Some(at) = original_modifier(main, id, uid, eModifierType_MeshDeform) else { return };
+    let old = main.id(id).and_then(|i| i.data.one::<MeshDeformModifierData>(at).copied());
+    if let Some(md) = old {
+        let had = [md.bindcagecos, md.bindoffsets, md.bindinfluences, md.dyngrid, md.dyninfluences, md.dynverts];
+        main.edit(id, |data| data.remove_blocks(&had));
+    }
+    let bind = &bound.bind;
+    // An address even for a cage without vertices: it says that the modifier is bound.
+    let bindcagecos = main.alloc_bytes(id, 0, bytemuck::cast_slice(&bind.cagecos));
+    // `writer->write_shared` leaves out empty arrays.
+    let mut plain = |bytes: &[u8]| if bytes.is_empty() { Ptr::NULL } else { main.alloc_bytes(id, 0, bytes) };
+    let bindoffsets = plain(bytemuck::cast_slice(&bind.offsets));
+    let dynverts = plain(bytemuck::cast_slice(&bind.dynverts));
+    let mut influences = |all: &[MDefInfluence]| if all.is_empty() { Ptr::NULL } else { main.alloc(id, all) };
+    let bindinfluences = influences(&bind.influences);
+    let dyninfluences = influences(&bind.dyninfluences);
+    let dyngrid = if bind.dyngrid.is_empty() { Ptr::NULL } else { main.alloc(id, &bind.dyngrid) };
+    let count = |n: usize| i32::try_from(n).unwrap_or(0);
+    main.edit(id, |data| {
+        data.modify::<MeshDeformModifierData>(at, |md| {
+            md.bindcagecos = bindcagecos;
+            md.bindoffsets = bindoffsets;
+            md.bindinfluences = bindinfluences;
+            md.dyngrid = dyngrid;
+            md.dyninfluences = dyninfluences;
+            md.dynverts = dynverts;
+            md.verts_num = count(bound.verts_num);
+            md.cage_verts_num = count(bind.cagecos.len());
+            md.influences_num = count(bind.influences.len() + bind.dyninfluences.len());
+            md.bindmat = bound.bindmat;
+            if let Some(grid) = bound.grid {
+                md.dyngridsize = grid.size;
+                md.dyncellmin = grid.cellmin;
+                md.dyncellwidth = grid.cellwidth;
+            }
+            md.bindfunc = Ptr::NULL;
         })
     });
 }

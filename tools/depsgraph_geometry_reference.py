@@ -157,6 +157,16 @@ def build():
     md = add(ob, "SURFACE_DEFORM", target=ball, falloff=3.0, vertex_group="Group", use_sparse_bind=True, strength=0.8)
     scene.frame_set(1)
     assert bpy.ops.object.surfacedeform_bind(modifier=md.name) == {"FINISHED"} and md.is_bound
+    # And to a cage that bends, both ways.
+    cage = mesh_object("Cage", "ico_sphere", subdivisions=2, radius=2.6)
+    cage.location = (0.1, 0.2, -0.1)
+    keyed(add(cage, "SIMPLE_DEFORM", deform_method="BEND"), "angle", 0.1, 1.2)
+    for name, dynamic in (("BoundCage", False), ("BoundCageGrid", True)):
+        ob = mesh_object(name, "cylinder", vertices=9, depth=3)
+        keyed(add(ob, "SIMPLE_DEFORM", deform_method="TWIST"), "angle", 0.2, 1.4)
+        md = add(ob, "MESH_DEFORM", object=cage, precision=3, vertex_group="Group", use_dynamic_bind=dynamic)
+        scene.frame_set(1)
+        assert bpy.ops.object.meshdeform_bind(modifier=md.name) == {"FINISHED"} and md.is_bound
     child = empty("VertexChild", (0.1, 0.2, 0.3))
     child.parent, child.parent_type = bpy.data.objects["WaveDisplace"], "VERTEX"
     child.parent_vertices[0] = 17
