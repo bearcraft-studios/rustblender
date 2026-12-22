@@ -49,9 +49,15 @@ pub(super) fn carry(main: &mut Main, changes: &[Change]) {
                     }
                     ChangeKind::Added(bytes) => data.add_block(c.block, c.sdna_index, bytes),
                     ChangeKind::Freed => data.remove_block(c.block),
+                    ChangeKind::Moved(_) => {}
                 }
             }
         });
+        for c in of_id {
+            if let ChangeKind::Moved(before) = c.what {
+                main.move_id(id, before.and_then(|b| main.find(b)));
+            }
+        }
         // The bases are kept apart from the scene's data.
         let of_layers = [dna::Base::SDNA_INDEX, dna::ViewLayer::SDNA_INDEX].map(|i| i as u32);
         if of_id.iter().any(|c| of_layers.contains(&c.sdna_index)) {

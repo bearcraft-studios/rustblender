@@ -307,6 +307,151 @@ fn empty_display_type_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
     }
 }
 
+/// `BKE_object_materials_sync_length`: as many material slots as the data has. **Not ported:** a missing
+/// linked object data, which takes the object's number.
+fn materials_sync_length(r: &mut Rna, ob: DataPtr, data: DataPtr) -> Res<()> {
+    let main = r.main_mut()?;
+    let count = match &main.dna::<dna::ID>(data)?.name {
+        [b'M', b'E', ..] => main.dna::<Mesh>(data)?.totcol,
+        [b'M', b'B', ..] => main.dna::<dna::MetaBall>(data)?.totcol,
+        [b'C', b'U', ..] => main.dna::<dna::Curve>(data)?.totcol,
+        [b'C', b'V', ..] => main.dna::<dna::Curves>(data)?.totcol,
+        [b'P', b'T', ..] => main.dna::<dna::PointCloud>(data)?.totcol,
+        [b'V', b'O', ..] => main.dna::<dna::Volume>(data)?.totcol,
+        [b'G', b'P', ..] => {
+            return Err(RnaError::NotPorted("BKE_object_materials_sync_length of Grease Pencil".into()));
+        }
+        _ => return Ok(()),
+    };
+    // `BKE_object_material_resize`.
+    let there = main.dna::<Object>(ob)?.totcol;
+    let count = i32::from(count);
+    if count != there {
+        let kept = there.clamp(0, count) as usize;
+        for (member, size) in [(offset_of!(Object, mat), size_of::<dna::Ptr>()), (offset_of!(Object, matbits), 1)] {
+            let member = ob.offset(member);
+            let old = main.follow(member)?;
+            if count != 0 && there > count {
+                continue;
+            }
+            let mut new = vec![0u8; count as usize * size];
+            if let Some(old) = old {
+                let bytes = main.bytes(old).and_then(|b| b.get(..kept * size)).unwrap_or(&[]).to_vec();
+                new.iter_mut().zip(bytes).for_each(|(to, from)| *to = from);
+                main.free(old);
+            }
+            let new = if new.is_empty() { dna::Ptr::NULL } else { main.alloc(ob, 0, &new).addr };
+            main.write(member, new)?;
+        }
+        main.dna_mut::<Object>(ob)?.totcol = count;
+        r.id_tag_update(ob, crate::consts::ID_RECALC_SYNC_TO_EVAL | crate::consts::ID_RECALC_GEOMETRY);
+        r.relations_tag_update();
+    }
+    // `BKE_object_material_active_index_sanitize`.
+    let ob: &mut Object = r.main_mut()?.dna_mut(ob)?;
+    ob.actcol = ob.actcol.clamp(ob.totcol.min(1), ob.totcol);
+    Ok(())
+}
+
+/// `rna_Object_data_set`, with `BKE_mesh_assign_object`.
+fn data_set(r: &mut Rna, p: &PointerRna, value: &PointerRna) -> Res<()> {
+    const OB_MODE_EDIT: i32 = 1 << 0;
+    /// `eModifierType_Multires`.
+    const MULTIRES: i32 = 29;
+    let at = p.dna()?;
+    let id = value.dna().ok();
+    let main = r.main()?;
+    let ob: &Object = main.dna(at)?;
+    let type_ = i32::from(ob.r#type);
+    // Only empties can have none.
+    if ob.mode & OB_MODE_EDIT != 0 || (id.is_none() && type_ != OB_EMPTY) {
+        return Ok(());
+    }
+    if let Some(id) = id
+        && (main.dna::<dna::ID>(id)?.tag ^ ob.id.tag) & crate::consts::ID_TAG_NO_MAIN != 0
+    {
+        let why = "Can only assign evaluated data to evaluated object, or original data to original object";
+        r.report(rna::ReportType::Error, why);
+        return Ok(());
+    }
+    let missing = match type_ {
+        OB_ARMATURE => Some("BKE_pose_rebuild"),
+        OB_CURVES_LEGACY | OB_SURF | OB_FONT => Some("BKE_curve_type_test"),
+        OB_MESH => {
+            let mut multires = false;
+            for md in super::rna_screen::links(r, at.offset(offset_of!(Object, modifiers)))? {
+                multires |= main.dna::<dna::ModifierData>(md)?.r#type == MULTIRES;
+            }
+            multires.then_some("multiresModifier_set_levels_from_disps")
+        }
+        _ => None,
+    };
+    if let Some(name) = missing {
+        return Err(RnaError::NotPorted(name.into()));
+    }
+    let member = at.offset(offset_of!(Object, data));
+    if let Some(old) = main.follow(member)? {
+        r.id_us_min(old)?;
+    }
+    let takes = |id: &DataPtr| r.main()?.dna::<dna::ID>(*id).map(|i| type_ != OB_EMPTY || i.name.starts_with(b"IM"));
+    let new = match id {
+        Some(id) if takes(&id)? => Some(id),
+        _ => None,
+    };
+    r.main_mut()?.write(member, new.map_or(dna::Ptr::NULL, |n| n.addr))?;
+    let Some(new) = new else { return Ok(()) };
+    r.id_us_plus(new)?;
+    if type_ == OB_EMPTY { Ok(()) } else { materials_sync_length(r, at, new) }
+}
+
+/// `rna_Object_active_material_index_set`. **Not ported:** the number of a mesh being edited.
+fn active_material_index_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
+    let ob: &mut Object = r.id_mut(p)?;
+    ob.actcol = value.min(ob.totcol - 1).max(0) + 1;
+    Ok(())
+}
+
+/// `BKE_lightgroup_membership_set`.
+fn lightgroup_set(r: &mut Rna, p: &PointerRna, value: &[u8]) -> Res<()> {
+    let at = p.owner_id.ok_or(RnaError::NoData)?;
+    let member = at.offset(offset_of!(Object, lightgroup));
+    let main = r.main_mut()?;
+    let there = main.follow(member)?;
+    if value.is_empty() {
+        if let Some(group) = there {
+            main.free(group);
+            main.write(member, dna::Ptr::NULL)?;
+        }
+        return Ok(());
+    }
+    let group = match there {
+        Some(group) => group,
+        None => {
+            let new: dna::LightgroupMembership = bytemuck::Zeroable::zeroed();
+            let index = <dna::LightgroupMembership as dna::DnaStruct>::SDNA_INDEX;
+            let new = main.alloc(at, index, bytemuck::bytes_of(&new));
+            main.write(member, new.addr)?;
+            new
+        }
+    };
+    super::strncpy(&mut main.dna_mut::<dna::LightgroupMembership>(group)?.name, value);
+    Ok(())
+}
+
+/// `mesh_symmetry_set_common`.
+fn mesh_symmetry_set(r: &mut Rna, p: &PointerRna, value: bool, symmetry: i32) -> Res<()> {
+    let ob = p.owner_id.ok_or(RnaError::NoData)?;
+    let main = r.main_mut()?;
+    if i32::from(main.dna::<Object>(ob)?.r#type) != OB_MESH {
+        return Ok(());
+    }
+    let mesh = main.follow(ob.offset(offset_of!(Object, data)))?.ok_or(RnaError::NoData)?;
+    let mesh: &mut Mesh = main.dna_mut(mesh)?;
+    let bit = symmetry as u8;
+    mesh.symmetry = if value { mesh.symmetry | bit } else { mesh.symmetry & !bit };
+    Ok(())
+}
+
 static FUNCS: &[(&str, Func)] = &[
     ("rna_Object_dependency_update", Func::Update(object_dependency_update)),
     ("rna_Object_hide_update", Func::Update(object_hide_update)),
@@ -485,6 +630,12 @@ static FUNCS: &[(&str, Func)] = &[
         }),
     ),
     ("rna_MaterialSlot_index_get", Func::IntGet(|_, p| Ok(slot_index(p)?.1 as i32))),
+    ("rna_Object_active_material_index_set", Func::IntSet(active_material_index_set)),
+    ("rna_Object_data_set", Func::PointerSet(data_set)),
+    ("rna_Object_lightgroup_set", Func::StringSet(lightgroup_set)),
+    ("rna_Object_mesh_symmetry_x_set", Func::BoolSet(|r, p, v| mesh_symmetry_set(r, p, v, ME_SYMMETRY_X))),
+    ("rna_Object_mesh_symmetry_y_set", Func::BoolSet(|r, p, v| mesh_symmetry_set(r, p, v, ME_SYMMETRY_Y))),
+    ("rna_Object_mesh_symmetry_z_set", Func::BoolSet(|r, p, v| mesh_symmetry_set(r, p, v, ME_SYMMETRY_Z))),
     ("rna_Object_mesh_symmetry_x_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_X))),
     ("rna_Object_mesh_symmetry_y_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_Y))),
     ("rna_Object_mesh_symmetry_z_get", Func::BoolGet(|r, p| mesh_symmetry(r, p, ME_SYMMETRY_Z))),

@@ -50,6 +50,8 @@ pub trait RnaData: Send + Sync {
     fn owner(&self, at: DataPtr) -> Option<DataPtr>;
     /// The IDs with a two-letter code, in order.
     fn ids(&self, code: [u8; 2]) -> Vec<DataPtr>;
+    /// Puts an ID before another one of its type, or at the end.
+    fn move_id(&mut self, id: DataPtr, before: Option<DataPtr>);
     /// New data in the same ID as `owner`; its address.
     fn alloc(&mut self, owner: DataPtr, sdna_index: usize, bytes: &[u8]) -> DataPtr;
     /// Frees a whole block.
@@ -173,6 +175,8 @@ pub struct FileData {
     scopes: FxHashMap<u32, Vec<(u64, u32)>>,
     /// The IDs by address.
     ids: Vec<(u64, u32)>,
+    /// The IDs of the types whose order isn't the file's any more.
+    order: FxHashMap<[u8; 2], Vec<DataPtr>>,
     next_address: u64,
     /// What was written, for [`FileData::take_changes`]; `None` while nobody asks for it.
     changes: Option<Written>,
@@ -185,6 +189,7 @@ struct Written {
     before: BTreeMap<(u32, usize), Box<[u8]>>,
     added: BTreeSet<u32>,
     freed: Vec<Change>,
+    moved: Vec<Change>,
 }
 
 /// Something written to a [`FileData`], for another copy of the same file's data.
@@ -204,6 +209,8 @@ pub enum ChangeKind {
     /// A new block.
     Added(Vec<u8>),
     Freed,
+    /// The ID now stands before this one in the list of its type, or at the end.
+    Moved(Option<Ptr>),
 }
 
 fn is_id_code(code: [u8; 4]) -> bool {
@@ -302,6 +309,7 @@ impl FileData {
             }
         }
         out.extend(written.freed);
+        out.extend(written.moved);
         out
     }
 
@@ -373,11 +381,30 @@ impl RnaData for FileData {
     }
 
     fn ids(&self, code: [u8; 2]) -> Vec<DataPtr> {
+        if let Some(order) = self.order.get(&code) {
+            return order.clone();
+        }
         // By the ID's own name: the block codes of some are others (`SN` for screens).
         let name = std::mem::offset_of!(dna::ID, name);
         let is = |b: &Block| is_id_code(b.code) && b.data.get().get(name..name + 2) == Some(&code);
         let at = |(i, b): (usize, &Block)| DataPtr { addr: Ptr(b.base), block: i as u32 };
         self.blocks.iter().enumerate().filter(|(_, b)| is(b)).map(at).collect()
+    }
+
+    fn move_id(&mut self, id: DataPtr, before: Option<DataPtr>) {
+        let name = std::mem::offset_of!(dna::ID, name);
+        let Some(&[a, b]) = self.bytes(id.offset(name)).and_then(|n| n.first_chunk()) else { return };
+        let mut order = self.ids([a, b]);
+        order.retain(|o| *o != id);
+        let at = before.and_then(|b| order.iter().position(|o| *o == b)).unwrap_or(order.len());
+        order.insert(at, id);
+        self.order.insert([a, b], order);
+        if self.is_followed(id.block)
+            && let Some(c) = &mut self.changes
+        {
+            let what = ChangeKind::Moved(before.map(|b| b.addr));
+            c.moved.push(Change { id: id.addr, block: id.addr, sdna_index: 0, what });
+        }
     }
 
     fn alloc(&mut self, owner: DataPtr, sdna_index: usize, bytes: &[u8]) -> DataPtr {

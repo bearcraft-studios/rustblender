@@ -43,6 +43,7 @@ pub mod id_read;
 mod ikplugin;
 pub mod key;
 pub mod layer;
+pub mod main_namemap;
 pub mod material;
 pub mod mball_tessellate;
 pub mod mesh;

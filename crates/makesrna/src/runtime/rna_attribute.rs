@@ -138,6 +138,12 @@ fn name_at(r: &Rna, attribute: DataPtr) -> Res<Vec<u8>> {
     pointed_text(r, attribute.offset(offset_of!(Attribute, name)))
 }
 
+/// `Mesh::uv_map_names`.
+pub(super) fn uv_map_names(r: &Rna, mesh: DataPtr) -> Res<Vec<Vec<u8>>> {
+    let maps = shown(r, mesh.offset(offset_of!(Mesh, attribute_storage)), ALL_UV_MAPS)?;
+    maps.into_iter().map(|a| name_at(r, a)).collect()
+}
+
 fn is_shown(r: &Rna, attribute: DataPtr, shown: Shown) -> Res<bool> {
     let a: &Attribute = r.main()?.dna(attribute)?;
     let in_domains = shown.domains.is_empty() || shown.domains.contains(&i32::from(a.domain));
@@ -303,6 +309,19 @@ fn data_begin(r: &Rna, iter: &mut CollectionPropertyIterator, p: &PointerRna) ->
         Some((data, _, true)) => r.iterator_array_begin(iter, Some(data), data_length(r, p)?, 0, None),
         None => r.iterator_array_begin(iter, None, 0, 0, None),
     }
+}
+
+/// `rna_Attribute_data_lookup_int`.
+fn data_at(r: &Rna, p: &PointerRna, index: i32) -> Res<Option<PointerRna>> {
+    let at = p.dna()?;
+    let type_ = custom_data_type(r.main()?.dna::<Attribute>(at)?.data_type)?;
+    let Some((data, n, single)) = values(r, at)? else { return Ok(None) };
+    let length = if single { data_length(r, p)? } else { n as i32 };
+    let Some(i) = usize::try_from(index).ok().filter(|_| index < length) else { return Ok(None) };
+    // `srna_value_by_custom_data_layer_type`.
+    let value = format!("{}Value", r.brna.srna(struct_of_type(r, type_)?).identifier);
+    let data = data.offset(if single { 0 } else { i * size_of_type(type_) });
+    r.pointer_create_with_parent(p, of_name(r, &value)?, Data::Dna(data)).map(Some)
 }
 
 fn data_length(r: &Rna, p: &PointerRna) -> Res<i32> {
@@ -512,6 +531,7 @@ static FUNCS: &[(&str, Func)] = &[
         }),
     ),
     ("rna_Attribute_data_begin", Func::CollectionBegin(data_begin)),
+    ("rna_Attribute_data_lookup_int", Func::CollectionLookupInt(data_at)),
     ("rna_Attribute_data_length", Func::CollectionLength(data_length)),
     ("rna_AttributeGroupID_active_index_get", Func::IntGet(active_index)),
     ("rna_AttributeGroupGreasePencilDrawing_active_index_get", Func::IntGet(active_index)),

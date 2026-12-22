@@ -572,6 +572,15 @@ impl Main {
         self.lists.get(&code).map_or(&[], Vec::as_slice)
     }
 
+    /// Puts an ID before another one in the list of its type, or at the end (as `id_sort_by_name` asks for).
+    pub fn move_id(&mut self, id: IdRef, before: Option<IdRef>) {
+        let Some(code) = self.id(id).map(|i| i.data.code) else { return };
+        let Some(list) = self.lists.get_mut(&code) else { return };
+        list.retain(|i| *i != id);
+        let at = before.and_then(|b| list.iter().position(|i| *i == b)).unwrap_or(list.len());
+        list.insert(at, id);
+    }
+
     /// The ID with a name, with the two letters of the type.
     #[must_use]
     pub fn find_name(&self, name: &str) -> Option<IdRef> {

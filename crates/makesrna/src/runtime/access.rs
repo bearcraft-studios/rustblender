@@ -318,6 +318,10 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_SpaceSequenceEditor_timeline_overlay_get", Func::PointerGet(|r, p| r.pointer_create_with_parent(p, super::of_name(r, "SequencerTimelineOverlay")?, p.data.clone()))),
     ("rna_SpaceTextEditor_word_wrap_set", Func::BoolSet(|r, p, v| { let st: &mut dna::SpaceText = r.dna_mut(p)?; st.wordwrap = i32::from(v) as u8; st.left = 0; Ok(()) })),
     ("rna_SpaceView3D_overlay_get", Func::PointerGet(|r, p| r.pointer_create_with_parent(p, super::of_name(r, "View3DOverlay")?, p.data.clone()))),
+    ("rna_Strip_color_tag_set", Func::EnumSet(|r, p, v| { let strip: &mut dna::Strip = r.dna_mut(p)?; strip.color_tag = v as i8; Ok(()) })),
+    // `use_nodes` is deprecated: setting it does nothing.
+    ("rna_Light_use_nodes_set", Func::BoolSet(|_, _, _| Ok(()))),
+    ("rna_Scene_use_nodes_set", Func::BoolSet(|_, _, _| Ok(()))),
     ("rna_Strip_color_tag_get", Func::EnumGet(|r, p| { let strip: &dna::Strip = r.dna(p)?; Ok(i32::from(strip.color_tag)) })),
     ("rna_Strip_opacity_get", Func::FloatGet(|r, p| { let strip: &dna::Strip = r.dna(p)?; Ok(strip.blend_opacity / 100.0) })),
     ("rna_Strip_opacity_set", Func::FloatSet(|r, p, v| { let mut v = v; let strip: &mut dna::Strip = r.dna_mut(p)?; v = if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }; strip.blend_opacity = v * 100.0; Ok(()) })),

@@ -123,6 +123,8 @@ impl RnaData for MainData<'_> {
         ids.filter_map(|id| self.data_ptr(*id, self.main.id(*id)?.data.addr)).collect()
     }
 
+    fn move_id(&mut self, _: DataPtr, _: Option<DataPtr>) {}
+
     fn alloc(&mut self, owner: DataPtr, _: usize, _: &[u8]) -> DataPtr {
         owner
     }
@@ -178,6 +180,8 @@ impl RnaData for OneId<'_> {
     fn ids(&self, _: [u8; 2]) -> Vec<DataPtr> {
         Vec::new()
     }
+
+    fn move_id(&mut self, _: DataPtr, _: Option<DataPtr>) {}
 
     fn alloc(&mut self, owner: DataPtr, _: usize, _: &[u8]) -> DataPtr {
         owner

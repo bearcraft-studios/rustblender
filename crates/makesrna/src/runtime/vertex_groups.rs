@@ -3,15 +3,16 @@
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Ported from source/blender/makesrna/intern/rna_object.cc (rna_object_vgroup_name_*) and
+// Ported from source/blender/makesrna/intern/rna_object.cc (rna_object_vgroup_name_*,
+// rna_object_uvlayer_name_set), rna_modifier.cc (RNA_MOD_VGROUP_NAME_SET, RNA_MOD_UVLAYER_NAME_SET) and
 // source/blender/blenkernel/intern/deform.cc (BKE_id_defgroup_list_get, BKE_object_defgroup_*)
 // (v5.3.1).
 
 //! The vertex groups of the owner object's data, which settings name or number from 1.
 
-use super::{chars, rna_screen::links};
-use dna::{GreasePencil, Lattice, Mesh, Object, bDeformGroup, bGPdata};
-use rna::{DataPtr, PointerRna, Res, Rna, RnaError};
+use super::{chars, rna_attribute::uv_map_names, rna_screen::links, strncpy};
+use dna::*;
+use rna::{DataPtr, Func, PointerRna, Registry, Res, Rna, RnaError};
 use std::mem::offset_of;
 
 /// `BKE_object_defgroup_list` of the owner; `None` when its data has none.
@@ -60,4 +61,174 @@ pub fn index_of(r: &Rna, p: &PointerRna, name: &[u8]) -> Res<i32> {
 /// What `rna_object_vgroup_name_set` stores: the name when a group has it.
 pub fn checked<'a>(r: &Rna, p: &PointerRna, name: &'a [u8]) -> Res<&'a [u8]> {
     Ok(if index_of(r, p, name)? > 0 { name } else { &[] })
+}
+
+/// What `rna_object_uvlayer_name_set` stores: the name when the owner's mesh has such a UV map.
+fn checked_uv<'a>(r: &Rna, p: &PointerRna, name: &'a [u8]) -> Res<&'a [u8]> {
+    let main = r.main()?;
+    let mesh = main.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
+    let mesh = mesh.filter(|m| main.dna::<dna::ID>(*m).is_ok_and(|id| id.name.starts_with(b"ME")));
+    let names = mesh.map_or(Ok(Vec::new()), |m| uv_map_names(r, m))?;
+    Ok(if names.iter().any(|n| n == name) { name } else { &[] })
+}
+
+macro_rules! vgroup {
+    ($name:literal, $data:ty, $($member:ident).+) => {
+        (
+            $name,
+            Func::StringSet(|r, p, value| {
+                let name = checked(r, p, value)?;
+                strncpy(&mut r.dna_mut::<$data>(p)?.$($member).+, name);
+                Ok(())
+            }),
+        )
+    };
+}
+
+macro_rules! uv_map {
+    ($name:literal, $data:ty, $member:ident) => {
+        (
+            $name,
+            Func::StringSet(|r, p, value| {
+                let name = checked_uv(r, p, value)?;
+                strncpy(&mut r.dna_mut::<$data>(p)?.$member, name);
+                Ok(())
+            }),
+        )
+    };
+}
+
+static FUNCS: &[(&str, Func)] = &[
+    vgroup!("rna_ArmatureModifier_defgrp_name_set", ArmatureModifierData, defgrp_name),
+    vgroup!("rna_BevelModifier_defgrp_name_set", BevelModifierData, defgrp_name),
+    vgroup!("rna_CastModifier_defgrp_name_set", CastModifierData, defgrp_name),
+    vgroup!("rna_CurveModifier_name_set", CurveModifierData, name),
+    vgroup!("rna_DataTransferModifier_defgrp_name_set", DataTransferModifierData, defgrp_name),
+    vgroup!("rna_DecimateModifier_defgrp_name_set", DecimateModifierData, defgrp_name),
+    vgroup!("rna_CorrectiveSmoothModifier_defgrp_name_set", CorrectiveSmoothModifierData, defgrp_name),
+    vgroup!("rna_DisplaceModifier_defgrp_name_set", DisplaceModifierData, defgrp_name),
+    vgroup!("rna_HookModifier_name_set", HookModifierData, name),
+    vgroup!("rna_LaplacianDeformModifier_anchor_grp_name_set", LaplacianDeformModifierData, anchor_grp_name),
+    vgroup!("rna_LaplacianSmoothModifier_defgrp_name_set", LaplacianSmoothModifierData, defgrp_name),
+    vgroup!("rna_LatticeModifier_name_set", LatticeModifierData, name),
+    vgroup!("rna_MaskModifier_vgroup_set", MaskModifierData, vgroup),
+    vgroup!("rna_MeshCacheModifier_defgrp_name_set", MeshCacheModifierData, defgrp_name),
+    vgroup!("rna_MeshDeformModifier_defgrp_name_set", MeshDeformModifierData, defgrp_name),
+    vgroup!("rna_NormalEditModifier_defgrp_name_set", NormalEditModifierData, defgrp_name),
+    vgroup!("rna_ShrinkwrapModifier_vgroup_name_set", ShrinkwrapModifierData, vgroup_name),
+    vgroup!("rna_SimpleDeformModifier_vgroup_name_set", SimpleDeformModifierData, vgroup_name),
+    vgroup!("rna_SmoothModifier_defgrp_name_set", SmoothModifierData, defgrp_name),
+    vgroup!("rna_SolidifyModifier_defgrp_name_set", SolidifyModifierData, defgrp_name),
+    vgroup!("rna_SolidifyModifier_shell_defgrp_name_set", SolidifyModifierData, shell_defgrp_name),
+    vgroup!("rna_SolidifyModifier_rim_defgrp_name_set", SolidifyModifierData, rim_defgrp_name),
+    vgroup!("rna_SurfaceDeformModifier_defgrp_name_set", SurfaceDeformModifierData, defgrp_name),
+    vgroup!("rna_UVWarpModifier_vgroup_name_set", UVWarpModifierData, vgroup_name),
+    vgroup!("rna_WarpModifier_defgrp_name_set", WarpModifierData, defgrp_name),
+    vgroup!("rna_WaveModifier_defgrp_name_set", WaveModifierData, defgrp_name),
+    vgroup!("rna_WeightVGEditModifier_defgrp_name_set", WeightVGEditModifierData, defgrp_name),
+    vgroup!("rna_WeightVGEditModifier_mask_defgrp_name_set", WeightVGEditModifierData, mask_defgrp_name),
+    vgroup!("rna_WeightVGMixModifier_defgrp_name_a_set", WeightVGMixModifierData, defgrp_name_a),
+    vgroup!("rna_WeightVGMixModifier_defgrp_name_b_set", WeightVGMixModifierData, defgrp_name_b),
+    vgroup!("rna_WeightVGMixModifier_mask_defgrp_name_set", WeightVGMixModifierData, mask_defgrp_name),
+    vgroup!("rna_WeightVGProximityModifier_defgrp_name_set", WeightVGProximityModifierData, defgrp_name),
+    vgroup!("rna_WeightVGProximityModifier_mask_defgrp_name_set", WeightVGProximityModifierData, mask_defgrp_name),
+    vgroup!("rna_WeightedNormalModifier_defgrp_name_set", WeightedNormalModifierData, defgrp_name),
+    vgroup!("rna_WeldModifier_defgrp_name_set", WeldModifierData, defgrp_name),
+    vgroup!("rna_WireframeModifier_defgrp_name_set", WireframeModifierData, defgrp_name),
+    vgroup!(
+        "rna_GreasePencilWeightAngleModifier_target_vgname_set",
+        GreasePencilWeightAngleModifierData,
+        target_vgname
+    ),
+    vgroup!(
+        "rna_GreasePencilWeightProximityModifier_target_vgname_set",
+        GreasePencilWeightProximityModifierData,
+        target_vgname
+    ),
+    vgroup!("rna_GreasePencilLineartModifier_vgname_set", GreasePencilLineartModifierData, vgname),
+    vgroup!("rna_GreasePencilBuildModifier_target_vgname_set", GreasePencilBuildModifierData, target_vgname),
+    vgroup!(
+        "rna_GreasePencilArmatureModifier_vertex_group_name_set",
+        GreasePencilArmatureModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilEnvelopeModifier_vertex_group_name_set",
+        GreasePencilEnvelopeModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilHookModifier_vertex_group_name_set",
+        GreasePencilHookModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilLatticeModifier_vertex_group_name_set",
+        GreasePencilLatticeModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilNoiseModifier_vertex_group_name_set",
+        GreasePencilNoiseModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilOffsetModifier_vertex_group_name_set",
+        GreasePencilOffsetModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilOpacityModifier_vertex_group_name_set",
+        GreasePencilOpacityModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilShrinkwrapModifier_vertex_group_name_set",
+        GreasePencilShrinkwrapModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilSimplifyModifier_vertex_group_name_set",
+        GreasePencilSimplifyModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilSmoothModifier_vertex_group_name_set",
+        GreasePencilSmoothModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilThickModifier_vertex_group_name_set",
+        GreasePencilThickModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilTintModifier_vertex_group_name_set",
+        GreasePencilTintModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilWeightAngleModifier_vertex_group_name_set",
+        GreasePencilWeightAngleModifierData,
+        influence.vertex_group_name
+    ),
+    vgroup!(
+        "rna_GreasePencilWeightProximityModifier_vertex_group_name_set",
+        GreasePencilWeightProximityModifierData,
+        influence.vertex_group_name
+    ),
+    uv_map!("rna_MappingInfoModifier_uvlayer_name_set", MappingInfoModifierData, uvlayer_name),
+    uv_map!("rna_UVProjectModifier_uvlayer_name_set", UVProjectModifierData, uvlayer_name),
+    uv_map!("rna_UVWarpModifier_uvlayer_name_set", UVWarpModifierData, uvlayer_name),
+    uv_map!("rna_WeightVGEditModifier_mask_tex_uvlayer_name_set", WeightVGEditModifierData, mask_tex_uvlayer_name),
+    uv_map!("rna_WeightVGMixModifier_mask_tex_uvlayer_name_set", WeightVGMixModifierData, mask_tex_uvlayer_name),
+    uv_map!(
+        "rna_WeightVGProximityModifier_mask_tex_uvlayer_name_set",
+        WeightVGProximityModifierData,
+        mask_tex_uvlayer_name
+    ),
+];
+
+pub fn register(r: &mut Registry) {
+    r.add(FUNCS);
 }

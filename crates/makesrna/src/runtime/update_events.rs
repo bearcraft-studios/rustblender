@@ -628,6 +628,7 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_AnimData_action_slot_update", Func::Update(|r, p, v| { call(r, p, v, "rna_AnimData_dependency_update")?; not_ported("rna_AnimData_action_slot_update: animrig::Slot::users_invalidate") })),
     ("rna_AnimData_update", Func::Update(|r, p, _| { tag(r, p, consts::ID_RECALC_TRANSFORM | consts::ID_RECALC_GEOMETRY | consts::ID_RECALC_ANIMATION)?; Ok(()) })),
     ("rna_Area_ui_type_update", Func::Update(|r, p, v| { call(r, p, v, "rna_Area_type_update")?; not_ported("rna_Area_ui_type_update: ED_area_tag_refresh") })),
+    ("rna_Attribute_update_data", Func::Update(|r, p, _| geometry(r, p, 0))),
     ("rna_AttributeGroup_update_active", Func::Update(|r, p, v| { call(r, p, v, "rna_Attribute_update_data")?; Ok(()) })),
     ("rna_BlenderProject_name_update", Func::Update(|r, p, v| { call(r, p, v, "rna_BlenderProject_update")?; r.add_notifier(consts::NC_WM | consts::ND_PROJECT_CHANGED, None); Ok(()) })),
     ("rna_BlenderProject_update", Func::Update(|r, _, _| { r.add_notifier(consts::NC_WINDOW, None); not_ported("rna_BlenderProject_update: project_mark_dirty") })),

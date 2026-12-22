@@ -24,6 +24,10 @@ def state():
     log.append([c.name for c in rig.pose.bones["Bone"].constraints])
     log.append([(m.name, m.is_active) for m in strip.modifiers])
     log.append([ob.use_extra_user, ob.users, ob.use_fake_user])
+    log.append([o.name for o in bpy.data.objects])
+    log.append([m.name for m in bpy.data.meshes])
+    log.append([ob.modifiers[i].vertex_group for i in (1, 2, 4)] + [m.uv_layer for m in ob.modifiers if m.type == "WAVE"])
+    log.append([ob.active_material_index, ob.lightgroup, ob.use_mesh_mirror_x, ob.data.use_mirror_x, strip.color_tag])
 
 
 def renamed():
@@ -105,8 +109,59 @@ def fake_and_extra_user():
     ob.use_extra_user = False
 
 
+def objects_named():
+    ob.name = "zebra"
+    ob.name = "Camera"
+    other.name = "a"
+    rig.name = "light"
+
+
+def objects_named_as_they_are():
+    ob.name = "Camera.001"
+    ob.name = "Camera"
+
+
+def objects_named_to_nothing():
+    other.name = ""
+    ob.name = "\u00fc" * 200
+
+
+def meshes_named():
+    ob.data.name = "Only"
+
+
+def groups_and_maps():
+    for m in ob.modifiers:
+        if hasattr(m, "vertex_group"):
+            m.vertex_group = "Group"
+        if m.type == "WAVE":
+            m.uv_layer = "UVMap"
+
+
+def groups_and_maps_there_are_none_of():
+    for m in ob.modifiers:
+        if hasattr(m, "vertex_group"):
+            m.vertex_group = "Grou"
+        if m.type == "WAVE":
+            m.uv_layer = "UV"
+
+
+def settings():
+    ob.active_material_index = 7
+    ob.lightgroup = "lights"
+    ob.use_mesh_mirror_x = True
+    strip.color_tag = "COLOR_03"
+
+
+def settings_back():
+    ob.lightgroup = ""
+    ob.use_mesh_mirror_x = False
+
+
 steps = [
     renamed, renamed_to_a_taken_name, renamed_to_nothing, renamed_with_quotes, renamed_long, taken_with_a_number,
     constraints, bone_constraints, one_that_no_curve_follows, active, pinned, pinned_another, unpinned,
     pinned_before_original_data, strips, strips_to_nothing, extra_user, fake_and_extra_user,
+    objects_named, objects_named_as_they_are, objects_named_to_nothing, meshes_named, groups_and_maps,
+    groups_and_maps_there_are_none_of, settings, settings_back,
 ]

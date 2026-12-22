@@ -4,16 +4,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Ported from source/blender/makesrna/intern/rna_ID.cc (v5.3.1), the RNA_RUNTIME half: names,
-// types and states. Renaming, copying, marking as an asset and library overrides wait for
+// types and states; and BKE_id_rename of blenkernel/intern/lib_id.cc. Copying, marking as an asset and library overrides wait for
 // blenkernel's IDs.
 
 //! IDs.
 
+use super::strncpy;
 use crate::consts::{
-    ID_FLAG_EMBEDDED_DATA, ID_FLAG_FAKEUSER, ID_FLAG_LINKED_AND_PACKED, ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED,
-    ID_TAG_NO_MAIN, ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN,
+    ID_FLAG_EMBEDDED_DATA, ID_FLAG_FAKEUSER, ID_FLAG_LINKED_AND_PACKED, ID_RECALC_GEOMETRY, ID_RECALC_SYNC_TO_EVAL,
+    ID_TAG_COPIED_ON_EVAL, ID_TAG_LOCALIZED, ID_TAG_NO_MAIN, ID_TAG_RUNTIME, ID_TAG_TEMP_MAIN, OB_MBALL,
 };
-use rna::{Data, Func, PROP_EDITABLE, PointerRna, Registry, Res, Rna, RnaError, rna_id_type_name};
+use blenkernel::main_namemap::{Listed, sorted_place, unique_name, valid_name};
+use rna::{Data, DataPtr, Func, PROP_EDITABLE, PointerRna, Registry, Res, Rna, RnaError, rna_id_type_name};
 use std::mem::offset_of;
 
 fn id<'a>(r: &'a Rna, p: &PointerRna) -> Res<&'a dna::ID> {
@@ -39,6 +41,90 @@ fn name_full_get(r: &Rna, p: &PointerRna) -> Res<Vec<u8>> {
         out.push(b']');
     }
     Ok(out)
+}
+
+/// `BKE_idtype_idcode_to_name`.
+fn type_name(code: [u8; 2]) -> &'static str {
+    match &code {
+        b"AC" => "Action",
+        b"GD" => "Annotation",
+        b"AR" => "Armature",
+        b"BR" => "Brush",
+        b"CF" => "CacheFile",
+        b"CA" => "Camera",
+        b"GR" => "Collection",
+        b"CU" => "Curve",
+        b"CV" => "Curves",
+        b"GP" => "GreasePencil",
+        b"IM" => "Image",
+        b"KE" => "Key",
+        b"LT" => "Lattice",
+        b"LI" => "Library",
+        b"LA" => "Light",
+        b"LP" => "LightProbe",
+        b"LS" => "FreestyleLineStyle",
+        b"MS" => "Mask",
+        b"MA" => "Material",
+        b"MB" => "Metaball",
+        b"ME" => "Mesh",
+        b"MC" => "MovieClip",
+        b"NT" => "NodeTree",
+        b"OB" => "Object",
+        b"PC" => "PaintCurve",
+        b"PL" => "Palette",
+        b"PA" => "ParticleSettings",
+        b"PT" => "PointCloud",
+        b"SC" => "Scene",
+        b"SR" => "Screen",
+        b"SO" => "Sound",
+        b"SK" => "Speaker",
+        b"TX" => "Text",
+        b"TE" => "Texture",
+        b"VF" => "Font",
+        b"VO" => "Volume",
+        b"WM" => "WindowManager",
+        b"WS" => "WorkSpace",
+        b"WO" => "World",
+        _ => "",
+    }
+}
+
+/// `BKE_id_rename` with `IDNewNameMode::RenameExistingNever`: `value`, or the nearest to it that is free.
+fn name_set(r: &mut Rna, p: &PointerRna, value: &[u8]) -> Res<()> {
+    let at = p.dna()?;
+    if name_get(r, p)? == value {
+        return Ok(());
+    }
+    let main = r.main()?;
+    let own: &dna::ID = main.dna(at)?;
+    let &[a, b, ..] = &own.name;
+    let ids: Vec<DataPtr> = main.ids([a, b]).into_iter().filter(|i| *i != at).collect();
+    let list: Vec<&dna::ID> = ids.iter().map(|i| main.dna(*i)).collect::<Res<_>>()?;
+    let of_library = list.iter().filter(|i| i.lib == own.lib);
+    let taken: Vec<Vec<u8>> = of_library.map(|i| bytes(i.name.get(2..).unwrap_or(&[]))).collect();
+    let name =
+        unique_name(&valid_name(value, type_name([a, b])), taken.iter().filter_map(|n| std::str::from_utf8(n).ok()));
+    let is_metaball = &[a, b] == b"OB" && i32::from(main.dna::<dna::Object>(at)?.r#type) == OB_MBALL;
+    let full: Vec<u8> = [a, b].into_iter().chain(name.bytes()).collect();
+    let names: Vec<Vec<u8>> = list.iter().map(|i| bytes(&i.name)).collect();
+    let listed: Vec<_> = list.iter().zip(&names).map(|(i, name)| Listed { lib: i.lib, name }).collect();
+    // The order is by name; the only ID of a type stays where it is.
+    let before = sorted_place(&listed, Listed { lib: own.lib, name: &full }, !own.lib.is_null());
+    let before = ids.get(before).copied();
+    let is_changed = bytes(&own.name) != full;
+    if is_changed {
+        strncpy(&mut r.main_mut()?.dna_mut::<dna::ID>(at)?.name, &full);
+    }
+    if !ids.is_empty() {
+        r.main_mut()?.move_id(at, before);
+    }
+    if is_changed {
+        r.id_tag_update(at, ID_RECALC_SYNC_TO_EVAL);
+        if is_metaball {
+            r.id_tag_update(at, ID_RECALC_GEOMETRY);
+        }
+    }
+    Ok(())
 }
 
 fn is_outside_of_main(tag: i32) -> bool {
@@ -96,6 +182,7 @@ static FUNCS: &[(&str, Func)] = &[
     ),
     ("rna_IDPreview_get", Func::PointerGet(preview_get)),
     ("rna_ID_name_get", Func::StringGet(name_get)),
+    ("rna_ID_name_set", Func::StringSet(name_set)),
     (
         // `ID_IS_EDITABLE`: linked data is not, but for some kinds in a library opened for it.
         "rna_ID_is_editable_get",

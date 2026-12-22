@@ -32,6 +32,7 @@ other = bpy.data.objects["Cube"]
 other.name = "Other"
 mesh = bpy.data.objects.new("Mesh", other.data)
 scene.collection.objects.link(mesh)
+mesh.vertex_groups.new(name="Group")
 modifiers = (("A", "SIMPLE_DEFORM", "angle"), ("B", "SMOOTH", "factor"), ("C", "CAST", "factor"),
              ("D", "WAVE", "speed"), ("E", "SOLIDIFY", "thickness"))
 for name, kind, prop in modifiers:
