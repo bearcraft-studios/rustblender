@@ -40,8 +40,6 @@ fn json(path: &Path) -> Value {
 struct Differences {
     counts: BTreeMap<String, (usize, usize)>,
     shown: BTreeMap<String, usize>,
-    /// What differs, each one.
-    all_wrong: Vec<String>,
 }
 
 impl Differences {
@@ -57,7 +55,6 @@ impl Differences {
             if *shown <= most {
                 println!("  {what}");
             }
-            self.all_wrong.push(what);
         }
     }
 
@@ -141,25 +138,9 @@ fn graph_of_objects_is_blenders() {
     assert_eq!(graphs("v503_depsgraph").wrong(), 0);
 }
 
-/// Relations that can't be made yet: their paths lead through callbacks of RNA that aren't ported, with
-/// how often each is missing. Whoever ports one takes its line out: the test fails until then.
-const WAIT_FOR_RNA: [(&str, usize); 1] = [
-    // `rna_SequenceEditor_strips_all_begin`.
-    (
-        "relations: missing SCScene|Parameters Component||DRIVER(sequence_editor.strips_all[\"Color\"].blend_alpha) -> \
-         SCScene|Sequencer Component||SEQUENCES_EVAL(): Driver -> Driven Property",
-        2,
-    ),
-];
-
 #[test]
 fn graph_of_relations_is_blenders() {
-    let mut wrong = graphs("v503_relations").all_wrong;
-    for (line, times) in WAIT_FOR_RNA {
-        assert_eq!(wrong.iter().filter(|w| *w == line).count(), times, "{line}");
-        wrong.retain(|w| w != line);
-    }
-    assert_eq!(wrong, Vec::<String>::new());
+    assert_eq!(graphs("v503_relations").wrong(), 0);
 }
 
 #[test]
