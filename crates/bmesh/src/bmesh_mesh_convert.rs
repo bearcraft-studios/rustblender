@@ -86,6 +86,19 @@ impl MeshData {
         at(f)..at(f + 1).max(at(f))
     }
 
+    /// The triangles of the faces by their vertices (`Mesh::corner_tris` read through `corner_verts`) and the face
+    /// of each (`Mesh::corner_tri_faces`). `face_normals` are the faces' own, which the triangles of a face of five
+    /// corners or more depend on. A corner outside the mesh gives `usize::MAX`.
+    #[must_use]
+    pub fn vert_tris(&self, face_normals: &[[f32; 3]]) -> (Vec<[usize; 3]>, Vec<usize>) {
+        let vert = |corner: u32| {
+            self.corner_verts.get(corner as usize).map_or(usize::MAX, |&v| usize::try_from(v).unwrap_or(usize::MAX))
+        };
+        let tris = blenkernel::mesh_tessellate::corner_tris(&self.as_mesh(), face_normals);
+        let faces = (0..self.faces_num()).flat_map(|f| std::iter::repeat_n(f, self.face(f).len().saturating_sub(2)));
+        (tris.into_iter().map(|tri| tri.map(vert)).collect(), faces.collect())
+    }
+
     /// The same mesh for the functions of `blenkernel`, without its attributes.
     #[must_use]
     pub fn as_mesh(&self) -> Mesh<'_> {

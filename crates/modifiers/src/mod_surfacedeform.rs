@@ -21,7 +21,6 @@ use crate::dna_modifier_types::*;
 use crate::mesh_build::at;
 use crate::modifier::{Bound, ModifierEvalContext};
 use blenkernel::mesh_normals::face_normals;
-use blenkernel::mesh_tessellate::corner_tris;
 use blenlib::math_base::{interpf, max_ff, min_ff, signf};
 use blenlib::math_geom::{
     area_tri_v2, closest_to_line_v2, dist_squared_to_line_segment_v3, interp_weights_poly_v2, interp_weights_tri_v3,
@@ -648,17 +647,13 @@ fn surface_deform_bind(
         target_polys_num: count(target.faces_num()),
     });
 
-    let view = target.as_mesh();
-    let corner_vert = |corner: u32| target.corner_verts.get(corner as usize).map_or(usize::MAX, |&v| at(v));
-    let tris: Vec<[usize; 3]> =
-        corner_tris(&view, &face_normals(&view)).into_iter().map(|tri| tri.map(corner_vert)).collect();
-    let tris_of = |f: usize| std::iter::repeat_n(f, target.face(f).len().saturating_sub(2));
+    let (tris, tri_faces) = target.vert_tris(&face_normals(&target.as_mesh()));
     let invert_vgroup = smd.flags & MOD_SDEF_INVERT_VGROUP != 0;
     let sparse_bind = smd.flags & MOD_SDEF_SPARSE_BIND != 0;
     let data = BindCalcData {
         tree: TrisTree::new(&target.positions, tris),
         target,
-        tri_faces: (0..target.faces_num()).flat_map(tris_of).collect(),
+        tri_faces,
         vert_edges,
         adjacency,
         edge_polys,

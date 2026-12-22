@@ -19,7 +19,6 @@
 use crate::mesh_build::at;
 use crate::mod_meshdeform::{MDefCell, MDefInfluence, MeshDeformBind, MeshDeformBound, MeshDeformGrid};
 use blenkernel::mesh_normals::face_normals;
-use blenkernel::mesh_tessellate::corner_tris;
 use blenkernel::object_bounds::minmax_v3;
 use blenlib::kdopbvh::{BVHTree, BVHTreeRayHit};
 use blenlib::math_base::max_ff;
@@ -461,12 +460,9 @@ fn setup<'a>(gridsize: i16, cage: &'a MeshData, vertexcos: &[Float3]) -> (Bind<'
         *halfwidth = *width * 0.5;
     }
 
-    let view = cage.as_mesh();
-    let normals = face_normals(&view);
-    let corner_vert = |corner: u32| cage.corner_verts.get(corner as usize).map_or(usize::MAX, |&v| at(v));
-    let faces = (0..cage.faces_num()).flat_map(|f| std::iter::repeat_n(f, cage.face(f).len().saturating_sub(2)));
-    let tris: Vec<([usize; 3], usize)> =
-        corner_tris(&view, &normals).into_iter().map(|tri| tri.map(corner_vert)).zip(faces).collect();
+    let normals = face_normals(&cage.as_mesh());
+    let (tris, faces) = cage.vert_tris(&normals);
+    let tris: Vec<([usize; 3], usize)> = tris.into_iter().zip(faces).collect();
     // `Mesh::bvh_corner_tris`: none without triangles.
     let tree = (!tris.is_empty()).then(|| {
         let mut tree = BVHTree::new(tris.len(), 0.0, 2);

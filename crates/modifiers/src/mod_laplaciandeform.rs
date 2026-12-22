@@ -18,7 +18,6 @@ use crate::dna_modifier_types::*;
 use crate::mesh_build::at;
 use crate::modifier::ModifierEvalContext;
 use blenkernel::mesh_normals::face_normals;
-use blenkernel::mesh_tessellate::corner_tris;
 use blenlib::linear_solver::LinearSolver;
 use blenlib::math_geom::{cotangent_tri_weight_v3, normal_tri_v3};
 use blenlib::math_vector::{cross_v3, dot_v3, len_squared_v3, mul_v3_fl, normalize_v3, sub_v3};
@@ -310,10 +309,7 @@ fn init_system(
     let Some(group) = anchor_group(lmd, mesh) else { return };
     let verts_num = vertex_cos.len();
     let index_anchors: Vec<usize> = (0..verts_num).filter(|&i| group.weight(i) > 0.0).collect();
-    let view = mesh.as_mesh();
-    let corner_vert = |corner: u32| mesh.corner_verts.get(corner as usize).map_or(usize::MAX, |&v| at(v));
-    let tris: Vec<[usize; 3]> =
-        corner_tris(&view, &face_normals(&view)).into_iter().map(|tri| tri.map(corner_vert)).collect();
+    let (tris, _) = mesh.vert_tris(&face_normals(&mesh.as_mesh()));
     cache.vertexco = Some(vertex_cos.to_vec());
     cache.verts_num = i32::try_from(verts_num).unwrap_or(i32::MAX);
     cache.system = Some(LaplacianSystem {
