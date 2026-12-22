@@ -1,0 +1,20 @@
+[
+["subscribe_all", []],
+["move_cube", ["any location", "cube's location", "cube's vector", "cube 7", "any object"]],
+["move_twice", ["any location", "cube's location", "cube's vector", "cube 7", "any object"]],
+["move_camera", ["any location", "any object"]],
+["hide", ["cube 7", "any object", "hiding", "hiding"]],
+["publish_vector", ["any location", "cube's location", "cube's vector", "cube 7", "any object"]],
+["publish_property", ["cube 7", "any object"]],
+["publish_pair", ["any location"]],
+["publish_type", ["any object"]],
+["publish_struct", ["any object"]],
+["clear_a", ["any object"]],
+["move_cube", ["any object"]],
+["clear_b", []],
+["move_cube", []],
+["hide", []],
+["subscribe_calls", []],
+["scale", ["follow 1", "raises", "follow 0", "after"]],
+["errors", ["TypeError: subscribe_rna: struct Object does not contain property nothing", "TypeError: subscribe_rna: expected property to be a string", "ValueError: subscribe_rna: Expected a pair (type, property_id)", "TypeError: subscribe_rna: only keyword arguments are supported", "TypeError: subscribe_rna() argument 3 must be tuple, not list", "TypeError: notify expects a function, found builtin_function_or_method", "TypeError: subscribe_rna() missing required argument 'notify' (pos 4)", "TypeError: subscribe_rna() missing required argument 'key' (pos 1)", "TypeError: publish_rna() missing required argument 'key' (pos 1)", "TypeError: publish_rna: only keyword arguments are supported", "TypeError: publish_rna: struct Object does not contain property nothing", "fine"]]
+]

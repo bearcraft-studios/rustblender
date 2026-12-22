@@ -9,8 +9,8 @@
 //! The message bus: who wants to know when a property changes. Regions subscribe each time they are
 //! drawn, to what they showed.
 //!
-//! Not ported: static messages, persistent subscribers (Python's `bpy.msgbus`) and the changes of an
-//! ID's address (`WM_msg_id_update`): no data moves here.
+//! Not ported: static messages and the changes of an ID's address (`WM_msg_id_update`, which persistent
+//! subscribers live through): no data moves here.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -28,17 +28,22 @@ pub struct RnaMessage<T, P, D> {
 /// `wmMsgSubscribeValueLink`: a subscriber, what it wants done and whether it was told something.
 type Link<O, N> = (O, N, bool);
 
+/// `wmMsgSubscribeKey`: when it was made among the others, and its subscribers.
+type Key<O, N> = (usize, Vec<Link<O, N>>);
+
 /// `wmMsgBus`, for subscribers `O` (the owner) with what they want done, `N`.
 #[derive(Debug)]
 pub struct MsgBus<T, P, D, O, N> {
     /// The subscribers of each key, tagged when it was published.
-    messages: HashMap<RnaMessage<T, P, D>, Vec<Link<O, N>>>,
+    messages: HashMap<RnaMessage<T, P, D>, Key<O, N>>,
+    /// How many keys there were, for their order.
+    made: usize,
     messages_tag_count: usize,
 }
 
 impl<T, P, D, O, N> Default for MsgBus<T, P, D, O, N> {
     fn default() -> Self {
-        MsgBus { messages: HashMap::new(), messages_tag_count: 0 }
+        MsgBus { messages: HashMap::new(), made: 0, messages_tag_count: 0 }
     }
 }
 
@@ -52,7 +57,14 @@ where
 {
     /// `WM_msg_subscribe_rna_params`. The same subscriber is there once.
     pub fn subscribe(&mut self, key: RnaMessage<T, P, D>, owner: O, notify: N) {
-        let links = self.messages.entry(key).or_default();
+        let links = &mut self
+            .messages
+            .entry(key)
+            .or_insert_with(|| {
+                self.made += 1;
+                (self.made, Vec::new())
+            })
+            .1;
         if !links.iter().any(|(o, n, _)| (*o, *n) == (owner, notify)) {
             links.push((owner, notify, false));
         }
@@ -66,7 +78,7 @@ where
     /// Keeps the subscribers of some owners.
     pub fn retain(&mut self, keep: impl Fn(&O) -> bool) {
         let tagged = &mut self.messages_tag_count;
-        self.messages.retain(|_, links| {
+        self.messages.retain(|_, (_, links)| {
             links.retain(|(o, _, tag)| {
                 let stays = keep(o);
                 *tagged -= usize::from(!stays && *tag);
@@ -78,7 +90,7 @@ where
 
     /// `WM_msg_publish_with_key`.
     fn publish_with_key(&mut self, key: &RnaMessage<T, P, D>) {
-        for (_, _, tag) in self.messages.get_mut(key).into_iter().flatten().filter(|l| !l.2) {
+        for (_, _, tag) in self.messages.get_mut(key).into_iter().flat_map(|k| &mut k.1).filter(|l| !l.2) {
             *tag = true;
             self.messages_tag_count += 1;
         }
@@ -100,12 +112,15 @@ where
         }
     }
 
-    /// `WM_msgbus_handle`: the subscribers that were told something since the last time.
+    /// `WM_msgbus_handle`: the subscribers that were told something since the last time, in the order of
+    /// their keys.
     pub fn handle(&mut self) -> Vec<(O, N)> {
         if std::mem::take(&mut self.messages_tag_count) == 0 {
             return Vec::new();
         }
-        let links = self.messages.values_mut().flatten();
+        let mut keys: Vec<&mut Key<O, N>> = self.messages.values_mut().filter(|k| k.1.iter().any(|l| l.2)).collect();
+        keys.sort_unstable_by_key(|k| k.0);
+        let links = keys.into_iter().flat_map(|k| &mut k.1);
         links.filter_map(|(o, n, tag)| std::mem::take(tag).then_some((*o, *n))).collect()
     }
 }

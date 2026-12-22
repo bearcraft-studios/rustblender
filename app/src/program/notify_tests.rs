@@ -17,7 +17,7 @@ use windowmanager::space::space_type as st;
 
 /// Regions that differ: those that stay undrawn, those drawn without need, those drawn another way. They
 /// only go down.
-const KNOWN: [usize; 3] = [56, 0, 0];
+const KNOWN: [usize; 3] = [24, 0, 0];
 /// Updates asked for that aren't ported, and changes that couldn't be made.
 const SEAMS: [usize; 2] = [89, 2432];
 

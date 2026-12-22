@@ -14,7 +14,7 @@
 use super::{Content, Program, RegionKey, panel};
 use dna::Ptr;
 use editors::screen::listen::{self, Lookup, Subject};
-use rna::{Data, DataPtr, FileData, PointerRna, PropId, PropRef, RnaData, StructId};
+use rna::{Data, DataPtr, FileData, PointerRna, PropId, PropRef, RnaData, StructId, UpdateEvent};
 use windowmanager::handlers::HandlerContext;
 use windowmanager::message_bus::{MsgBus, RnaMessage};
 use windowmanager::notifier::Notifier;
@@ -30,9 +30,19 @@ pub(super) enum Notify {
     TagRedraw,
     /// `WM_toolsystem_do_msg_notify_tag_refresh`.
     ToolRefresh,
+    /// `bpy_msgbus_notify`: a function of a script, by its number.
+    Script(u32),
 }
 
-pub(super) type Bus = MsgBus<StructId, PropId, DataKey, RegionKey, Notify>;
+/// Who subscribed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Owner {
+    Region(RegionKey),
+    /// An owner of a script, by its number.
+    Script(u32),
+}
+
+pub(super) type Bus = MsgBus<StructId, PropId, DataKey, Owner, Notify>;
 type Message = RnaMessage<StructId, PropId, DataKey>;
 
 fn data_key(data: &Data) -> Option<DataKey> {
@@ -133,8 +143,8 @@ impl Program {
     }
 
     /// `WM_msg_publish_rna`.
-    pub(super) fn publish(&mut self, ptr: &PointerRna, prop: PropId) {
-        if let Some(m) = message(ptr, Some(prop)) {
+    pub(super) fn publish(&mut self, ptr: &PointerRna, prop: Option<PropId>) {
+        if let Some(m) = message(ptr, prop) {
             self.bus.publish(m);
         }
     }
@@ -144,23 +154,47 @@ impl Program {
         let brna = self.scripts.s.brna;
         let Some(t) = brna.struct_find(type_) else { return };
         if let Some(prop) = brna.struct_find_property(t, prop) {
-            self.publish(&PointerRna::new(Some(owner), t, Data::Dna(data)), prop);
+            self.publish(&PointerRna::new(Some(owner), t, Data::Dna(data)), Some(prop));
         }
     }
 
     /// `WM_msgbus_handle`.
     pub(super) fn msgbus_handle(&mut self) {
-        for ((aref, region), notify) in self.bus.handle() {
-            match notify {
-                Notify::TagRedraw => {
+        for (owner, notify) in self.bus.handle() {
+            match (notify, owner) {
+                (Notify::Script(n), _) => self.scripts.msgbus_notify(n),
+                (Notify::TagRedraw, Owner::Region((aref, region))) => {
                     if let Some(area) = self.ctx.area_mut(self.win, aref) {
                         listen::region_do_msg_notify_tag_redraw(area, region);
                     }
                 }
-                Notify::ToolRefresh => {
+                (Notify::TagRedraw, Owner::Script(_)) => {}
+                (Notify::ToolRefresh, _) => {
                     self.not_ported("the tool system's refresh (WM_toolsystem_do_msg_notify_tag_refresh)");
                 }
             }
+        }
+    }
+
+    /// What scripts ask of the message bus, and of areas and regions.
+    pub(super) fn script_event(&mut self, event: UpdateEvent) {
+        match event {
+            UpdateEvent::MsgSubscribeRna { owner, data, type_: Some(t), prop, by, subscriber } => {
+                let ptr =
+                    PointerRna { owner_id: owner, ..PointerRna::new(None, t, data.map_or(Data::Null, Data::Dna)) };
+                if let Some(m) = message(&ptr, prop) {
+                    self.bus.subscribe(m, Owner::Script(by), Notify::Script(subscriber));
+                }
+            }
+            UpdateEvent::MsgClearByOwner { by } => self.bus.clear_by_owner(Owner::Script(by)),
+            UpdateEvent::TagRedraw { at } => {
+                for aref in self.ctx.area_refs(self.win) {
+                    let Some(area) = self.ctx.area_mut(self.win, aref) else { continue };
+                    let whole = area.address == at.addr;
+                    area.regionbase.iter_mut().filter(|r| whole || r.address == at.addr).for_each(|r| r.tag_redraw());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -168,7 +202,7 @@ impl Program {
     /// for and the properties of its buttons.
     pub(super) fn subscribe(&mut self, key: RegionKey) {
         const OB_MODE_PARTICLE_EDIT: i32 = 1 << 5;
-        self.bus.clear_by_owner(key);
+        self.bus.clear_by_owner(Owner::Region(key));
         let place = self.place(key);
         let mode = self.scripts.s.read(|r| {
             let object = r.context.as_ref().and_then(|c| c.object);
@@ -228,7 +262,7 @@ impl Program {
             }
         }
         for (m, notify) in wanted {
-            self.bus.subscribe(m, key, notify);
+            self.bus.subscribe(m, Owner::Region(key), notify);
         }
         self.note(unknown);
     }
@@ -293,6 +327,32 @@ mod tests {
             .unwrap();
         p.pull_spaces();
         p.do_notifiers();
+    }
+
+    /// `tests/data/msgbus_steps.py`, after whose steps Blender's bus told the functions
+    /// `msgbus_steps.json` names (tools/msgbus_reference.py).
+    #[test]
+    fn scripts_are_told_what_blender_tells_them() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut p = open(&root.join("assets/startup.blend"));
+        p.do_notifiers();
+        // Blender's script that is told of changes runs too.
+        p.scripts.py.import("bl_operators.copy_global_transform").unwrap_or_else(|e| panic!("{e}"));
+        let read = |name: &str| std::fs::read_to_string(root.join("tests/data").join(name)).unwrap();
+        let want: Vec<(String, Vec<String>)> = serde_json::from_str(&read("msgbus_steps.json")).unwrap();
+        let module =
+            p.scripts.py.run("msgbus_steps", &read("msgbus_steps.py"), false).unwrap_or_else(|e| panic!("{e}"));
+        let of = |name: &str| module.vars.borrow().get(name).unwrap().clone();
+        let steps = p.scripts.py.iterate(&of("steps")).unwrap();
+        assert_eq!(steps.len(), want.len());
+        for (step, (name, told)) in steps.iter().zip(&want) {
+            p.scripts.py.call_method(&of("log"), "clear", &[]).unwrap();
+            p.scripts.py.call(step, &[], &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            p.do_notifiers();
+            let log: Vec<String> =
+                p.scripts.py.iterate(&of("log")).unwrap().iter().map(|v| v.display().to_string()).collect();
+            assert_eq!(&log, told, "{name}");
+        }
     }
 
     /// What Blender's listeners and subscriptions give for these changes, by their code.

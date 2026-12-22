@@ -44,6 +44,7 @@ mod rna_curve;
 mod rna_grease_pencil;
 mod rna_image;
 mod rna_layer;
+mod rna_main;
 mod rna_mesh;
 mod rna_meta;
 mod rna_nodetree;
@@ -86,6 +87,7 @@ pub fn registry() -> Registry {
     rna_image::register(&mut r);
     rna_layer::register(&mut r);
     rna_curve::register(&mut r);
+    rna_main::register(&mut r);
     rna_mesh::register(&mut r);
     rna_meta::register(&mut r);
     rna_texture::register(&mut r);

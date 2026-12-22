@@ -660,7 +660,12 @@ impl Rna<'_> {
                 Data::Dna(at) => Some(at),
                 _ => None,
             };
-            self.events.push(UpdateEvent::MsgPublishRna { owner: ptr.owner_id, data, type_: ptr.type_, prop: r.prop });
+            self.events.push(UpdateEvent::MsgPublishRna {
+                owner: ptr.owner_id,
+                data,
+                type_: ptr.type_,
+                prop: Some(r.prop),
+            });
             if let (Some(id), Some(code), true) = (ptr.owner_id, id_code, use_deg_update)
                 && !ID_TYPES_WITHOUT_COPY_ON_EVAL.contains(&&code)
             {

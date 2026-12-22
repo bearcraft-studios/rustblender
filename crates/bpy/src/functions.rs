@@ -13,7 +13,7 @@ use dna::{View2D, WorkSpace, bToolRef};
 use editors::context::list_items;
 use editors::interface::view2d;
 use python::{Interp, Kwargs, Res, Value, object};
-use rna::{Data, PointerRna, PropertyKind};
+use rna::{Data, PointerRna, PropertyKind, UpdateEvent};
 use std::rc::Rc;
 
 /// `SPACE_VIEW3D` and so on, as a tool has them.
@@ -61,6 +61,12 @@ pub fn call(
             let Some(v) = view(s, ptr) else { return py.error("RuntimeError", "the region has no view") };
             let place = [view2d::view_to_region_x(&v, x), view2d::view_to_region_y(&v, y)];
             object(Array::new(place.map(|v| Value::Int(v as i64)).to_vec()))
+        }
+        ("Area" | "Region", "tag_redraw") => {
+            if let Data::Dna(at) = ptr.data {
+                s.send(UpdateEvent::TagRedraw { at });
+            }
+            Value::None
         }
         _ => return Ok(None),
     }))

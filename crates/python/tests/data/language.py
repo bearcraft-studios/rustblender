@@ -230,3 +230,12 @@ class Other:
 Made = type("Made", (Told, Other), {"own": "!", "twice": lambda self: self.own * 2}, extra=3)
 print(Made.__name__, Made.label, Made().say(), Made().twice(), Told.made, issubclass(Made, Other))
 print([c.__name__ for c in Made.__bases__], hasattr(Made, "nope"), type(Made()) is Made)
+
+
+class FromObject(object):
+    def __init__(self, n):
+        self.n = n
+
+
+one, other = object(), object()
+print(one is one, one is other, one == other, one is None, len({one, other}), FromObject(3).n)

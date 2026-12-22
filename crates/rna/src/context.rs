@@ -170,11 +170,24 @@ pub enum UpdateEvent {
     /// flags)`: each object of the view layer once it is synced again, which only the program can do.
     ViewLayerObjectsTagUpdate { scene: DataPtr, view_layer: DataPtr, flags: i32 },
     /// `WM_msg_publish_rna(mbus, ptr, prop)`; no `data` for what isn't the file's.
-    MsgPublishRna { owner: Option<DataPtr>, data: Option<DataPtr>, type_: Option<StructId>, prop: PropId },
+    MsgPublishRna { owner: Option<DataPtr>, data: Option<DataPtr>, type_: Option<StructId>, prop: Option<PropId> },
     /// `ED_view3d_stop_render_preview`, for the main regions of the editor's area.
     ViewStopRenderPreview { view: DataPtr },
     /// `WM_msg_publish_rna_prop(mbus, owner, data, type, prop)`.
     MsgPublishRnaProp { owner: DataPtr, data: DataPtr, type_: &'static str, prop: &'static str },
+    /// `WM_msg_subscribe_rna_params` of a script: the owner `by` wants its function `subscriber` called.
+    MsgSubscribeRna {
+        owner: Option<DataPtr>,
+        data: Option<DataPtr>,
+        type_: Option<StructId>,
+        prop: Option<PropId>,
+        by: u32,
+        subscriber: u32,
+    },
+    /// `WM_msgbus_clear_by_owner` for the owner `by` of a script.
+    MsgClearByOwner { by: u32 },
+    /// `ED_area_tag_redraw` or `ED_region_tag_redraw`.
+    TagRedraw { at: DataPtr },
 }
 
 /// `eReportType`, for the messages callbacks leave.

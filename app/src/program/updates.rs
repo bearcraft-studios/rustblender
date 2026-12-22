@@ -266,10 +266,21 @@ impl Program {
     /// `wm_event_do_notifiers`: does what the changes since the last time ask for. Called after an
     /// event was handled and before the window is drawn.
     pub fn do_notifiers(&mut self) {
-        let events = self.scripts.s.take_events();
-        if events.is_empty() {
-            return;
+        // What a script changes as it is told of a change comes the next time round; one that always changes
+        // something waits for the next event.
+        const ROUNDS: usize = 4;
+        for _ in 0..ROUNDS {
+            let events = self.scripts.s.take_events();
+            if events.is_empty() {
+                return;
+            }
+            self.do_events(events);
+            let problems = self.scripts.s.problems.take();
+            self.note(problems);
         }
+    }
+
+    fn do_events(&mut self, events: Vec<UpdateEvent>) {
         let mut notes: Vec<Notifier> = Vec::new();
         let mut published = Vec::new();
         let (mut is_tagged, mut resync) = (false, false);
@@ -288,9 +299,15 @@ impl Program {
                         notes.push(note);
                     }
                 }
-                (e @ (UpdateEvent::MsgPublishRnaProp { .. } | UpdateEvent::MsgPublishRna { .. }), _) => {
-                    published.push(e);
-                }
+                // In the order they came, once the notifiers were given out.
+                (
+                    e @ (UpdateEvent::MsgPublishRnaProp { .. }
+                    | UpdateEvent::MsgPublishRna { .. }
+                    | UpdateEvent::MsgSubscribeRna { .. }
+                    | UpdateEvent::MsgClearByOwner { .. }
+                    | UpdateEvent::TagRedraw { .. }),
+                    _,
+                ) => published.push(e),
                 // No render engine draws a view of its own yet (`RegionView3D::view_render`).
                 (UpdateEvent::ViewStopRenderPreview { .. }, _) => {}
                 // Main keeps no lists of the objects in collections: they are gathered when needed.
@@ -373,7 +390,7 @@ impl Program {
                 UpdateEvent::MsgPublishRnaProp { owner, data, type_, prop } => {
                     self.publish_prop(owner, data, type_, prop);
                 }
-                _ => {}
+                e => self.script_event(e),
             }
         }
         self.msgbus_handle();

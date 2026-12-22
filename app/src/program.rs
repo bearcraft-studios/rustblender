@@ -417,6 +417,7 @@ impl Program {
                 KeyConfig::default()
             });
         let (window_handlers, modal) = windowmanager::handlers::window_handlers();
+        scripts.file_was_read("");
         Ok(Program {
             ctx,
             win,

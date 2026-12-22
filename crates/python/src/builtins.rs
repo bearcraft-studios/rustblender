@@ -59,9 +59,8 @@ fn text(py: &Interp, v: Option<&Value>) -> Res<Text> {
     }
 }
 
-/// A class whose objects are made by a function.
-fn kind(py: &mut Interp, name: &str, new: impl Fn(&mut Interp, &[Value], Kwargs<'_>) -> Res<Value> + 'static) {
-    let class = Rc::new(Class {
+fn empty_class(name: &str) -> Rc<Class> {
+    Rc::new(Class {
         name: name.into(),
         module: "builtins".into(),
         bases: Vec::new(),
@@ -69,7 +68,12 @@ fn kind(py: &mut Interp, name: &str, new: impl Fn(&mut Interp, &[Value], Kwargs<
         attributes: RefCell::default(),
         names: RefCell::default(),
         made_from: RefCell::default(),
-    });
+    })
+}
+
+/// A class whose objects are made by a function.
+fn kind(py: &mut Interp, name: &str, new: impl Fn(&mut Interp, &[Value], Kwargs<'_>) -> Res<Value> + 'static) {
+    let class = empty_class(name);
     // The class itself comes first.
     let new = Value::native(name, move |py, args, kwargs| new(py, args.get(1..).unwrap_or_default(), kwargs));
     class.set(&"__new__".into(), new);
@@ -86,7 +90,8 @@ pub(crate) fn install(py: &mut Interp) {
             py.builtins.set(name, Value::Class(c));
         }
     }
-    kind(py, "object", |_, _, _| Ok(Value::None));
+    // Made as any class's are, each one a thing of its own.
+    py.builtins.set("object", Value::Class(empty_class("object")));
     kind(py, "type", |py, args, kwargs| match args {
         [name, bases, Value::Dict(names)] => new_type(py, name, bases, names, kwargs),
         _ => type_of(py, first(py, args)?),

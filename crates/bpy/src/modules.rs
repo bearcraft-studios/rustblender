@@ -219,6 +219,10 @@ pub(crate) fn standard(py: &mut Interp) {
         module(py, name, package);
     }
 
+    let m = module(py, "abc", false);
+    m.set("ABCMeta", Value::Class(plain_class("ABCMeta", "abc", None)));
+    m.set("abstractmethod", same("abstractmethod"));
+
     let m = module(py, "math", false);
     m.set("pi", Value::Float(std::f64::consts::PI));
     m.set("tau", Value::Float(std::f64::consts::TAU));
@@ -549,7 +553,6 @@ fn blender(py: &mut Interp, s: &Rc<Session>) {
     });
     // Operators written in Python come with the operators themselves.
     module(py, "bl_operators", true);
-    for name in ["bl_operators.geometry_nodes", "bl_operators.copy_global_transform"] {
-        module(py, name, false);
-    }
+    module(py, "bl_operators.geometry_nodes", false);
+    crate::msgbus::install(&module(py, "bpy.msgbus", false), s);
 }

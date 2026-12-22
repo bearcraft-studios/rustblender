@@ -14,6 +14,7 @@ mod functions;
 pub mod keymaps;
 pub mod layout;
 mod modules;
+mod msgbus;
 pub mod object;
 pub mod operators;
 pub mod session;

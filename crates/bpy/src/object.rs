@@ -216,6 +216,51 @@ pub fn set_property(py: &mut Interp, s: &Rc<Session>, ptr: &PointerRna, prop: Pr
     done.map_err(|e| failed(py, &what, &e))
 }
 
+/// `BPy_PropertyRNA`: a property of some data, not its value.
+pub struct Property {
+    s: Rc<Session>,
+    pub ptr: PointerRna,
+    pub prop: PropRef,
+}
+
+impl Object for Property {
+    fn type_name(&self) -> Text {
+        "bpy_prop".into()
+    }
+
+    fn get(&self, py: &mut Interp, name: &Text) -> Res<Option<Value>> {
+        if &**name == "data" {
+            return Ok(Some(pointer(&self.s, self.ptr.clone())));
+        }
+        let _ = py;
+        Ok(None)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Array {
+    /// Which number a letter means (`BaseMathObject`'s `x` and so on); a quaternion's first is `w`.
+    fn component(&self, name: &str) -> Option<usize> {
+        let quaternion = self.from.as_ref().is_some_and(|(s, ptr, prop)| {
+            let id = s.read(|r| r.definition(ptr, *prop));
+            id.is_ok_and(|id| s.brna.prop(id).subtype == rna::PROP_QUATERNION)
+        });
+        let at = ["x", "y", "z", "w"].iter().position(|n| *n == name);
+        match at {
+            Some(at) if quaternion => Some((at + 1) % 4),
+            _ => at.or_else(|| ["r", "g", "b", "a"].iter().position(|n| *n == name)),
+        }
+    }
+
+    /// The property it is the value of (`BaseMathObject::cb_user`).
+    pub fn owner(&self) -> Option<(&PointerRna, PropRef)> {
+        self.from.as_ref().map(|(_, ptr, prop)| (ptr, *prop))
+    }
+}
+
 impl Struct {
     fn type_(&self) -> StructId {
         self.ptr.type_.unwrap_or(StructId(u32::MAX))
@@ -233,6 +278,17 @@ impl Struct {
             },
             Ok(None) => py.error("ValueError", format!("path_resolve(\"{path}\") could not be resolved")),
             Err(e) => Err(failed(py, path, &e)),
+        }
+    }
+
+    /// `path_resolve(path, False)`.
+    pub fn resolve_property(&self, py: &mut Interp, path: &str) -> Res<Value> {
+        match self.s.read(|r| r.path_resolve(&self.ptr, path)) {
+            Ok(Some(found)) => match (found.prop, found.index) {
+                (Some(prop), None) => Ok(object(Property { s: self.s.clone(), ptr: found.ptr, prop })),
+                _ => self.resolve(py, path),
+            },
+            _ => self.resolve(py, path),
         }
     }
 
@@ -561,23 +617,28 @@ impl Object for Array {
     fn get(&self, _py: &mut Interp, name: &Text) -> Res<Option<Value>> {
         let values = self.values.borrow();
         let numbers = || values.iter().map(|v| v.as_float().unwrap_or(0.0));
-        let at = match &**name {
-            "x" | "r" => 0,
-            "y" | "g" => 1,
-            "z" | "b" => 2,
-            "w" | "a" => 3,
-            "length" | "magnitude" => return Ok(Some(Value::Float(numbers().map(|v| v * v).sum::<f64>().sqrt()))),
-            "length_squared" => return Ok(Some(Value::Float(numbers().map(|v| v * v).sum()))),
+        if let Some(at) = self.component(name) {
+            return Ok(values.get(at).cloned());
+        }
+        Ok(match &**name {
+            "length" | "magnitude" => Some(Value::Float(numbers().map(|v| v * v).sum::<f64>().sqrt())),
+            "length_squared" => Some(Value::Float(numbers().map(|v| v * v).sum())),
             "copy" | "to_tuple" => {
                 let all = values.clone();
                 let tuple = &**name == "to_tuple";
-                return Ok(Some(Value::native(name, move |_, _, _| {
+                Some(Value::native(name, move |_, _, _| {
                     Ok(if tuple { Value::tuple(all.clone()) } else { object(Array::new(all.clone())) })
-                })));
+                }))
             }
-            _ => return Ok(None),
-        };
-        Ok(values.get(at).cloned())
+            _ => None,
+        })
+    }
+
+    fn set(&self, py: &mut Interp, name: &Text, value: Value) -> Res<()> {
+        match self.component(name).filter(|at| *at < self.values.borrow().len()) {
+            Some(at) => self.set_item(py, &Value::Int(at as i64), value),
+            None => py.error("AttributeError", format!("'bpy_prop_array' object attribute '{name}' is read-only")),
+        }
     }
 
     fn item(&self, py: &mut Interp, key: &Value) -> Res<Value> {

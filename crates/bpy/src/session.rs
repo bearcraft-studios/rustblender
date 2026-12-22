@@ -52,6 +52,8 @@ pub struct Session {
     pub problems: RefCell<Vec<(String, usize)>>,
     /// What the changes ask of the program, until it takes them.
     events: RefCell<Vec<rna::UpdateEvent>>,
+    /// Who asked `bpy.msgbus` to be told what.
+    pub(crate) subscribers: RefCell<crate::msgbus::Subscribers>,
     /// Which panels inside panels were opened or closed.
     pub open: RefCell<FxHashMap<String, bool>>,
 }
@@ -87,10 +89,19 @@ pub fn plain_class(name: &str, module: &str, base: Option<&Rc<Class>>) -> Rc<Cla
 /// `bpy_struct`, with the function `bpy_types` calls by the class instead of by the data.
 fn root_class() -> Rc<Class> {
     let class = plain_class("bpy_struct", "bpy_types", None);
-    let resolve = Value::native_method("path_resolve", |py, args, _| {
+    let resolve = Value::native_method("path_resolve", |py, args, kwargs| {
         let me = args.first().cloned().unwrap_or(Value::None);
         match me.downcast::<Struct>() {
-            Some(s) => s.resolve(py, args.get(1).and_then(Value::as_str).unwrap_or_default()),
+            // Without its value, `coerce=False` gives the property itself.
+            Some(s) => {
+                let path = args.get(1).and_then(Value::as_str).unwrap_or_default();
+                let coerce = args.get(2).or_else(|| kwargs.iter().find(|k| &*k.0 == "coerce").map(|k| &k.1));
+                if matches!(coerce, Some(Value::Bool(false))) {
+                    s.resolve_property(py, path)
+                } else {
+                    s.resolve(py, path)
+                }
+            }
             None => py.error("TypeError", "path_resolve() needs data"),
         }
     });
@@ -129,6 +140,7 @@ impl Session {
             registered: RefCell::default(),
             problems: RefCell::default(),
             events: RefCell::default(),
+            subscribers: RefCell::default(),
             open: RefCell::default(),
         })
     }
@@ -520,6 +532,11 @@ impl Scripts {
     pub fn load_interface(&mut self) -> Result<(), String> {
         let package = self.py.import("bl_ui").map_err(|e| e.to_string())?;
         self.py.call_method(&package, "register", &[]).map_err(|e| e.to_string())?;
+        // Of the operators' scripts, those that are told of changes. Their operators come from the list of all.
+        let told = self.py.import("bl_operators.copy_global_transform");
+        if let Err(e) = told.and_then(|m| self.py.call_method(&m, "register", &[])) {
+            log::warn!("bl_operators.copy_global_transform: {e}");
+        }
         Ok(())
     }
 
