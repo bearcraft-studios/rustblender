@@ -106,7 +106,7 @@ def main():
 //
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Ported from these files of source/blender/makesrna/intern (v5.3.1) by tools/convert_update.py;
+// Ported from these files of source/blender/makesrna/intern (v5.3.1) by crates/makesrna/tools/convert_update.py;
 // run it again rather than change this:
 %s
 //! What changing a property asks for, where that is only to evaluate its ID again and to tell the

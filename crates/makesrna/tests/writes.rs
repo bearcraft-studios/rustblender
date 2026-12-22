@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Every property written through RNA, and what that changes in its data, against what the
-//! original's Python writes and then reads (`tools/write_values.py`, Blender 5.3.1).
+//! original's Python writes and then reads (`crates/makesrna/tools/write_values.py`, Blender 5.3.1).
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
