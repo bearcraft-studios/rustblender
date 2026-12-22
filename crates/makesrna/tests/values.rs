@@ -111,7 +111,6 @@ const UI_ANSWERS: usize = 3140;
 /// what is in them, so they are named instead of counted. One more fails the test, and so does one
 /// that is open again, until it is taken out here.
 const CLOSED: &[&str] = &[
-    "Action.layers",
     "Action.slots",
     "ActionConstraint.action_suitable_slots",
     "Curves.curve_offset_data",
@@ -138,7 +137,6 @@ const CLOSED: &[&str] = &[
     "ParticleSettings.texture_slots",
     "PointCloud.points",
     "Scene.keying_sets_all",
-    "SequenceEditor.strips_all",
     "ShapeKey.data",
     "ShapeKey.points",
     "SpaceSpreadsheet.tables",

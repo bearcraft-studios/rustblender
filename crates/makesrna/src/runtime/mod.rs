@@ -33,8 +33,10 @@ mod items;
 #[rustfmt::skip]
 #[allow(clippy::unnecessary_cast)]
 mod refine;
+mod anim_paths;
 #[allow(non_snake_case)]
 mod rna_ID;
+mod rna_action;
 mod rna_armature;
 mod rna_attribute;
 mod rna_brush;
@@ -47,9 +49,11 @@ mod rna_layer;
 mod rna_main;
 mod rna_mesh;
 mod rna_meta;
+mod rna_modifier;
 mod rna_nodetree;
 mod rna_object;
 mod rna_particle;
+mod rna_rigidbody;
 mod rna_rna;
 mod rna_scene;
 mod rna_screen;
@@ -76,6 +80,7 @@ pub fn registry() -> Registry {
     update::register(&mut r);
     update_events::register(&mut r);
     rna_ID::register(&mut r);
+    rna_action::register(&mut r);
     rna_armature::register(&mut r);
     rna_attribute::register(&mut r);
     rna_brush::register(&mut r);
@@ -90,9 +95,11 @@ pub fn registry() -> Registry {
     rna_main::register(&mut r);
     rna_mesh::register(&mut r);
     rna_meta::register(&mut r);
+    rna_modifier::register(&mut r);
     rna_texture::register(&mut r);
     rna_nodetree::register(&mut r);
     rna_object::register(&mut r);
+    rna_rigidbody::register(&mut r);
     rna_rna::register(&mut r);
     rna_scene::register(&mut r);
     rna_screen::register(&mut r);

@@ -17,9 +17,10 @@ use windowmanager::space::space_type as st;
 
 /// Regions that differ: those that stay undrawn, those drawn without need, those drawn another way. They
 /// only go down.
-const KNOWN: [usize; 3] = [24, 0, 0];
-/// Updates asked for that aren't ported, and changes that couldn't be made.
-const SEAMS: [usize; 2] = [89, 2432];
+const KNOWN: [usize; 3] = [6, 0, 0];
+/// Updates asked for that aren't ported (one more is reached since more changes can be made), and changes
+/// that couldn't be made.
+const SEAMS: [usize; 2] = [90, 1404];
 
 fn unesc(s: &str) -> String {
     let (mut out, mut chars) = (String::new(), s.chars());
@@ -172,11 +173,14 @@ fn changes_draw_what_blender_draws() {
             assert!(r.is_some(), "no region {name}");
         }
         let place = format!("{} {}", of_set["active"], of_set["tab"]);
-        for s in of_set["subjects"].as_array().unwrap() {
+        // All found before anything changes, as the script does: changes move and rename what paths name.
+        let subjects = of_set["subjects"].as_array().unwrap();
+        let found: Vec<_> = subjects.iter().map(|s| read(&p, &s["id"], s["path"].as_str().unwrap())).collect();
+        for (s, data) in subjects.iter().zip(found) {
             let path = s["path"].as_str().unwrap();
             let kind = s["type"].as_str().unwrap();
             let all = s["props"].as_array().unwrap();
-            let data = match read(&p, &s["id"], path) {
+            let data = match data {
                 Ok(d) => d,
                 Err(e) => {
                     *unwritten.entry(format!("{} {path}: {e}", s["id"])).or_default() += 2 * all.len();

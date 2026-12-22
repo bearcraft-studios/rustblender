@@ -280,6 +280,33 @@ fn collection_object_parented_sort_index_reset(r: &mut Rna, ob: DataPtr) -> Res<
     Ok(())
 }
 
+/// `BKE_object_empty_draw_type_set`: only an empty that shows an image has an `ImageUser`.
+fn empty_display_type_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
+    const OB_EMPTY: i16 = 0;
+    const OB_EMPTY_IMAGE: i32 = 8;
+    const IMA_ANIM_ALWAYS: i16 = 1 << 0;
+    let at = p.dna()?;
+    let ob: &mut dna::Object = r.main_mut()?.dna_mut(at)?;
+    ob.empty_drawtype = value as _;
+    let shows_image = ob.r#type == OB_EMPTY && value == OB_EMPTY_IMAGE;
+    let member = at.offset(offset_of!(dna::Object, iuser));
+    let main = r.main_mut()?;
+    match main.follow(member)? {
+        None if shows_image => {
+            let mut iuser: dna::ImageUser = bytemuck::Zeroable::zeroed();
+            iuser.flag |= IMA_ANIM_ALWAYS;
+            (iuser.frames, iuser.sfra) = (100, 1);
+            let new = main.alloc(at, <dna::ImageUser as dna::DnaStruct>::SDNA_INDEX, bytemuck::bytes_of(&iuser));
+            main.write(member, new.addr)
+        }
+        Some(old) if !shows_image => {
+            main.free(old);
+            main.write(member, dna::Ptr::NULL)
+        }
+        _ => Ok(()),
+    }
+}
+
 static FUNCS: &[(&str, Func)] = &[
     ("rna_Object_dependency_update", Func::Update(object_dependency_update)),
     ("rna_Object_hide_update", Func::Update(object_hide_update)),
@@ -419,6 +446,7 @@ static FUNCS: &[(&str, Func)] = &[
             Ok(())
         }),
     ),
+    ("rna_Object_empty_display_type_set", Func::EnumSet(empty_display_type_set)),
     (
         "rna_Object_rotation_axis_angle_set",
         // As in the original, the rotation mode is taken to be axis and angle.

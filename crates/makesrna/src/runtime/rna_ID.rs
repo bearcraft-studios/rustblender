@@ -122,6 +122,29 @@ static FUNCS: &[(&str, Func)] = &[
         }),
     ),
     (
+        "rna_ID_extra_user_set",
+        Func::BoolSet(|r, p, v| {
+            // `id_us_ensure_real`, `id_us_clear_real`.
+            const ID_TAG_EXTRAUSER: i32 = 1 << 4;
+            const ID_TAG_EXTRAUSER_SET: i32 = 1 << 5;
+            let id: &mut dna::ID = r.main_mut()?.dna_mut(p.dna()?)?;
+            let limit = i32::from(id.flag & ID_FLAG_FAKEUSER as i16 != 0);
+            if v {
+                id.tag |= ID_TAG_EXTRAUSER;
+                if id.us <= limit {
+                    id.us = limit + 1;
+                    id.tag |= ID_TAG_EXTRAUSER_SET;
+                }
+            } else if id.tag & ID_TAG_EXTRAUSER != 0 {
+                if id.tag & ID_TAG_EXTRAUSER_SET != 0 {
+                    id.us -= 1;
+                }
+                id.tag &= !(ID_TAG_EXTRAUSER | ID_TAG_EXTRAUSER_SET);
+            }
+            Ok(())
+        }),
+    ),
+    (
         "rna_ID_fake_user_set",
         Func::BoolSet(|r, p, v| {
             // `id_fake_user_set`, `id_fake_user_clear`.

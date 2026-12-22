@@ -355,6 +355,35 @@ mod tests {
         }
     }
 
+    /// `tests/data/setters_steps.py`, with what each step left in Blender (tools/setters_reference.py).
+    #[test]
+    fn names_and_orders_change_as_in_blender() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut p = open(&root.join("tests/data/v503_setters.blend"));
+        p.do_notifiers();
+        let read = |name: &str| std::fs::read_to_string(root.join("tests/data").join(name)).unwrap();
+        let want: Vec<(String, Vec<String>)> = serde_json::from_str(&read("setters_steps.json")).unwrap();
+        let module =
+            p.scripts.py.run("setters_steps", &read("setters_steps.py"), false).unwrap_or_else(|e| panic!("{e}"));
+        let of = |name: &str| module.vars.borrow().get(name).unwrap().clone();
+        let steps = p.scripts.py.iterate(&of("steps")).unwrap();
+        assert_eq!(steps.len(), want.len());
+        let mut wrong = Vec::new();
+        for (step, (name, left)) in steps.iter().zip(&want) {
+            p.scripts.py.call_method(&of("log"), "clear", &[]).unwrap();
+            for f in [step, &of("state")] {
+                p.scripts.py.call(f, &[], &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
+            p.do_notifiers();
+            let log = p.scripts.py.iterate(&of("log")).unwrap();
+            let log: Vec<String> = log.iter().map(|v| v.display().to_string()).collect();
+            assert_eq!(log.len(), left.len(), "{name}");
+            let differ = log.iter().zip(left).filter(|(a, b)| a != b);
+            wrong.extend(differ.map(|(a, b)| format!("{name}: {a}\n  Blender: {b}")));
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// The value is set, the script goes on, and it is said once.
     #[test]
     fn an_update_that_is_missing_stops_no_script() {

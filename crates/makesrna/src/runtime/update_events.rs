@@ -86,7 +86,7 @@ fn objects(r: &Rna, types: &[i32]) -> Res<Vec<DataPtr>> {
 
 /// Another update callback, called from one.
 fn call(r: &mut Rna, p: &PointerRna, v: PropRef, name: &'static str) -> Res<()> {
-    let all = [FUNCS, super::update::FUNCS, super::rna_space::FUNCS];
+    let all = [FUNCS, super::update::FUNCS, super::rna_space::FUNCS, super::rna_rigidbody::FUNCS];
     match all.iter().flat_map(|f| f.iter()).find(|f| f.0 == name) {
         Some((_, Func::Update(f))) => f(r, p, v),
         _ => not_ported(name),

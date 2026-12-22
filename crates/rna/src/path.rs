@@ -62,7 +62,8 @@ pub fn str_escape(s: &str) -> String {
 
 /// `BLI_str_unescape`: what the escapes it knows stand for; a backslash before anything else
 /// stays.
-fn str_unescape(s: &str) -> String {
+#[must_use]
+pub fn str_unescape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
