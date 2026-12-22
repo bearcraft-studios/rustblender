@@ -250,6 +250,12 @@ impl FileData {
         out
     }
 
+    /// All blocks of an ID, its own included.
+    pub(crate) fn blocks_of(&self, id: DataPtr) -> Vec<DataPtr> {
+        let all = self.scopes.get(&id.block).map_or(&[][..], Vec::as_slice);
+        all.iter().map(|&(base, block)| DataPtr { addr: Ptr(base), block }).collect()
+    }
+
     /// Whether what is written to a block is kept for [`FileData::take_changes`].
     fn is_followed(&self, block: u32) -> bool {
         let owner = self.blocks.get(block as usize).and_then(|b| self.blocks.get(b.owner as usize));

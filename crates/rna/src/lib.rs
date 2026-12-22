@@ -25,6 +25,7 @@ mod dna_renames;
 mod finish;
 mod idprop;
 mod internal_types;
+pub mod lib_id;
 mod native;
 mod path;
 mod state;

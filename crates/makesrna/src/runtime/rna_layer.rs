@@ -15,8 +15,11 @@ use crate::consts::{
     ID_RECALC_SYNC_TO_EVAL, LAYER_COLLECTION_EXCLUDE, LAYER_COLLECTION_HIDE, LAYER_COLLECTION_HOLDOUT,
     LAYER_COLLECTION_INDIRECT_ONLY, NC_IMAGE, NC_SCENE, ND_LAYER_CONTENT, ND_OB_ACTIVE,
 };
-use dna::{Base, Collection, CollectionChild, CollectionObject, ID, LayerCollection, Scene, ViewLayer, wmWindow};
-use rna::{CollectionPropertyIterator, DataPtr, Func, PointerRna, PropRef, Registry, Res, Rna, RnaError, UpdateEvent};
+use dna::{Base, Collection, CollectionChild, CollectionObject, ID, LayerCollection, Ptr, Scene, ViewLayer, wmWindow};
+use rna::{
+    CollectionPropertyIterator, DataPtr, Func, PointerRna, PropRef, Registry, ReportType, Res, Rna, RnaError,
+    UpdateEvent,
+};
 use std::mem::offset_of;
 
 /// The IDs a list's links point at, with the pointer `member` into them.
@@ -208,6 +211,27 @@ fn base_active_refresh(r: &mut Rna, scene: DataPtr, view_layer: DataPtr) {
     });
 }
 
+/// `rna_LayerObjects_active_object_set`.
+fn active_object_set(r: &mut Rna, p: &PointerRna, value: &PointerRna) -> Res<()> {
+    let view_layer = p.dna()?;
+    let mut basact = Ptr::NULL;
+    if !value.is_null() {
+        let ob = value.dna()?;
+        let bases = links(r, view_layer.offset(offset_of!(ViewLayer, object_bases)))?;
+        let main = r.main()?;
+        let base = bases.into_iter().find(|b| main.dna::<Base>(*b).is_ok_and(|b| b.object == ob.addr));
+        let Some(base) = base else {
+            let layer = dna::str_of(&main.dna::<ViewLayer>(view_layer)?.name).into_owned();
+            let object = dna::str_of(&main.dna::<ID>(ob)?.name).chars().skip(2).collect::<String>();
+            r.report(ReportType::Error, format!("ViewLayer '{layer}' does not contain object '{object}'"));
+            return Ok(());
+        };
+        basact = base.addr;
+    }
+    r.main_mut()?.dna_mut::<ViewLayer>(view_layer)?.basact = basact;
+    Ok(())
+}
+
 /// `rna_LayerCollection_exclude_update`: excluding or including again goes for those inside too,
 /// as the menu and the shortcuts do it.
 fn layer_collection_exclude_update(r: &mut Rna, p: &PointerRna, _: PropRef) -> Res<()> {
@@ -262,6 +286,7 @@ fn object_base_hide_viewport_update(r: &mut Rna, _: &PointerRna, _: PropRef) -> 
 }
 
 static FUNCS: &[(&str, Func)] = &[
+    ("rna_LayerObjects_active_object_set", Func::PointerSet(active_object_set)),
     (
         "rna_LayerCollection_children_lookupint",
         Func::CollectionLookupInt(|r, p, key| {
