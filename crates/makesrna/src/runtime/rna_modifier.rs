@@ -12,7 +12,7 @@
 use super::anim_paths::{Rename, animdata_fix_paths, infix};
 use super::{chars, rna_screen::links, strncpy};
 use crate::consts::{ID_RECALC_GEOMETRY, NC_OBJECT, NC_SCENE, ND_MODIFIER, ND_SEQUENCER};
-use blenlib::string_utils::split_name_number;
+use blenlib::string_utils::{fit, uniquename_fit};
 use dna::{
     Editing, ListBase, ModifierData, Object, Ptr, Scene, Strip, StripModifierData, bConstraint, bPose, bPoseChannel,
 };
@@ -137,36 +137,6 @@ fn info(type_: i32) -> (&'static str, bool, bool) {
 /// The longest names of the lists here, with the ending zero.
 const MAX_NAME: usize = 64;
 
-/// As much of `s` as fits into `max` bytes with the ending zero, never half a character.
-fn fit(s: &str, max: usize) -> &str {
-    let mut end = s.len().min(max.saturating_sub(1));
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s.get(..end).unwrap_or(s)
-}
-
-/// `BLI_uniquename_cb`.
-fn unique_name(name: &str, default: &str, is_taken: impl Fn(&str) -> bool) -> String {
-    let name = fit(if name.is_empty() { default } else { name }, MAX_NAME);
-    if !is_taken(name) {
-        return name.to_owned();
-    }
-    let (left, mut number) = split_name_number(name, '.');
-    loop {
-        number = number.wrapping_add(1);
-        let num = format!(".{number:03}");
-        let new = if left.is_empty() || num.len() + 1 >= MAX_NAME {
-            num
-        } else {
-            format!("{}{num}", fit(left, MAX_NAME - num.len()))
-        };
-        if !is_taken(&new) {
-            return new;
-        }
-    }
-}
-
 /// Gives the item at `at` of a list a name none of the others has (`BLI_uniquename`), `member` bytes into
 /// it. The name it had, and the new one.
 fn set_name(
@@ -186,7 +156,8 @@ fn set_name(
     for l in list.iter().filter(|l| l.addr != at.addr) {
         others.push(read(r, *l)?);
     }
-    let new = unique_name(&String::from_utf8_lossy(value), default, |n| others.iter().any(|o| o == n));
+    let name = String::from_utf8_lossy(value);
+    let new = uniquename_fit(fit(&name, MAX_NAME), default, '.', MAX_NAME, |n| others.iter().any(|o| o == n));
     let mut bytes = [0; MAX_NAME];
     strncpy(&mut bytes, new.as_bytes());
     r.main_mut()?.write(at.offset(member), bytes)?;

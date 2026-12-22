@@ -12,4 +12,3 @@
 pub mod bone_collections;
 pub mod fcurve;
 pub mod keyframing;
-pub mod names;

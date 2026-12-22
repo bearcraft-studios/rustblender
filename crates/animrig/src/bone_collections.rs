@@ -19,8 +19,11 @@
 //! Not here: overrides of libraries, and the paths of animation that follow a new name
 //! (`BKE_animdata_fix_paths`).
 
-use crate::names::{MAX_NAME, fit, uniquename_fit};
+use blenlib::string_utils::{fit, uniquename_fit};
 use std::cmp::Ordering;
+
+/// `MAXBONENAME` and the length of a bone collection's name, with the ending zero.
+pub const MAX_NAME: usize = 64;
 
 /// `eBoneCollection_Flag`.
 pub const BONE_COLLECTION_VISIBLE: u8 = 1 << 0;
