@@ -199,6 +199,7 @@ pub fn set_property(py: &mut Interp, s: &Rc<Session>, ptr: &PointerRna, prop: Pr
         },
         PropertyKind::Collection(_) => return Err(wrong(py)),
     };
+    let mut update = Ok(());
     let done = s.write(|r| {
         match new {
             New::Bool(v) => r.boolean_set(ptr, prop, v),
@@ -211,8 +212,15 @@ pub fn set_property(py: &mut Interp, s: &Rc<Session>, ptr: &PointerRna, prop: Pr
             New::Enum(v) => r.enum_set(ptr, prop, v),
             New::Pointer(v) => r.pointer_set(ptr, prop, &v),
         }?;
-        if r.property_update_check(ptr, prop)? { r.property_update(ptr, prop) } else { Ok(()) }
+        if r.property_update_check(ptr, prop)? {
+            update = r.property_update(ptr, prop);
+        }
+        Ok(())
     });
+    // The value is set, and Blender's updates raise nothing: the script goes on.
+    if let (Ok(()), Err(e)) = (&done, update) {
+        s.problem(format!("{what} was changed, but not all that follows from it is done: {e}"));
+    }
     done.map_err(|e| failed(py, &what, &e))
 }
 

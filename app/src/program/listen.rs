@@ -355,6 +355,18 @@ mod tests {
         }
     }
 
+    /// The value is set, the script goes on, and it is said once.
+    #[test]
+    fn an_update_that_is_missing_stops_no_script() {
+        let mut p = open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets/startup.blend"));
+        let script = "import bpy\nscene = bpy.data.scenes[0]\nfor n in (True, False, True):\n    \
+                      scene.show_subframe = n\nnow = scene.show_subframe\n";
+        let module = p.scripts.py.run("changes", script, false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(module.vars.borrow().get("now"), Some(python::Value::Bool(true))));
+        p.do_notifiers();
+        assert_eq!(p.problems.iter().filter(|m| m.contains("Scene.show_subframe was changed")).count(), 1);
+    }
+
     /// What Blender's listeners and subscriptions give for these changes, by their code.
     #[test]
     fn a_change_draws_the_regions_that_show_it() {
