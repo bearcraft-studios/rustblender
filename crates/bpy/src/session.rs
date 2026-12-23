@@ -18,6 +18,7 @@ use editors::interface::items::{Items, Operation};
 use editors::interface::layout::LayoutId;
 use editors::interface::panel::{Contents, Fill, PanelKind};
 use editors::interface::templates;
+use editors::interface::ui_list::{self, ListDyn};
 use editors::space_buttons;
 use python::{Class, Instance, Interp, Kwargs, PyError, Res, Value, object};
 use rna::{BlenderRna, Data, PointerRna, PropId, Rna, RnaData, StructId};
@@ -61,6 +62,8 @@ pub struct Session {
     pub(crate) subscribers: RefCell<crate::msgbus::Subscribers>,
     /// Which panels inside panels were opened or closed.
     pub open: RefCell<FxHashMap<String, bool>>,
+    /// What the lists have while the program runs (`uiList::dyn_data`).
+    pub lists: RefCell<FxHashMap<rna::DataPtr, ListDyn>>,
 }
 
 const KINDS: [&str; 12] = [
@@ -148,6 +151,7 @@ impl Session {
             events: RefCell::default(),
             subscribers: RefCell::default(),
             open: RefCell::default(),
+            lists: RefCell::default(),
         })
     }
 
@@ -502,11 +506,26 @@ impl Session {
 
     // Lists.
 
-    /// How many rows a list shows (`uilist_prepare`, for one that sizes itself).
-    pub fn list_rows(&self, rows: i32, most: i32, len: usize) -> usize {
-        let rows = if rows == 0 { 5 } else { rows };
-        let most = if most == 0 { 5 } else { most };
-        (len as i32).clamp(rows.min(most), most.max(rows)).max(0) as usize
+    /// Works on a list of a region and on what it has while the program runs.
+    pub fn with_list<T>(&self, at: rna::DataPtr, f: impl FnOnce(&mut dna::uiList, &mut ListDyn) -> T) -> rna::Res<T> {
+        let mut data = self.data.borrow_mut();
+        let data: &mut dyn rna::RnaData = &mut *data;
+        let mut list = ui_list::read(data, at)?;
+        let before = bytemuck::bytes_of(&list).to_vec();
+        let mut all = self.lists.borrow_mut();
+        let done = f(&mut list, all.entry(at).or_default());
+        if before != bytemuck::bytes_of(&list) {
+            ui_list::write(data, at, &list)?;
+        }
+        Ok(done)
+    }
+
+    /// `uilist_ensure`: the list a script asks for in the region it draws.
+    pub fn list_ensure(&self, idname: &str, list_id: &str, sort: (bool, bool), layout: i32) -> rna::Res<rna::DataPtr> {
+        let region = self.here().region.ok_or(rna::RnaError::NoData)?;
+        let at = ui_list::uilist_ensure(&mut *self.data.borrow_mut(), region, &format!("{idname}_{list_id}"), sort)?;
+        self.with_list(at, |l, _| l.layout_type = layout)?;
+        Ok(at)
     }
 
     /// `rna_uiGetIcon_rna_ptr`: the icon of some data.

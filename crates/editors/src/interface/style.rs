@@ -150,6 +150,13 @@ impl Ui<'_> {
         (self.fonts.width(&style, text) as f32 * aspect) as i32
     }
 
+    /// The place among a text's bytes that is `x` pixels from its start, drawn at `aspect`
+    /// (`BLF_str_offset_from_cursor_position`).
+    #[must_use]
+    pub fn string_offset_at(&self, fs: &uiFontStyle, text: &str, aspect: f32, x: i32) -> usize {
+        self.fonts.offset_at(&self.text_style(fs, 1.0 / aspect), text, x)
+    }
+
     /// `fontstyle_height_max`.
     #[must_use]
     pub fn string_height_max(&self, fs: &uiFontStyle) -> i32 {

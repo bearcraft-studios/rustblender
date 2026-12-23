@@ -19,10 +19,10 @@ use editors::interface::layout::{LayoutAlign, LayoutId};
 use editors::interface::property::WHOLE;
 use editors::interface::style::Align;
 use editors::interface::templates;
-use editors::interface::tree_view;
+use editors::interface::{tree_view, ui_list};
 use python::Res;
 use python::{Interp, Kwargs, Object, Value, object};
-use rna::{PointerRna, PropRef, PropertyKind};
+use rna::{Data, PointerRna, PropRef, PropertyKind};
 use std::any::Any;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -107,6 +107,9 @@ pub struct Record {
     pub steps: Vec<Step>,
     states: Vec<State>,
 }
+
+/// What a list a script draws keeps its `uiList` under.
+const OWN_DATA: &str = " uiList";
 
 /// `UILayout`.
 pub struct Layout {
@@ -242,6 +245,11 @@ impl Layout {
                     // A collection stands for its own type: `template_ID(view_layer.objects, "active")`.
                     _ => match pointer_of(v).cloned().or_else(|| crate::object::collection_pointer(v)) {
                         Some(p) => Arg::Data(p),
+                        // `UIList.draw_filter()` shows the list's own properties.
+                        None if matches!(v, Value::Instance(_)) => {
+                            let own = py.find_attribute(v, &OWN_DATA.into())?;
+                            own.and_then(|o| pointer_of(&o).cloned()).map_or(Arg::None, Arg::Data)
+                        }
                         None => Arg::None,
                     },
                 },
@@ -343,11 +351,7 @@ impl Layout {
                 Ok(Value::None)
             }
             "template_list" => {
-                let made = self.make(1);
-                let at = made.first().copied().unwrap_or(0);
-                step.makes = made;
-                self.push(step.clone());
-                self.list(py, &step, at)?;
+                self.list(py, step)?;
                 Ok(Value::None)
             }
             "context_pointer_set" | "context_string_set" => {
@@ -413,54 +417,144 @@ impl Layout {
         Ok(())
     }
 
-    /// The rows of a list, each drawn by its `UIList` (`uiTemplateList`, its default layout).
-    fn list(&self, py: &mut Interp, step: &Step, at: usize) -> Res<()> {
+    /// A step that isn't a function of `UILayout`, in the layout `at`; the layouts it makes.
+    fn also(&self, at: usize, name: &str, args: Vec<(&str, Arg)>, makes: usize) -> Vec<usize> {
+        let made = self.make(makes);
+        let args = args.into_iter().map(|(n, a)| (n.to_owned(), a)).collect();
+        let makes = made.clone();
+        self.push(Step { layout: at, name: name.to_owned(), args, makes, operation: None, about: None });
+        made
+    }
+
+    /// `template_uilist`: a list whose items are drawn by its `UIList`.
+    #[allow(clippy::too_many_lines)]
+    fn list(&self, py: &mut Interp, mut step: Step) -> Res<()> {
+        const COMPACT: i32 = 1;
+        const DOT: i64 = blenfont::Icon::DOT.0 as i64;
         let s = &self.s;
-        let kind = step.text("listtype_name").unwrap_or_default();
-        let Some(class) = s.class("UIList", kind) else {
+        let kind = step.text("listtype_name").unwrap_or_default().to_owned();
+        let id = step.text("list_id").unwrap_or_default().to_owned();
+        if kind == "UI_UL_list" && id.is_empty() {
+            s.problem(format!("template_list using default '{kind}' UIList class must provide a custom list_id"));
+            return Ok(());
+        }
+        let Some(class) = s.class("UIList", &kind) else {
             s.problem(format!("List type {kind} not found"));
             return Ok(());
         };
-        let data = pointer(s, step.data("dataptr"));
-        let active_data = pointer(s, step.data("active_dataptr"));
-        let name = |n: &str| -> Text { step.text(n).unwrap_or_default().into() };
-        let items = py.attribute(&data, &name("propname"))?;
-        let items = py.iterate(&items)?;
-        let active = py.attribute(&active_data, &name("active_propname"))?;
-        let list = py.construct(&class, &[], &[])?;
-        for (k, v) in [
-            ("layout_type", Value::str("DEFAULT")),
-            ("use_filter_show", Value::Bool(false)),
-            ("bitflag_filter_item", Value::Int(1 << 30)),
-        ] {
-            py.set_attribute(&list, &k.into(), v)?;
+        let (data_ptr, active_ptr) = (step.data("dataptr"), step.data("active_dataptr"));
+        if active_ptr.is_null() {
+            s.problem("template_list: No active data".into());
+            return Ok(());
         }
-        let rows = s.list_rows(step.int("rows"), step.int("maxrows"), items.len());
+        let (data, active_data) = (pointer(s, data_ptr), pointer(s, active_ptr));
+        let [propname, active_propname] =
+            ["propname", "active_propname"].map(|n| -> Text { step.text(n).unwrap_or_default().into() });
+        let items = match &data {
+            Value::None => Vec::new(),
+            data => {
+                let items = py.attribute(data, &propname)?;
+                py.iterate(&items)?
+            }
+        };
+        let active = py.attribute(&active_data, &active_propname)?.as_int().unwrap_or(0) as i32;
+
+        let layout_type = step.int("type");
+        let sort = (step.on("sort_reverse"), step.on("sort_lock"));
+        let at = s.list_ensure(&kind, &id, sort, layout_type).map_err(|e| failed(py, "template_list", &e))?;
+        let ptr = PointerRna::new(None, s.brna.struct_find("UIList").unwrap_or(rna::StructId(0)), Data::Dna(at));
+        // When the active item is another than when it was drawn last, it is scrolled to.
+        let found = s.with_list(at, |l, _| {
+            if active != l.list_last_activei {
+                l.flag |= ui_list::SCROLL_TO_ACTIVE_ITEM;
+                l.list_last_activei = active;
+            }
+            *l
+        });
+        let own = found.map_err(|e| failed(py, "template_list", &e))?;
+
+        let list = py.construct(&class, &[], &[])?;
+        let mut values = vec![(OWN_DATA.into(), pointer(s, ptr.clone()))];
+        for n in [
+            "layout_type",
+            "use_filter_show",
+            "filter_name",
+            "use_filter_invert",
+            "use_filter_sort_alpha",
+            "use_filter_sort_reverse",
+            "use_filter_sort_lock",
+        ] {
+            let n: Text = n.into();
+            values.push((n.clone(), py.attribute(&pointer(s, ptr.clone()), &n)?));
+        }
+        values.push(("list_id".into(), Value::str(&ui_list::list_id(&own, &kind))));
+        values.push(("bitflag_filter_item".into(), Value::Int(ui_list::FLT_ITEM.into())));
+        values.push(("bitflag_item_never_show".into(), Value::Int(ui_list::FLT_ITEM_NEVER_SHOW.into())));
+        for (k, v) in values {
+            py.set_attribute(&list, &k, v)?;
+        }
         let context = s.context_value();
-        for (i, one) in items.iter().take(rows).enumerate() {
-            let made = self.make(1);
-            let row = made.first().copied().unwrap_or(0);
-            self.push(Step {
-                layout: at,
-                name: "list row".into(),
-                args: vec![("active".into(), Arg::Bool(active.as_int() == Some(i as i64)))],
-                makes: made,
-                operation: None,
-                about: None,
+
+        // Which items to show, and in which order.
+        let mut dyn_ = s.lists.borrow().get(&at).cloned().unwrap_or_default();
+        let filter = py.find_attribute(&list, &"filter_items".into())?;
+        if layout_type == COMPACT {
+            (dyn_.filter_flags, dyn_.neworder) = (None, None);
+            (dyn_.items_len, dyn_.items_shown) = (items.len() as i32, items.len() as i32);
+        } else if let Some(f) = filter {
+            let answer = py.call(&f, &[context.clone(), data.clone(), Value::Str(propname.clone())], &[])?;
+            let mut both = py.iterate(&answer)?.into_iter();
+            let mut numbers = || -> Res<Vec<i32>> {
+                let all = both.next().unwrap_or(Value::None);
+                let all = if matches!(all, Value::None) { Vec::new() } else { py.iterate(&all)? };
+                Ok(all.iter().map(|v| v.as_int().unwrap_or(0) as i32).collect())
+            };
+            let (flags, order) = (numbers()?, numbers()?);
+            for what in dyn_.filtered_by_script(items.len(), flags, order) {
+                s.problem(format!("{kind}.filter_items(): {what} has another length than the items"));
+            }
+        } else {
+            dyn_.filter_and_sort(&own, items.len(), |i| {
+                let one = items.get(i).and_then(pointer_of);
+                one.map_or_else(String::new, |p| s.read(|r| Ok(ui_list::item_name(r, p))).unwrap_or_default())
             });
-            let f = py.attribute(&list, &"draw_item".into())?;
+        }
+        let (order, active_row) = dyn_.collect(&own, active);
+        let index = |n: i32| usize::try_from(n).ok().and_then(|n| order.get(n).copied());
+
+        let draw = py.find_attribute(&list, &"draw_item".into())?;
+        let draw_item = |py: &mut Interp, row: usize, org: usize, flags: i32| -> Res<()> {
+            let Some(one) = items.get(org) else { return Ok(()) };
+            let icon = match s.icon_of(one) {
+                DOT => 0,
+                i => i,
+            };
+            let Some(f) = &draw else {
+                // `uilist_draw_item_default`
+                let p = pointer_of(one).cloned().unwrap_or_default();
+                let named = s.read(|r| Ok(p.type_.and_then(|t| r.brna.srna(t).nameproperty)));
+                let named = named.ok().flatten().map(|n| s.brna.prop(n).identifier.to_string());
+                let (word, args) = match named {
+                    Some(n) => ("prop", vec![("data", Arg::Data(p)), ("property", Arg::Text(n))]),
+                    None => ("label", Vec::new()),
+                };
+                let more = [("text", Arg::Text(String::new())), ("icon_value", Arg::Int(icon as i32))];
+                let all = args.into_iter().chain(more).chain([("emboss", Arg::Bool(false))]).collect();
+                self.also(row, word, all, 0);
+                return Ok(());
+            };
             let all = [
                 context.clone(),
                 self.inside(row),
                 data.clone(),
                 one.clone(),
-                Value::Int(s.icon_of(one)),
+                Value::Int(icon),
                 active_data.clone(),
-                Value::Str(name("active_propname")),
-                Value::Int(i as i64),
-                Value::Int(0),
+                Value::Str(active_propname.clone()),
+                Value::Int(org as i64),
+                Value::Int(flags.into()),
             ];
-            let takes = match &f {
+            let takes = match f {
                 Value::Bound(b) => match &b.1 {
                     Value::Function(f) => python::parameter_names(f).len().saturating_sub(1),
                     _ => all.len(),
@@ -468,7 +562,68 @@ impl Layout {
                 _ => all.len(),
             };
             // Older ones don't ask for the index and the filter's flags.
-            py.call(&f, all.get(..takes.clamp(7, all.len())).unwrap_or(&all), &[])?;
+            py.call(f, all.get(..takes.clamp(7, all.len())).unwrap_or(&all), &[]).map(|_| ())
+        };
+
+        if layout_type == COMPACT {
+            step.name = "list row compact".into();
+            step.args.push(("items".into(), Arg::Int(dyn_.items_shown)));
+            let made = self.make(1);
+            step.makes.clone_from(&made);
+            let end = step.clone();
+            self.push(step.clone());
+            let row = made.first().copied().unwrap_or(0);
+            match index(active_row) {
+                Some(org) => draw_item(py, row, org, 0)?,
+                None => drop(self.also(row, "label", Vec::new(), 0)),
+            }
+            self.push(Step { layout: row, name: "list number".into(), makes: Vec::new(), ..end });
+            s.lists.borrow_mut().insert(at, dyn_);
+            return Ok(());
+        }
+
+        let (rows, maxrows) = (step.int("rows"), step.int("maxrows"));
+        let shown = s.with_list(at, |l, d| {
+            *d = dyn_.clone();
+            d.prepare(l, order.len() as i32, active_row, rows, maxrows)
+        });
+        let shown = shown.map_err(|e| failed(py, "template_list", &e))?;
+        step.args.push(("list".into(), Arg::Data(ptr.clone())));
+        let made = self.make(3);
+        step.makes.clone_from(&made);
+        let &[column, beside, all] = made.as_slice() else { return Ok(()) };
+        self.push(step.clone());
+        for n in shown.start_idx..shown.end_idx {
+            let Some(org) = index(n) else { continue };
+            let is_active = ("active", Arg::Bool(n == active_row));
+            let args = vec![
+                is_active.clone(),
+                ("index", Arg::Int(org as i32)),
+                ("active_dataptr", step.arg("active_dataptr").clone()),
+                ("active_propname", step.arg("active_propname").clone()),
+            ];
+            let &[row, whole] = self.also(column, "list row", args, 2).as_slice() else { continue };
+            let flags = dyn_.filter_flags.as_ref().and_then(|f| f.get(org).copied()).unwrap_or(0);
+            draw_item(py, row, org, flags)?;
+            self.also(whole, "list row end", vec![is_active], 0);
+        }
+        for _ in shown.end_idx.max(shown.start_idx)..shown.start_idx + shown.visual_items {
+            self.also(column, "label", Vec::new(), 0);
+        }
+        let own_arg = ("list", Arg::Data(ptr));
+        let len = order.len() as i32;
+        if len > shown.visual_items {
+            let numbers = [("at", shown.start_idx), ("rows", shown.visual_items), ("len", len)];
+            let numbers = numbers.map(|(n, v)| (n, Arg::Int(v)));
+            self.also(beside, "list scroll", [own_arg.clone()].into_iter().chain(numbers).collect(), 0);
+        }
+        let show = own.filter_flag & ui_list::FLT_SHOW != 0;
+        let made = self.also(all, "list bottom", vec![own_arg.clone()], usize::from(show));
+        if let Some(&at) = made.first() {
+            match py.find_attribute(&list, &"draw_filter".into())? {
+                Some(f) => drop(py.call(&f, &[context, self.inside(at)], &[])?),
+                None => drop(self.also(at, "list filter", vec![own_arg], 0)),
+            }
         }
         Ok(())
     }
@@ -741,8 +896,35 @@ fn one(i: &mut Items<'_, '_>, at: LayoutId, s: &Step) -> Vec<LayoutId> {
         }
         "menu_pie" => return vec![i.b.row(at, false)],
         "panel" | "panel_prop" => return templates::panel(i, at, s.text("idname").unwrap_or_default(), s.on("open")),
-        "template_list" => return vec![templates::list_box(i, at)],
-        "list row" => return vec![templates::list_row(i, at, s.on("active"))],
+        "template_list" => {
+            let Some((ptr, prop)) = property(i, at, s, "active_dataptr", "active_propname") else { return Vec::new() };
+            let Data::Dna(list) = s.data("list").data else { return Vec::new() };
+            return templates::list_box(i, at, list, Link { ptr, prop, index: WHOLE });
+        }
+        "list row" => {
+            let active = property(i, at, s, "active_dataptr", "active_propname");
+            let active = active.map(|(ptr, prop)| Link { ptr, prop, index: WHOLE });
+            return templates::list_row(i, at, s.on("active"), s.int("index"), active);
+        }
+        "list row end" => templates::list_row_end(i, at, s.on("active")),
+        "list scroll" => {
+            if let Data::Dna(list) = s.data("list").data {
+                templates::list_scroll(i, at, list, ["at", "rows", "len"].map(|n| s.int(n)));
+            }
+        }
+        "list bottom" => {
+            let ptr = s.data("list");
+            if let Data::Dna(list) = ptr.data {
+                return templates::list_bottom(i, at, list, &ptr).into_iter().collect();
+            }
+        }
+        "list filter" => templates::list_filter(i, at, &s.data("list")),
+        "list row compact" => return vec![i.b.row(at, true)],
+        "list number" => {
+            let active = property(i, at, s, "active_dataptr", "active_propname");
+            let active = active.map(|(ptr, prop)| Link { ptr, prop, index: WHOLE });
+            templates::list_number(i, at, active, s.int("items"));
+        }
         "label" => {
             i.label(at, text.unwrap_or_default(), s.icon());
         }

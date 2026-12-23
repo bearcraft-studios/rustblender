@@ -43,6 +43,8 @@ pub struct Active {
     pub text: String,
     /// All of it is selected, as when typing begins: the first key replaces it.
     pub select_all: bool,
+    /// The field of a property that is text; none while a number is typed.
+    pub field: Option<Box<super::list_ops::TextEdit>>,
 }
 
 /// `UI_PRECISION_FLOAT_SCALE`.
@@ -68,7 +70,7 @@ impl Program {
         // the window's modal handlers), and so does a button that is held, dragged or typed into,
         // wherever the pointer goes (`handler_region_menu`).
         let popups = !self.popups.is_empty();
-        let modal = popups || self.active.is_some() || self.toggling.is_some();
+        let modal = popups || self.active.is_some() || self.toggling.is_some() || self.list_drag.is_some();
         let mut done = action::CONTINUE;
         if modal {
             done = events.handlers_do(&user, &mut e, |e| self.handle(e));
@@ -241,6 +243,15 @@ impl Program {
         if let Some(t) = self.toggling.clone() {
             return self.drag_toggle_event(t, e);
         }
+        if let Some(d) = self.list_drag {
+            return self.list_drag_event(d, e);
+        }
+        if self.active.is_none() {
+            let done = self.handle_uilist_event(e);
+            if done != action::CONTINUE {
+                return done;
+            }
+        }
         if !self.popups.is_empty() {
             return self.handle_popups(e);
         }
@@ -256,6 +267,17 @@ impl Program {
                 action::CONTINUE
             }
             (LEFTMOUSE, KM_PRESS | KM_DBL_CLICK) => self.press_at(e),
+            // `do_but_TEX`: Return over a field begins typing too.
+            (EVT_RETKEY | EVT_PADENTER, KM_PRESS) => {
+                let but = self.button_at(e.xy).and_then(|at| {
+                    let b = self.block_mut(at)?.buttons.get(at.2)?;
+                    (b.kind == ButtonType::Text).then(|| (at, b.clone()))
+                });
+                match but {
+                    Some((at, b)) if self.text_begin(at, &b) => action::BREAK,
+                    _ => action::CONTINUE,
+                }
+            }
             (WHEELUPMOUSE | WHEELDOWNMOUSE, _) if e.modifier & KM_CTRL != 0 && self.step_number(e) => action::BREAK,
             _ => action::CONTINUE,
         }
@@ -272,6 +294,11 @@ impl Program {
                 let but = self.item_at(e.xy).and_then(|(level, item)| {
                     Some((level, self.popups.get(level)?.popup.block.buttons.get(item?)?.clone()))
                 });
+                if let Some((level, but)) = &but
+                    && self.list_drag_begin(Home::Popup(*level), but, e)
+                {
+                    return action::BREAK;
+                }
                 self.click(e.xy);
                 if let Some((level, but)) = but {
                     self.drag_toggle_wait(Home::Popup(level), but, e.xy);
@@ -313,7 +340,21 @@ impl Program {
                 dragchange: false,
                 text: String::new(),
                 select_all: false,
+                field: None,
             });
+            return action::BREAK;
+        }
+        if self.list_drag_begin(Home::Region(at.0), &b, e) {
+            return action::BREAK;
+        }
+        // `do_but_LISTROW`: the name over the row is typed into.
+        if b.kind == ButtonType::ListRow
+            && (e.val == KM_DBL_CLICK || e.modifier & KM_CTRL != 0)
+            && self.list_row_text(Home::Region(at.0), e)
+        {
+            return action::BREAK;
+        }
+        if b.kind == ButtonType::Text && self.text_begin(at, &b) {
             return action::BREAK;
         }
         if matches!(b.kind, ButtonType::Text | ButtonType::SearchMenu) {
@@ -441,6 +482,9 @@ impl Program {
     /// `do_but_textedit`, for numbers: keys edit the text, Return applies it, Escape keeps the old
     /// value, a press elsewhere applies it.
     fn text_editing(&mut self, mut a: Active, e: &Event) -> u8 {
+        if let Some(t) = a.field.take() {
+            return self.text_field_event(a, t, e);
+        }
         let b = self.block_mut(a.at).and_then(|b| b.buttons.get(a.at.2)).cloned();
         match (e.kind, e.val) {
             (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => self.active = None,

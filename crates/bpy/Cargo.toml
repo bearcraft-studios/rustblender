@@ -12,6 +12,7 @@ name = "bpy"
 
 [dependencies]
 blenfont.workspace = true
+bytemuck.workspace = true
 dna.workspace = true
 editors.workspace = true
 python.workspace = true
@@ -21,7 +22,6 @@ rustc-hash.workspace = true
 windowmanager.workspace = true
 
 [dev-dependencies]
-bytemuck.workspace = true
 blenloader.workspace = true
 interface.workspace = true
 makesrna.workspace = true

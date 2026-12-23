@@ -10,12 +10,13 @@
 //! interface_template_search.cc, `ED_area_header_switchbutton` of editors/screen/area.cc and
 //! `Layout::panel_prop` of editors/interface/interface_layout.cc (v5.3.1).
 
-use super::button::{ButtonType, Extra, block_flag, draw, flag};
-use super::items::{Items, Link, Operation, Separator};
+use super::button::{ButtonType, Emboss, Extra, block_flag, draw, flag};
+use super::items::{Items, Link, Operation, Separator, item};
 use super::layout::LayoutId;
 use super::property::{PropertyUi, WHOLE, rect_at};
+use super::view2d::scroll_width;
 use blenfont::Icon;
-use rna::{Data, PROP_NEVER_NULL, PROP_NEVER_UNLINK, PointerRna, PropRef};
+use rna::{Data, DataPtr, PROP_NEVER_NULL, PROP_NEVER_UNLINK, PointerRna, PropRef};
 
 /// The operators of a data-block's buttons, as Python names them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -399,23 +400,153 @@ pub fn id_tabs(
     }
 }
 
-/// The box of a list and the column its rows go in (the start of `template_uilist_layout_draw`).
-pub fn list_box(i: &mut Items<'_, '_>, layout: LayoutId) -> LayoutId {
-    let list = i.b.box_of(layout, ButtonType::ListBox);
-    let all = i.b.column(list, true);
+/// `Layout::list_box` with the layouts inside it (`template_uilist_layout_draw`): for the rows, for the rows
+/// with the scroll bar beside them, and for all. `active`: the property the rows choose.
+pub fn list_box(i: &mut Items<'_, '_>, layout: LayoutId, list: DataPtr, active: Link) -> Vec<LayoutId> {
+    let first = i.b.block.buttons.len();
+    let around = i.b.box_of(layout, ButtonType::ListBox);
+    if let Some(b) = i.b.block.buttons.get_mut(first) {
+        b.list = Some(list);
+        b.link = Some(Box::new(active));
+    }
+    let all = i.b.column(around, true);
     let row = i.b.row(all, false);
-    i.b.column(row, true)
+    let rows = i.b.column(row, true);
+    vec![rows, row, all]
 }
 
-/// A row of a list: its back, and over it the layout for what is in it.
-pub fn list_row(i: &mut Items<'_, '_>, column: LayoutId, active: bool) -> LayoutId {
+/// `uiLayoutListItemAddPadding`.
+pub fn list_item_padding(i: &mut Items<'_, '_>, row: LayoutId) {
+    let width = (5.0 * i.b.ui.scale()) as i32;
+    let sub = i.b.row(row, true);
+    i.b.set_fixed_size(sub, true);
+    i.set_current(sub);
+    i.add(ButtonType::Sepr, "", Icon::NONE, rect_at([0; 2], [width, 0]));
+    i.set_current(row);
+}
+
+/// A row of a list: its back, which makes the item `index` the active one, and over it the layout for what is
+/// in it; that layout's own row for [`list_row_end`].
+pub fn list_row(
+    i: &mut Items<'_, '_>,
+    column: LayoutId,
+    is_active: bool,
+    index: i32,
+    active: Option<Link>,
+) -> Vec<LayoutId> {
     let unit = i.b.ui.unit();
+    i.b.block.flag |= block_flag::LIST_ITEM;
     let over = i.b.overlap(column);
     let back = i.b.row(over, false);
     i.set_current(back);
     let b = i.add(ButtonType::ListRow, "", Icon::NONE, rect_at([0; 2], [unit * 10, unit]));
     if let Some(b) = i.b.block.buttons.get_mut(b) {
-        b.flag |= if active { flag::SELECT } else { 0 };
+        b.flag |= if is_active { flag::SELECT } else { 0 };
+        b.hardmax = index as f32;
+        b.link = active.map(Box::new);
     }
-    i.b.row(over, true)
+    let row = i.b.row(over, true);
+    list_item_padding(i, row);
+    vec![i.b.row(row, false), row]
+}
+
+/// What follows once an item was drawn.
+pub fn list_row_end(i: &mut Items<'_, '_>, row: LayoutId, is_active: bool) {
+    if is_active {
+        // `layout_list_set_labels_active`
+        let all = i.b.block.buttons.iter_mut().rev().take_while(|b| b.kind != ButtonType::ListRow);
+        for b in all.filter(|b| b.flag & flag::LIST_ITEM != 0) {
+            b.flag |= flag::SELECT;
+        }
+    }
+    list_item_padding(i, row);
+    i.b.block.flag &= !block_flag::LIST_ITEM;
+}
+
+/// The bar beside `rows` rows of `len` items.
+pub fn list_scroll(i: &mut Items<'_, '_>, row: LayoutId, list: DataPtr, [at, rows, len]: [i32; 3]) {
+    let size = [scroll_width(i.b.ui.user) as i32, i.b.ui.unit() * rows];
+    let column = i.b.column(row, false);
+    i.set_current(column);
+    let b = i.add(ButtonType::Scroll, "", Icon::NONE, rect_at([0; 2], size));
+    if let Some(b) = i.b.block.buttons.get_mut(b) {
+        b.value = f64::from(at);
+        (b.hardmin, b.hardmax) = (0.0, (len - rows) as f32);
+        (b.softmin, b.softmax) = (b.hardmin, b.hardmax);
+        b.list = Some(list);
+        b.extra = Extra::Scroll { visual_height: rows as f32 };
+    }
+}
+
+/// What is under the rows: the arrow that shows the filter's row, and the grip. The layout for the filter,
+/// if it is shown.
+pub fn list_bottom(i: &mut Items<'_, '_>, all: LayoutId, list: DataPtr, ptr: &PointerRna) -> Option<LayoutId> {
+    let unit = i.b.ui.unit();
+    let half = (unit as f32 * 0.5) as i32;
+    let show = i.rna.struct_find_property(ptr, "use_filter_show").ok().flatten();
+    let is_shown = show.is_some_and(|p| i.rna.boolean_get(ptr, p).unwrap_or(false));
+    let row = i.b.row(all, true);
+    i.set_current(row);
+    let emboss = std::mem::replace(&mut i.b.block.emboss, Emboss::None);
+    let icon = if is_shown { Icon::DISCLOSURE_TRI_DOWN } else { Icon::DISCLOSURE_TRI_RIGHT };
+    let b = i.add(ButtonType::Toggle, "", icon, rect_at([0; 2], [unit, half]));
+    if let Some(b) = i.b.block.buttons.get_mut(b) {
+        b.flag |= if is_shown { flag::SELECT } else { 0 };
+        b.link = show.map(|prop| Box::new(Link { ptr: ptr.clone(), prop, index: WHOLE }));
+        b.tip = Some(if is_shown { "Hide filtering options" } else { "Show filtering options" }.to_owned());
+    }
+    let b = i.add(ButtonType::Grip, "", Icon::GRIP, rect_at([0; 2], [unit * 10, half]));
+    if let Some(b) = i.b.block.buttons.get_mut(b) {
+        b.list = Some(list);
+    }
+    i.b.block.emboss = Emboss::Emboss;
+    let column = is_shown.then(|| {
+        let column = i.b.column(all, false);
+        i.set_current(column);
+        i.add(ButtonType::Sepr, "", Icon::NONE, rect_at([0; 2], [unit, (unit as f32 * 0.05) as i32]));
+        column
+    });
+    i.b.block.emboss = emboss;
+    i.set_current(all);
+    column
+}
+
+/// `uilist_draw_filter_default`.
+pub fn list_filter(i: &mut Items<'_, '_>, layout: LayoutId, ptr: &PointerRna) {
+    let sort = |name| {
+        let p = i.rna.struct_find_property(ptr, name).ok().flatten();
+        p.is_some_and(|p| i.rna.boolean_get(ptr, p).unwrap_or(false))
+    };
+    let (reverse, locked) = (sort("use_filter_sort_reverse"), sort("use_filter_sort_lock"));
+    let row = i.b.row(layout, false);
+    let switch = item::TOGGLE | item::ICON_ONLY;
+    let property = |i: &mut Items<'_, '_>, at, name, flags, icon, placeholder| {
+        if let Ok(Some(prop)) = i.rna.struct_find_property(ptr, name) {
+            let link = Link { ptr: ptr.clone(), prop, index: WHOLE };
+            i.property(at, &link, 0, flags, Some(""), icon, placeholder);
+        }
+    };
+    let sub = i.b.row(row, true);
+    property(i, sub, "filter_name", 0, Icon::VIEWZOOM, Some("Search"));
+    property(i, sub, "use_filter_invert", switch, Icon::ARROW_LEFTRIGHT, None);
+    if !locked {
+        let sub = i.b.row(row, true);
+        property(i, sub, "use_filter_sort_alpha", switch, Icon::NONE, None);
+        let icon = if reverse { Icon::SORT_DESC } else { Icon::SORT_ASC };
+        property(i, sub, "use_filter_sort_reverse", switch, icon, None);
+    }
+}
+
+/// The number at the end of a list of one row (`UILST_LAYOUT_COMPACT`): the active item's.
+pub fn list_number(i: &mut Items<'_, '_>, row: LayoutId, active: Option<Link>, items: i32) {
+    let unit = i.b.ui.unit();
+    i.set_current(row);
+    let b = i.add(ButtonType::Num, &format!("{items} :"), Icon::NONE, rect_at([0; 2], [unit * 5, unit]));
+    let value = active.as_ref().and_then(|l| super::property::button_value_get(i.rna, l).ok()).unwrap_or(0.0);
+    if let Some(b) = i.b.block.buttons.get_mut(b) {
+        b.value = value;
+        b.drawstr = format!("{} {}", b.str.trim_end(), value as i32);
+        b.link = active.map(Box::new);
+        b.flag |= if items == 0 { flag::DISABLED } else { 0 };
+    }
 }

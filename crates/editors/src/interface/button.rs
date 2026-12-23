@@ -311,6 +311,8 @@ pub struct Button {
     pub icon_overlay: Option<Box<(String, [u8; 4])>>,
     /// What runs after its value was applied (`UI_but_func_set`).
     pub func: Option<Box<crate::outliner::restrict::Callback>>,
+    /// The `uiList` it is part of: the box around it, its scroll bar, the grip.
+    pub list: Option<rna::DataPtr>,
     pub extra: Extra,
 }
 
@@ -353,6 +355,7 @@ impl Button {
             disabled_info: None,
             icon_overlay: None,
             func: None,
+            list: None,
             extra: Extra::None,
         }
     }

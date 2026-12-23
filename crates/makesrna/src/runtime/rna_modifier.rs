@@ -139,7 +139,7 @@ const MAX_NAME: usize = 64;
 
 /// Gives the item at `at` of a list a name none of the others has (`BLI_uniquename`), `member` bytes into
 /// it. The name it had, and the new one.
-fn set_name(
+pub(super) fn set_name(
     r: &mut Rna,
     list: &[DataPtr],
     at: DataPtr,

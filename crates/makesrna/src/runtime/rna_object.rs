@@ -133,19 +133,32 @@ fn material_editable(r: &Rna, p: &PointerRna, index: i32) -> Res<(u32, Option<&'
     Ok((if editable { PROP_EDITABLE } else { 0 }, None))
 }
 
-/// The vertex groups of the object's data and the number of the active one, from 1.
-fn active_group(r: &Rna, p: &PointerRna) -> Res<Option<(DataPtr, i32)>> {
+/// The vertex groups of the object's data and where the number of the active one is, from 1
+/// (`object_defgroup_active_index_get_p`).
+fn active_group_at(r: &Rna, p: &PointerRna) -> Res<Option<(DataPtr, DataPtr)>> {
     let main = r.main()?;
     let Some(list) = super::vertex_groups::list(r, p)? else { return Ok(None) };
     let data = main.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
     let data = data.ok_or(RnaError::NoData)?;
-    let index = match main.dna::<dna::ID>(data)?.name {
-        [b'M', b'E', ..] => main.dna::<Mesh>(data)?.vertex_group_active_index,
-        [b'L', b'T', ..] => main.dna::<dna::Lattice>(data)?.vertex_group_active_index,
-        [b'G', b'D', ..] => main.dna::<dna::bGPdata>(data)?.vertex_group_active_index,
-        _ => main.dna::<dna::GreasePencil>(data)?.vertex_group_active_index,
+    let member = match main.dna::<dna::ID>(data)?.name {
+        [b'M', b'E', ..] => offset_of!(Mesh, vertex_group_active_index),
+        [b'L', b'T', ..] => offset_of!(dna::Lattice, vertex_group_active_index),
+        [b'G', b'D', ..] => offset_of!(dna::bGPdata, vertex_group_active_index),
+        _ => offset_of!(dna::GreasePencil, vertex_group_active_index),
     };
-    Ok(Some((list, index)))
+    Ok(Some((list, data.offset(member))))
+}
+
+fn active_group(r: &Rna, p: &PointerRna) -> Res<Option<(DataPtr, i32)>> {
+    let Some((list, at)) = active_group_at(r, p)? else { return Ok(None) };
+    Ok(Some((list, r.main()?.read::<i32>(at)?)))
+}
+
+fn active_vertex_group_index_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
+    if let Some((_, at)) = active_group_at(r, p)? {
+        r.main_mut()?.write(at, value + 1)?;
+    }
+    Ok(())
 }
 
 /// `BKE_object_to_mat4`: location, rotation and scale with their deltas, without a parent.
@@ -631,6 +644,7 @@ static FUNCS: &[(&str, Func)] = &[
     ),
     ("rna_MaterialSlot_index_get", Func::IntGet(|_, p| Ok(slot_index(p)?.1 as i32))),
     ("rna_Object_active_material_index_set", Func::IntSet(active_material_index_set)),
+    ("rna_Object_active_vertex_group_index_set", Func::IntSet(active_vertex_group_index_set)),
     ("rna_Object_data_set", Func::PointerSet(data_set)),
     ("rna_Object_lightgroup_set", Func::StringSet(lightgroup_set)),
     ("rna_Object_mesh_symmetry_x_set", Func::BoolSet(|r, p, v| mesh_symmetry_set(r, p, v, ME_SYMMETRY_X))),

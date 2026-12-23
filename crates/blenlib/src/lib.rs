@@ -21,6 +21,7 @@ pub mod easing;
 pub mod eigen_inverse;
 pub mod eigen_svd;
 pub mod expr_pylike_eval;
+pub mod fnmatch;
 pub mod fraction;
 pub mod hash;
 pub mod hash_tables;

@@ -14,6 +14,7 @@ use super::button::{ButtonType, Emboss, Extra, block_flag, flag};
 use super::items::{Items, Link, item};
 use super::layout::{LayoutAlign, LayoutId};
 use super::property::{WHOLE, rect_at};
+use super::templates::list_item_padding;
 use super::view2d::scroll_width;
 use crate::context::list_items;
 use blenfont::Icon;
@@ -30,16 +31,6 @@ pub struct TreeItem<'a, 'b, 'r> {
     pub is_interactive: bool,
     /// `build_row`.
     pub build_row: BuildRow<'a, 'b, 'r>,
-}
-
-/// `uiLayoutListItemAddPadding`.
-fn add_padding(i: &mut Items<'_, '_>, row: LayoutId) {
-    let width = (5.0 * i.b.ui.scale()) as i32;
-    let sub = i.b.row(row, true);
-    i.b.set_fixed_size(sub, true);
-    i.set_current(sub);
-    i.add(ButtonType::Sepr, "", Icon::NONE, rect_at([0; 2], [width, 0]));
-    i.set_current(row);
 }
 
 /// `TreeViewLayoutBuilder::build_row`.
@@ -70,7 +61,7 @@ fn build_row<'b, 'r>(i: &mut Items<'b, 'r>, column: LayoutId, height: i32, one: 
         i.add(ButtonType::Label, "", Icon::NONE, rect_at([0; 2], [unit, margin]));
     }
     let row = i.b.row(content, true);
-    add_padding(i, row);
+    list_item_padding(i, row);
     // `add_indent`, in a flat list.
     let indent = i.b.row(row, true);
     i.b.set_fixed_size(indent, true);
@@ -85,7 +76,7 @@ fn build_row<'b, 'r>(i: &mut Items<'b, 'r>, column: LayoutId, height: i32, one: 
             b.flag |= flag::SELECT;
         }
     }
-    add_padding(i, row);
+    list_item_padding(i, row);
     i.b.block.emboss = previous;
 }
 

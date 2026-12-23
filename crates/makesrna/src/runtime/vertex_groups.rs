@@ -10,6 +10,7 @@
 
 //! The vertex groups of the owner object's data, which settings name or number from 1.
 
+use super::rna_modifier::set_name;
 use super::{chars, rna_attribute::uv_map_names, rna_screen::links, strncpy};
 use dna::*;
 use rna::{DataPtr, Func, PointerRna, Registry, Res, Rna, RnaError};
@@ -32,6 +33,16 @@ pub fn list(r: &Rna, p: &PointerRna) -> Res<Option<DataPtr>> {
 
 fn groups(r: &Rna, p: &PointerRna) -> Res<Option<Vec<DataPtr>>> {
     list(r, p)?.map(|l| links(r, l)).transpose()
+}
+
+/// `rna_VertexGroup_name_set` (`BKE_object_defgroup_set_name`).
+fn vertex_group_name_set(r: &mut Rna, p: &PointerRna, value: &[u8]) -> Res<()> {
+    let Some(all) = groups(r, p)? else { return Ok(()) };
+    let data = r.main()?.follow(p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(Object, data)))?;
+    if r.main()?.dna::<dna::ID>(data.ok_or(RnaError::NoData)?)?.name.starts_with(b"GP") {
+        return Err(RnaError::NotPorted("BKE_grease_pencil_vgroup_name_update".into()));
+    }
+    set_name(r, &all, p.dna()?, offset_of!(bDeformGroup, name), value, "Group").map(drop)
 }
 
 /// The names of an object's vertex groups.
@@ -231,4 +242,5 @@ static FUNCS: &[(&str, Func)] = &[
 
 pub fn register(r: &mut Registry) {
     r.add(FUNCS);
+    r.add(&[("rna_VertexGroup_name_set", Func::StringSet(vertex_group_name_set))]);
 }

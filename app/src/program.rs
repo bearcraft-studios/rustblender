@@ -8,6 +8,7 @@
 
 mod drag_toggle;
 mod handlers;
+mod list_ops;
 mod listen;
 mod navigate;
 #[cfg(test)]
@@ -37,7 +38,7 @@ use draw::engines::overlay::OverlaySettings;
 use draw::engines::workbench::ViewShading;
 use draw::{Gpu, GpuScene, Renderer};
 use editors::context::Context as Place;
-use editors::interface::button::{Block, ButtonType, flag};
+use editors::interface::button::{Block, ButtonType, Emboss, flag};
 use editors::interface::panel::{self, Panel, Surroundings};
 use editors::interface::property::button_value_get;
 use editors::interface::style::{Ui, style_default};
@@ -125,6 +126,8 @@ pub struct Program {
     active: Option<handlers::Active>,
     /// A press on a button that is on or off, which others can follow.
     toggling: Option<drag_toggle::Toggling>,
+    /// A list's scroll bar or grip that is held.
+    list_drag: Option<list_ops::ListDrag>,
     /// The window's events so far, for clicks and drags.
     pub events: windowmanager::event::EventState,
     /// `win->runtime->eventstate->modifier` as the event being handled left it.
@@ -405,7 +408,7 @@ fn find_button(block: &Block, at: [f32; 2]) -> Option<usize> {
                 | ButtonType::SeprSpacer
                 | ButtonType::Roundbox
                 | ButtonType::ListBox
-        );
+        ) || (b.kind == ButtonType::Text && matches!(b.emboss, Emboss::None | Emboss::NoneOrStatus));
         inside && !passive && !b.has(flag::DISABLED | flag::HIDDEN | flag::SCROLLED)
     })
 }
@@ -456,6 +459,7 @@ impl Program {
             hover: None,
             active: None,
             toggling: None,
+            list_drag: None,
             events: windowmanager::event::EventState::default(),
             popups: Vec::new(),
             popups_changed: false,
@@ -713,6 +717,7 @@ impl Program {
                 Some(s) => self.shown.insert(key, s),
                 None => self.shown.remove(&key),
             };
+            self.show_typed();
             self.layout_time += t.elapsed();
         }
         let top =
@@ -824,7 +829,11 @@ impl Program {
             self.popups_changed = true;
             return true;
         }
-        self.press(&b)
+        let done = self.press(&b);
+        if done {
+            self.redraw_region(at.0, true);
+        }
+        done
     }
 
     /// Goes to the workspace of a tab.
@@ -864,6 +873,8 @@ impl Program {
             ButtonType::Row | ButtonType::Tab | ButtonType::ButMenu => {
                 Some(self.scripts.s.write(|r| r.enum_set(&l.ptr, l.prop, b.hardmax as i32)))
             }
+            // The row's item becomes the active one (`apply_but_ROW`).
+            ButtonType::ListRow => Some(self.scripts.s.write(|r| r.int_set(&l.ptr, l.prop, b.hardmax as i32))),
             _ => None,
         }
     }

@@ -58,7 +58,7 @@ pub(super) const POPUP_EPS: [f32; 2] = [0.375; 2];
 
 impl Program {
     /// The blocks of a region with where they are in it, and what [`to_block`] needs.
-    fn blocks(&self, home: Home) -> (Vec<(&Block, [f32; 2])>, [f32; 2]) {
+    pub(super) fn blocks(&self, home: Home) -> (Vec<(&Block, [f32; 2])>, [f32; 2]) {
         match home {
             Home::Region(key) => {
                 let Some(shown) = self.shown.get(&key) else { return Default::default() };
@@ -78,7 +78,7 @@ impl Program {
     }
 
     /// A place of the window in the region's pixels.
-    fn in_home(&self, home: Home, xy: [i32; 2]) -> Option<[f32; 2]> {
+    pub(super) fn in_home(&self, home: Home, xy: [i32; 2]) -> Option<[f32; 2]> {
         let r = match home {
             Home::Region((area, region)) => self.ctx.region(self.win, area, region)?.winrct,
             Home::Popup(n) => self.popups.get(n)?.popup.region,
@@ -87,7 +87,7 @@ impl Program {
     }
 
     /// `button_find_mouse_over_ex` with `labeledit`: also of buttons that can't be used now.
-    fn button_find_mouse_over(&self, home: Home, xy: [i32; 2]) -> Option<&Button> {
+    pub(super) fn button_find_mouse_over(&self, home: Home, xy: [i32; 2]) -> Option<&Button> {
         let at = self.in_home(home, xy)?;
         // `region_contains_point_px`.
         let inside = match home {
