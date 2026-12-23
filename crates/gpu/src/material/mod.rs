@@ -7,6 +7,7 @@
 //! and parameters are in `gpu_material_library`.
 
 pub mod gpu_codegen;
+pub mod gpu_material;
 pub mod gpu_material_library;
 mod gpu_material_library_generated;
 pub mod gpu_node_graph;

@@ -41,9 +41,9 @@ fn default_material() -> GPUNodeGraph {
         };
         let link = (&socket[1..] == "L").then(|| normals.next().unwrap());
         uniform.push(&socket[1..] == "U");
-        ins.push(GPUNodeStack { ty: Some(ty), value: Some(value), link });
+        ins.push(GPUNodeStack { ty: Some(ty), value: Some(value), link, ..Default::default() });
     }
-    let mut outs = vec![GPUNodeStack { ty: Some(GPUType::Closure), value: None, link: None }];
+    let mut outs = vec![GPUNodeStack { ty: Some(GPUType::Closure), ..Default::default() }];
     let extra = vec![
         GPUNodeLink::Constant(GPUConstantData::Float(vec![1.0])),
         GPUNodeLink::Constant(GPUConstantData::Float(vec![f32::from_bits(1_095_307_227)])),

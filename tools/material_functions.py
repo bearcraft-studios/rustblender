@@ -49,6 +49,8 @@ def main():
             if params is None:
                 continue
             if name in rows and rows[name] != (path.name, params):
+                # `GPUFunctionDictionary::add` (Map) leaves the entry that is there, and `add_function` frees the
+                # new one (gpu_shader_dependency.cc:319).
                 skipped.append(f"{path.name}: {name} is declared twice, the first is kept")
                 continue
             rows[name] = (path.name, params)

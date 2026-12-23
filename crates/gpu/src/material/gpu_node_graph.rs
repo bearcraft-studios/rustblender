@@ -137,6 +137,8 @@ pub struct GPUMaterialAttribute {
     pub is_default_color: bool,
     pub is_hair_length: bool,
     pub is_hair_intercept: bool,
+    /// `GPU_DEFAULT_1`: ones and not zeros where a mesh has none.
+    pub default_is_one: bool,
 }
 
 /// What a texture of the material shows: an image with its user and sampler, a row of the colour
@@ -146,7 +148,7 @@ pub struct GPUTextureSource {
     /// The image's lasting number, none for bands and skies.
     pub image: Option<u64>,
     /// The image user's frame, layer, pass, view and tile, where there is one.
-    pub iuser: Option<[i32; 5]>,
+    pub iuser: Option<[i32; 9]>,
     pub colorband: Option<u32>,
     pub sky: Option<u32>,
     /// `GPUSamplerState` as bits.
@@ -187,6 +189,10 @@ pub struct GPUNodeStack {
     /// None is the original's `std::monostate`.
     pub value: Option<GPUConstantData>,
     pub link: Option<GPUNodeLink>,
+    pub hasinput: bool,
+    pub hasoutput: bool,
+    /// The type of the socket the value comes from (`eNodeSocketDatatype`).
+    pub sockettype: i16,
 }
 
 /// What `gpu_uniformbuffer_link` asks of the node's socket: no `SOCK_HIDE_VALUE`, and a type of
@@ -194,6 +200,8 @@ pub struct GPUNodeStack {
 pub trait GPUNodeSockets {
     fn input_can_be_uniform(&self, index: usize) -> bool;
 }
+
+const NO_PLACE: u32 = u32::MAX;
 
 /// `GPUNodeGraph`.
 #[derive(Clone, Debug, Default)]
@@ -212,6 +220,9 @@ pub struct GPUNodeGraph {
     pub uniform_attrs_hash_code: u32,
     pub layer_attrs: Vec<Option<GPULayerAttr>>,
     next_uid: u32,
+    /// Where each node is in `nodes`, by its number (`NO_PLACE` before it is there and after it is
+    /// pruned): what the original has in a link's pointer.
+    places: Vec<u32>,
 }
 
 /// `GPU_vertformat_safe_attr_name` (gpu_vertex_format.cc): eleven letters and digits made of the
@@ -283,7 +294,77 @@ fn gpu_uniform_set_function_from_type(ty: GPUType) -> Option<&'static str> {
     }
 }
 
+const NEAR_ZERO: f32 = 1e-5;
+const NEAR_ONE: f32 = 1.0 - 1e-5;
+
 impl GPUNodeStack {
+    /// The value's numbers, zeros where there are none.
+    #[must_use]
+    pub fn vec(&self) -> [f32; 4] {
+        let mut out = [0.0; 4];
+        match &self.value {
+            Some(GPUConstantData::Float(values)) => out.iter_mut().zip(values).for_each(|(o, v)| *o = *v),
+            Some(GPUConstantData::Int(values)) => out.iter_mut().zip(values).for_each(|(o, v)| *o = *v as f32),
+            Some(GPUConstantData::Bool(value)) => out = [f32::from(u8::from(*value)), 0.0, 0.0, 0.0],
+            None => {}
+        }
+        out
+    }
+
+    /// Whether it is linked, has a value of another kind than asked for, or `test` holds for it.
+    fn linked_or(&self, test: impl Fn(&GPUConstantData) -> Option<bool>) -> bool {
+        self.link.is_some() || self.value.as_ref().and_then(test).unwrap_or(true)
+    }
+
+    /// `might_be_tinted`: whether it can be another color than a gray.
+    #[must_use]
+    pub fn might_be_tinted(&self) -> bool {
+        self.linked_or(|v| match v {
+            GPUConstantData::Float(v) => v.get(..3).map(|v| v.windows(2).any(|w| w.first() != w.last())),
+            _ => None,
+        })
+    }
+
+    /// `socket_not_zero`.
+    #[must_use]
+    pub fn socket_not_zero(&self) -> bool {
+        self.linked_or(|v| match v {
+            GPUConstantData::Float(v) if v.len() == 1 => v.first().map(|v| v.clamp(0.0, 1.0) > NEAR_ZERO),
+            GPUConstantData::Int(v) if v.len() == 1 => v.first().map(|v| *v != 0),
+            GPUConstantData::Bool(v) => Some(*v),
+            _ => None,
+        })
+    }
+
+    /// `socket_not_one`.
+    #[must_use]
+    pub fn socket_not_one(&self) -> bool {
+        self.linked_or(|v| match v {
+            GPUConstantData::Float(v) if v.len() == 1 => v.first().map(|v| v.clamp(0.0, 1.0) < NEAR_ONE),
+            GPUConstantData::Int(v) if v.len() == 1 => v.first().map(|v| *v != 1),
+            GPUConstantData::Bool(v) => Some(!*v),
+            _ => None,
+        })
+    }
+
+    /// `socket_not_black`.
+    #[must_use]
+    pub fn socket_not_black(&self) -> bool {
+        self.linked_or(|v| match v {
+            GPUConstantData::Float(v) => v.get(..3).map(|v| v.iter().any(|v| v.clamp(0.0, 1.0) > NEAR_ZERO)),
+            _ => None,
+        })
+    }
+
+    /// `socket_not_white`.
+    #[must_use]
+    pub fn socket_not_white(&self) -> bool {
+        self.linked_or(|v| match v {
+            GPUConstantData::Float(v) => v.get(..3).map(|v| v.iter().any(|v| v.clamp(0.0, 1.0) < NEAR_ONE)),
+            _ => None,
+        })
+    }
+
     /// `GPU_constant(const GPUNodeStack &)`; a socket without a value gives four zeros.
     pub fn constant(&self) -> GPUNodeLink {
         GPUNodeLink::Constant(self.value.clone().unwrap_or(GPUConstantData::Float(vec![0.0; 4])))
@@ -297,7 +378,29 @@ impl GPUNodeStack {
 
 impl GPUNodeGraph {
     pub fn node(&self, uid: u32) -> Option<&GPUNode> {
-        self.nodes.iter().find(|node| node.uid == uid)
+        self.nodes.get(*self.places.get(uid as usize)? as usize)
+    }
+
+    fn node_mut(&mut self, uid: u32) -> Option<&mut GPUNode> {
+        self.nodes.get_mut(*self.places.get(uid as usize)? as usize)
+    }
+
+    /// `BLI_addtail(&graph->nodes, node)`.
+    fn add_node(&mut self, node: GPUNode) {
+        if let Some(place) = self.places.get_mut(node.uid as usize) {
+            *place = self.nodes.len() as u32;
+        }
+        self.nodes.push(node);
+    }
+
+    /// Notes again where each node is, after some were taken out.
+    fn renumber_places(&mut self) {
+        self.places.fill(NO_PLACE);
+        for (place, node) in self.nodes.iter().enumerate() {
+            if let Some(slot) = self.places.get_mut(node.uid as usize) {
+                *slot = place as u32;
+            }
+        }
     }
 
     /// The output a link points at, if its node still stands.
@@ -308,6 +411,7 @@ impl GPUNodeGraph {
     fn gpu_node_create(&mut self, name: &str) -> GPUNode {
         let uid = self.next_uid;
         self.next_uid += 1;
+        self.places.push(NO_PLACE);
         GPUNode {
             uid,
             name: name.to_owned(),
@@ -441,7 +545,7 @@ impl GPUNodeGraph {
                 self.gpu_node_input_link(&mut node, inputs.next()?, ty);
             }
         }
-        self.nodes.push(node);
+        self.add_node(node);
         Some(outputs)
     }
 
@@ -488,7 +592,7 @@ impl GPUNodeGraph {
                 totin -= 1;
             }
         }
-        self.nodes.push(node);
+        self.add_node(node);
         Some(outputs)
     }
 
@@ -526,7 +630,7 @@ impl GPUNodeGraph {
             output.is_zone_io = i >= out_argument_count;
             output.is_duplicate = output.is_zone_io;
         }
-        self.nodes.push(node);
+        self.add_node(node);
     }
 
     /// `GPU_attribute` (with `gpu_node_graph_add_attribute`); the default colour, hair length and
@@ -573,6 +677,7 @@ impl GPUNodeGraph {
                     is_default_color,
                     is_hair_length,
                     is_hair_intercept,
+                    default_is_one: false,
                 }));
                 self.attributes.len() - 1
             }
@@ -580,6 +685,15 @@ impl GPUNodeGraph {
         };
         self.add_users(&GPUDataSource::Attr(index), 1);
         GPUNodeLink::Attr(index)
+    }
+
+    /// `GPU_attribute_with_default` with `GPU_DEFAULT_1`: ones where a mesh has no such attribute.
+    pub fn attribute_default_one(&mut self, link: &GPUNodeLink) {
+        if let GPUNodeLink::Attr(index) = link
+            && let Some(Some(attr)) = self.attributes.get_mut(*index)
+        {
+            attr.default_is_one = true;
+        }
     }
 
     /// `GPU_uniform_attribute`: the link and the attribute's hash.
@@ -634,7 +748,7 @@ impl GPUNodeGraph {
     }
 
     /// `GPU_image`.
-    pub fn image(&mut self, image: u64, iuser: Option<[i32; 5]>, sampler_state: u32) -> GPUNodeLink {
+    pub fn image(&mut self, image: u64, iuser: Option<[i32; 9]>, sampler_state: u32) -> GPUNodeLink {
         let source = GPUTextureSource { image: Some(image), iuser, colorband: None, sky: None, sampler_state };
         GPUNodeLink::Image(self.add_texture(source, false))
     }
@@ -643,7 +757,7 @@ impl GPUNodeGraph {
     pub fn image_tiled(
         &mut self,
         image: u64,
-        iuser: Option<[i32; 5]>,
+        iuser: Option<[i32; 9]>,
         sampler_state: u32,
     ) -> (GPUNodeLink, GPUNodeLink) {
         let source = GPUTextureSource { image: Some(image), iuser, colorband: None, sky: None, sampler_state };
@@ -691,7 +805,7 @@ impl GPUNodeGraph {
         let mut stack = vec![start.node];
         let mut zone_stack: Vec<u32> = Vec::new();
         while let Some(uid) = stack.pop().or_else(|| zone_stack.pop()) {
-            let Some(node) = self.nodes.iter_mut().find(|node| node.uid == uid) else { continue };
+            let Some(node) = self.node_mut(uid) else { continue };
             if node.tag & tag != 0 {
                 continue;
             }
@@ -736,6 +850,7 @@ impl GPUNodeGraph {
         let (kept, freed): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.nodes).into_iter().partition(|node| node.tag != GPU_NODE_TAG_NONE);
         self.nodes = kept;
+        self.renumber_places();
         for input in freed.iter().flat_map(|node| &node.inputs) {
             self.add_users(&input.source, -1);
         }
@@ -767,9 +882,88 @@ impl GPUNodeGraph {
     }
 }
 
-/// C's `%g` for the widths the bump node passes: six significant digits, no trailing zeros.
+/// `%g` of `SNPRINTF` (the C library's): six significant digits without trailing zeros, with an
+/// exponent below -4 or above 5.
 fn format_g(value: f32) -> String {
-    let text = format!("{value:.6}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.is_empty() || text == "-" { "0".to_owned() } else { text.to_owned() }
+    let value = f64::from(value);
+    if !value.is_finite() {
+        let text = if value.is_nan() { "nan" } else { "inf" };
+        return if value.is_sign_negative() { format!("-{text}") } else { text.to_owned() };
+    }
+    let trimmed = |text: &str| {
+        if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_owned() } else { text.to_owned() }
+    };
+    let scientific = format!("{value:.5e}");
+    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent = exponent.parse::<i32>().unwrap_or(0);
+    if (-4..6).contains(&exponent) {
+        return trimmed(&format!("{value:.*}", (5 - exponent) as usize));
+    }
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{}e{sign}{:02}", trimmed(digits), exponent.unsigned_abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Worked out in Python from the lines of `BLI_ghashutil_uinthash` (BLI_ghash_utils.cc:76).
+    #[test]
+    fn numbers_hash_as_blender_s_function_does() {
+        for (key, hash) in [
+            (0x0, 0xac85e9bd),
+            (0x1, 0x9d1ca0ca),
+            (0x2, 0x8eb3ebd8),
+            (0x1234, 0xcfc391e0),
+            (0xdeadbeef, 0x5e8b7e4e),
+            (0xffffffff, 0xee985707),
+        ] {
+            assert_eq!(ghashutil_uinthash(key), hash);
+        }
+    }
+
+    /// `'%g'` of the same floats in Blender's Python, which has it from the C library's rules.
+    #[test]
+    fn widths_are_written_as_percent_g_does() {
+        for (value, text) in [
+            (0.1, "0.1"),
+            (1.0, "1"),
+            (0.0, "0"),
+            (1e-05, "1e-05"),
+            (0.0001, "0.0001"),
+            (0.00012345678, "0.000123457"),
+            (123456.7, "123457"),
+            (999999.5, "1e+06"),
+            (1234567.0, "1.23457e+06"),
+            (1000.0, "1000"),
+            (0.3333333, "0.333333"),
+            (-2.5, "-2.5"),
+            (3.4e+38, "3.4e+38"),
+            (16777216.0, "1.67772e+07"),
+        ] {
+            assert_eq!(format_g(value), text);
+        }
+    }
+
+    /// Every link finds its node, wherever `stack_link` put it and whatever was pruned.
+    #[test]
+    fn nodes_are_found_by_their_numbers() {
+        let mut graph = GPUNodeGraph::default();
+        let value = |v: f32| GPUNodeLink::Uniform(GPUConstantData::Float(vec![v]));
+        let mut links = Vec::new();
+        for i in 0..100 {
+            links.push(graph.link("set_value", vec![value(i as f32)]).unwrap().remove(0));
+        }
+        graph.outlink_surface = links.get(70).cloned();
+        graph.prune_unused();
+        assert_eq!(graph.nodes.len(), 1);
+        for (i, link) in links.iter().enumerate() {
+            let GPUNodeLink::Output(reference) = link else { panic!("not an output") };
+            assert_eq!(graph.node(reference.node).map(|node| node.uid), (i == 70).then_some(reference.node));
+        }
+        // A node made after the pruning is found too.
+        let more = graph.link("set_value", vec![value(0.0)]).unwrap().remove(0);
+        let GPUNodeLink::Output(reference) = more else { panic!("not an output") };
+        assert_eq!(graph.node(reference.node).unwrap().uid, reference.node);
+    }
 }
