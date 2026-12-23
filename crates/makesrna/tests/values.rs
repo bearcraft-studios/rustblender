@@ -102,7 +102,7 @@ const KNOWN: &[(&str, usize, usize)] =
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
-const UI_ANSWERS: usize = 3140;
+const UI_ANSWERS: usize = 3143;
 
 /// The lists a callback closes by failing at its start, its length or one of its items: no one sees
 /// what is in them, so they are named instead of counted. One more fails the test, and so does one

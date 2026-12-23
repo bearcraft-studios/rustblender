@@ -70,6 +70,7 @@ pub fn read_file(file: &BlendFile) -> Result<Main<'_>, BlendError> {
     let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
     read_legacy_data(&mut main);
     do_versions(&mut main);
+    read_data::bone_collections(&mut main);
     Ok(main)
 }
 

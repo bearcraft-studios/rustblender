@@ -5,7 +5,8 @@
 //
 // Ported from source/blender/makesrna/intern/rna_armature.cc, rna_pose.cc, rna_constraint.cc,
 // rna_animation.cc and rna_key.cc, and what they use of source/blender/blenkernel/intern/action.cc,
-// anim_data.cc and key.cc and source/blender/animrig/intern/action.cc (v5.3.1).
+// anim_data.cc and key.cc and source/blender/animrig/intern/action.cc and
+// bone_collections.cc (v5.3.1).
 
 //! Armatures and their poses, constraints, animation data, keying sets and shape keys.
 
@@ -59,6 +60,51 @@ fn bone_named(r: &Rna, p: &PointerRna, name: &str) -> Res<Option<PointerRna>> {
         }
     }
     Ok(None)
+}
+
+/// Bone collection number `index` of an armature.
+fn collection_at(r: &Rna, arm: DataPtr, index: i32) -> Res<Option<DataPtr>> {
+    let array = r.main()?.follow(arm.offset(offset_of!(bArmature, collection_array)))?;
+    match (array, usize::try_from(index)) {
+        (Some(array), Ok(i)) if index < r.main()?.dna::<bArmature>(arm)?.collection_array_num => {
+            r.main()?.follow(array.offset(i * 8))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The number of a bone collection in its armature, and that of the one it is in, both -1 for none
+/// (`armature_bonecoll_find_index`, `armature_bonecoll_find_parent_index`).
+fn collection_index(r: &Rna, p: &PointerRna) -> Res<[i32; 2]> {
+    let (id, at) = (p.owner_id.ok_or(RnaError::NoData)?, p.dna()?);
+    let arm: &bArmature = r.main()?.dna(id)?;
+    let mut index = -1;
+    for i in 0..arm.collection_array_num {
+        if collection_at(r, id, i)? == Some(at) {
+            index = i;
+            break;
+        }
+    }
+    // Roots need no search.
+    if index >= arm.collection_root_count {
+        for i in 0..arm.collection_array_num {
+            let Some(c) = collection_at(r, id, i)? else { continue };
+            let c: &BoneCollection = r.main()?.dna(c)?;
+            if c.child_index <= index && index < c.child_index + c.child_count {
+                return Ok([index, i]);
+            }
+        }
+    }
+    Ok([index, -1])
+}
+
+/// `ANIM_armature_bonecoll_is_visible_effectively`.
+fn collection_is_shown(r: &Rna, p: &PointerRna) -> Res<bool> {
+    let flags = i32::from(r.dna::<BoneCollection>(p)?.flags);
+    if r.id::<bArmature>(p)?.flag & ARM_BCOLL_SOLO_ACTIVE != 0 {
+        return Ok(flags & BONE_COLLECTION_SOLO != 0);
+    }
+    Ok(flags & BONE_COLLECTION_VISIBLE != 0 && flags & BONE_COLLECTION_ANCESTORS_VISIBLE != 0)
 }
 
 /// `arm->runtime->active_collection`, found by the name kept in files.
@@ -275,6 +321,53 @@ static FUNCS: &[(&str, Func)] = &[
         Func::CollectionLength(|r, p| Ok(r.dna::<bArmature>(p)?.collection_array_num)),
     ),
     ("rna_BoneCollections_active_get", Func::PointerGet(active_collection)),
+    (
+        // Armatures here have no edit mode, in which the original gives none.
+        "rna_BoneCollection_bones_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            r.iterator_listbase_begin(iter, Some(p.dna()?.offset(offset_of!(BoneCollection, bones))), None)
+        }),
+    ),
+    (
+        "rna_BoneCollection_bones_get",
+        Func::CollectionGet(|r, iter| {
+            let member = r.iterator_get(iter, false)?.ok_or(RnaError::NoData)?;
+            pointed(r, &iter.parent, member.offset(offset_of!(dna::BoneCollectionMember, bone)), "Bone")
+        }),
+    ),
+    (
+        "rna_iterator_bone_collection_children_begin",
+        Func::CollectionBegin(|r, iter, p| {
+            let array = p.owner_id.ok_or(RnaError::NoData)?.offset(offset_of!(bArmature, collection_array));
+            let c: &BoneCollection = r.dna(p)?;
+            let first = r.main()?.follow(array)?.map(|a| a.offset(c.child_index.max(0) as usize * 8));
+            r.iterator_array_begin(iter, first, c.child_count, 8, None)
+        }),
+    ),
+    (
+        "rna_iterator_bone_collection_children_length",
+        Func::CollectionLength(|r, p| Ok(r.dna::<BoneCollection>(p)?.child_count)),
+    ),
+    (
+        "rna_BoneCollection_parent_get",
+        Func::PointerGet(|r, p| {
+            let id = p.owner_id.ok_or(RnaError::NoData)?;
+            let parent = collection_at(r, id, collection_index(r, p)?[1])?;
+            r.pointer_create(Some(id), of_name(r, "BoneCollection")?, parent.map_or(Data::Null, Data::Dna))
+        }),
+    ),
+    ("rna_BoneCollection_index_get", Func::IntGet(|r, p| Ok(collection_index(r, p)?[0]))),
+    (
+        "rna_BoneCollection_child_number_get",
+        Func::IntGet(|r, p| {
+            let [index, parent] = collection_index(r, p)?;
+            let Some(parent) = collection_at(r, p.owner_id.ok_or(RnaError::NoData)?, parent)? else {
+                return Ok(index);
+            };
+            Ok(index - r.main()?.dna::<BoneCollection>(parent)?.child_index)
+        }),
+    ),
+    ("rna_BoneCollection_is_visible_effectively_get", Func::BoolGet(collection_is_shown)),
     (
         // `bone->runtime.collections` is filled from the collections when a file is read.
         "rna_Bone_collections_begin",

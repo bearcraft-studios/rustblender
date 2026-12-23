@@ -7,6 +7,7 @@
 //
 // Ported from `direct_link_area` of source/blender/blenkernel/intern/screen.cc,
 // `window_manager_blend_read_data` of source/blender/windowmanager/intern/wm.cc,
+// `read_bone_collections` of source/blender/blenkernel/intern/armature.cc,
 // `particle_settings_blend_read_data` and `particle_settings_blend_read_after_liblink` of
 // source/blender/blenkernel/intern/particle.cc, and the reading part of `node_foreach_id` in
 // source/blender/editors/space_node/space_node.cc (v5.3.1).
@@ -112,6 +113,79 @@ fn particle_settings(main: &mut Main<'_>) {
     }
 }
 
+/// `bone_collections_hierarchy_is_valid`: each collection's first child and number of children.
+fn is_hierarchy_valid(children: &[(i32, i32)], roots: i32) -> bool {
+    let n = children.len() as i32;
+    if !(0..=n).contains(&roots) {
+        return false;
+    }
+    let mut has_parent = vec![false; children.len()];
+    for &(first, count) in children {
+        if count == 0 && first == 0 {
+            continue;
+        }
+        if count <= 0 || first < roots || first > n - count {
+            return false;
+        }
+        for has in has_parent.iter_mut().skip(first as usize).take(count as usize) {
+            if std::mem::replace(has, true) {
+                return false;
+            }
+        }
+    }
+    let mut stack: Vec<i32> = (0..roots).collect();
+    let mut visited = 0;
+    while let Some(&(first, count)) = stack.pop().and_then(|i| children.get(i as usize)) {
+        visited += 1;
+        stack.extend(first..first + count);
+    }
+    visited == n
+}
+
+/// `read_bone_collections`: they are a list in files and an array in memory. The original makes it before
+/// versioning, whose steps here work on the list.
+pub(super) fn bone_collections(main: &mut Main<'_>) {
+    for ar in main.ids(*b"AR") {
+        let Some(arm) = main.get::<dna::bArmature>(ar, 0) else { continue };
+        let list = main.list(ar, arm.collections_legacy.first_);
+        let children = |b: &usize| main.get::<dna::BoneCollection>(*b, 0).map(|c| (c.child_index, c.child_count));
+        let children: Vec<(i32, i32)> = list.iter().filter_map(children).collect();
+        let n = list.len() as i32;
+        let mut roots = arm.collection_root_count;
+        if roots == 0 && children.iter().all(|c| c.1 == 0) {
+            // Files from before the hierarchy.
+            roots = n;
+        }
+        let is_valid = is_hierarchy_valid(&children, roots);
+        if !is_valid {
+            // The original reports it; reading has nowhere to tell it yet.
+            roots = n;
+        }
+        for &b in &list {
+            main.modify::<dna::BoneCollection>(b, 0, |c| {
+                (c.next, c.prev) = (Ptr::NULL, Ptr::NULL);
+                if !is_valid {
+                    (c.child_index, c.child_count) = (0, 0);
+                }
+                if !arm.id.lib.is_null() {
+                    c.flags &= !(e::BONE_COLLECTION_OVERRIDE_LIBRARY_LOCAL as u8);
+                }
+            });
+        }
+        let array = if list.is_empty() {
+            Ptr::NULL
+        } else {
+            let all = list.iter().flat_map(|&b| main.address(b).0.to_ne_bytes()).collect();
+            main.add_raw(ar, all)
+        };
+        main.modify::<dna::bArmature>(ar, 0, |a| {
+            (a.collection_array, a.collection_array_num) = (array, n);
+            a.collection_root_count = roots;
+            (a.collections_legacy.first_, a.collections_legacy.last_) = (Ptr::NULL, Ptr::NULL);
+        });
+    }
+}
+
 /// What the types change in their data as it is read (`IDTypeInfo::blend_read_data`), where it is
 /// stored: areas, windows, particle settings.
 pub(super) fn blend_read_data(main: &mut Main<'_>) {
@@ -146,5 +220,22 @@ pub(super) fn node_editors(main: &mut Main<'_>) {
                 main.modify::<dna::bNodeTreePath>(path, 0, |p| p.nodetree = tree);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_hierarchy_valid;
+
+    #[test]
+    fn bone_collections_have_one_parent() {
+        // A, B of A's children, then two more below B.
+        assert!(is_hierarchy_valid(&[(1, 1), (2, 2), (0, 0), (0, 0)], 1));
+        assert!(is_hierarchy_valid(&[], 0));
+        // Two parents, a child past the end, a root as a child, out of reach.
+        assert!(!is_hierarchy_valid(&[(2, 1), (2, 1), (0, 0)], 2));
+        assert!(!is_hierarchy_valid(&[(1, 2), (0, 0)], 1));
+        assert!(!is_hierarchy_valid(&[(0, 1), (0, 0)], 1));
+        assert!(!is_hierarchy_valid(&[(0, 0), (0, 0)], 1));
     }
 }
