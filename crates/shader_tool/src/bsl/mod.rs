@@ -7,4 +7,13 @@
 pub mod constexpr;
 pub mod diagnostic;
 pub mod grammar;
+pub mod resource;
 pub mod source_location;
+pub mod symbol;
+pub mod symbol_class;
+pub mod symbol_function;
+pub mod symbol_scope;
+pub mod symbol_table;
+pub mod symbol_template;
+pub mod symbol_variable;
+pub mod type_checker;
