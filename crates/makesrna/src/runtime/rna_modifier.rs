@@ -147,6 +147,19 @@ pub(super) fn set_name(
     value: &[u8],
     default: &str,
 ) -> Res<[String; 2]> {
+    set_name_with(r, list, at, member, value, default, '.')
+}
+
+/// [`set_name`] with what comes before the number.
+pub(super) fn set_name_with(
+    r: &mut Rna,
+    list: &[DataPtr],
+    at: DataPtr,
+    member: usize,
+    value: &[u8],
+    default: &str,
+    delimiter: char,
+) -> Res<[String; 2]> {
     let read = |r: &Rna, l: DataPtr| -> Res<String> {
         let name = r.main()?.slice(l.offset(member), MAX_NAME)?;
         Ok(String::from_utf8_lossy(&chars(name)).into_owned())
@@ -157,7 +170,7 @@ pub(super) fn set_name(
         others.push(read(r, *l)?);
     }
     let name = String::from_utf8_lossy(value);
-    let new = uniquename_fit(fit(&name, MAX_NAME), default, '.', MAX_NAME, |n| others.iter().any(|o| o == n));
+    let new = uniquename_fit(fit(&name, MAX_NAME), default, delimiter, MAX_NAME, |n| others.iter().any(|o| o == n));
     let mut bytes = [0; MAX_NAME];
     strncpy(&mut bytes, new.as_bytes());
     r.main_mut()?.write(at.offset(member), bytes)?;

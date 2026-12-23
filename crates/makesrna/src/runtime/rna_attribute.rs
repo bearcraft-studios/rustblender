@@ -10,7 +10,7 @@
 //! Attributes: those of meshes, curves, point clouds and Grease Pencil, by name, domain and type,
 //! and what is named among them: UV maps and colours.
 
-use super::{of_name, pointed_text};
+use super::{anim_paths::set_text, of_name, pointed_text};
 use crate::consts::{self, bke::AttrDomain, *};
 use dna::{Attribute, AttributeArray, AttributeSingle, AttributeStorage, Curves, GreasePencil, ID, Mesh, PointCloud};
 use rna::{
@@ -225,6 +225,159 @@ fn index_of(r: &Rna, p: &PointerRna, name: &[u8], which: Shown) -> Res<i32> {
 /// A name a mesh keeps of one of its attributes.
 fn mesh_name(r: &Rna, p: &PointerRna, member: usize) -> Res<Vec<u8>> {
     pointed_text(r, p.owner_id.ok_or(RnaError::NoData)?.offset(member))
+}
+
+/// `BKE_attribute_from_index`, its name.
+fn name_from_index(r: &Rna, p: &PointerRna, index: i32, which: Shown) -> Res<Option<Vec<u8>>> {
+    let all = shown(r, storage(r, p)?.1, which)?;
+    let found = usize::try_from(index).ok().and_then(|i| all.get(i));
+    found.map(|&a| name_at(r, a)).transpose()
+}
+
+/// Has a mesh keep another name of one of its attributes, or none (`Mesh::uv_maps_active_set` and its like).
+/// No mesh is being edited here, and none has the triangles and quads of old files
+/// (`BKE_mesh_tessface_clear`) any more.
+fn mesh_name_set(r: &mut Rna, p: &PointerRna, member: usize, name: &[u8]) -> Res<()> {
+    let at = p.owner_id.ok_or(RnaError::NoData)?.offset(member);
+    if name.is_empty() {
+        let main = r.main_mut()?;
+        if let Some(old) = main.follow(at)? {
+            main.free(old);
+        }
+        return main.write(at, dna::Ptr::NULL);
+    }
+    set_text(r, at, &String::from_utf8_lossy(name))
+}
+
+/// The setters by number, which leave a mesh as it is when there is no such attribute.
+fn mesh_index_set(r: &mut Rna, p: &PointerRna, index: i32, which: Shown, member: usize) -> Res<()> {
+    match name_from_index(r, p, index, which)? {
+        Some(name) => mesh_name_set(r, p, member, &name),
+        None => Ok(()),
+    }
+}
+
+/// The name of the attribute a pointer is to: nothing for no attribute.
+fn pointer_name(r: &Rna, value: &PointerRna) -> Res<Vec<u8>> {
+    if let Data::Dna(at) = value.data { name_at(r, at) } else { Ok(Vec::new()) }
+}
+
+/// Where [`active_index`] is.
+fn active_index_at(r: &Rna, p: &PointerRna) -> Res<DataPtr> {
+    let (owner, at) = storage(r, p)?;
+    let id = p.owner_id.ok_or(RnaError::NoData)?;
+    Ok(match owner {
+        Owner::Mesh => id.offset(offset_of!(Mesh, attributes_active_index)),
+        Owner::PointCloud => id.offset(offset_of!(PointCloud, attributes_active_index)),
+        Owner::Curves => id.offset(offset_of!(Curves, geometry.attributes_active_index)),
+        Owner::GreasePencil => id.offset(offset_of!(GreasePencil, attributes_active_index)),
+        Owner::Drawing => {
+            let geometry = at.offset(0usize.wrapping_sub(offset_of!(dna::CurvesGeometry, attribute_storage)));
+            geometry.offset(offset_of!(dna::CurvesGeometry, attributes_active_index))
+        }
+    })
+}
+
+fn active_index_set(r: &mut Rna, p: &PointerRna, value: i32) -> Res<()> {
+    let at = active_index_at(r, p)?;
+    r.main_mut()?.write(at, value.max(-1))
+}
+
+/// `get_builtin_domain_and_type`: what an attribute of a name that has a meaning must be.
+fn builtin(owner: Owner, name: &[u8]) -> Option<(i32, i32)> {
+    use AttrDomain as D;
+    Some(match (owner, name) {
+        (Owner::Mesh | Owner::PointCloud | Owner::Curves, b"position") => (D::Point, CD_PROP_FLOAT3),
+        (Owner::Mesh, b"material_index") => (D::Face, CD_PROP_INT32),
+        (Owner::Mesh, b".edge_verts") => (D::Edge, CD_PROP_INT32_2D),
+        (Owner::Mesh, b".corner_vert" | b".corner_edge") => (D::Corner, CD_PROP_INT32),
+        (Owner::Mesh, b"sharp_face") => (D::Face, CD_PROP_BOOL),
+        (Owner::Mesh, b"sharp_edge") => (D::Edge, CD_PROP_BOOL),
+        (Owner::Curves, b"radius" | b"tilt" | b"nurbs_weight") => (D::Point, CD_PROP_FLOAT),
+        (Owner::Curves, b"handle_left" | b"handle_right" | b"custom_normal") => (D::Point, CD_PROP_FLOAT3),
+        (Owner::Curves, b"handle_type_left" | b"handle_type_right") => (D::Point, CD_PROP_INT8),
+        (Owner::Curves, b"nurbs_order" | b"normal_mode" | b"knots_mode" | b"curve_type") => (D::Curve, CD_PROP_INT8),
+        (Owner::Curves, b"resolution" | b"material_index") => (D::Curve, CD_PROP_INT32),
+        (Owner::Curves, b"cyclic") => (D::Curve, CD_PROP_BOOL),
+        _ => return None,
+    })
+}
+
+/// `BKE_uv_map_pin_name_get`.
+fn pin_name(name: &[u8]) -> Vec<u8> {
+    const MAX_CUSTOMDATA_LAYER_NAME: usize = 68;
+    let name = String::from_utf8_lossy(name);
+    let mut end = name.len().min(MAX_CUSTOMDATA_LAYER_NAME - 4 - 1);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    [b".pn.", name.as_bytes().get(..end).unwrap_or(&[])].concat()
+}
+
+/// `BKE_attribute_rename`: an attribute that has the new name already is lost.
+fn rename(r: &mut Rna, p: &PointerRna, old: &[u8], new: &[u8]) -> Res<()> {
+    let (owner, storage) = storage(r, p)?;
+    if is_required(owner, old) || new.is_empty() {
+        return Ok(());
+    }
+    let Some(at) = lookup(r, storage, old)? else { return Ok(()) };
+    let (domain, type_) = {
+        let a: &Attribute = r.main()?.dna(at)?;
+        (i32::from(a.domain), custom_data_type(a.data_type)?)
+    };
+    // Only meshes and curves are asked what a name stands for.
+    if matches!(owner, Owner::Mesh | Owner::Curves) && builtin(owner, new).is_some_and(|b| b != (domain, type_)) {
+        return Ok(());
+    }
+    if owner == Owner::Mesh {
+        if type_ == CD_PROP_FLOAT2 {
+            rename(r, p, &pin_name(old), &pin_name(new))?;
+        }
+        for member in [
+            offset_of!(Mesh, active_color_attribute),
+            offset_of!(Mesh, default_color_attribute),
+            offset_of!(Mesh, active_uv_map_attribute),
+            offset_of!(Mesh, default_uv_map_attribute),
+        ] {
+            if mesh_name(r, p, member)? == old {
+                mesh_name_set(r, p, member, new)?;
+            }
+        }
+    }
+    // The pins' names may have moved it.
+    let Some(at) = lookup(r, storage, old)? else { return Ok(()) };
+    let lost = lookup(r, storage, new)?.filter(|a| *a != at);
+    set_text(r, at.offset(offset_of!(Attribute, name)), &String::from_utf8_lossy(new))?;
+    if let Some(lost) = lost {
+        remove(r, storage, lost)?;
+    }
+    Ok(())
+}
+
+/// Takes an attribute out of a storage.
+fn remove(r: &mut Rna, storage: DataPtr, at: DataPtr) -> Res<()> {
+    let all = all(r, storage)?;
+    let data = at.offset(offset_of!(Attribute, data));
+    if let Some(array) = r.main()?.follow(data)? {
+        // `AttributeArray.data` and `AttributeSingle.data` are both first.
+        let main = r.main_mut()?;
+        if let Some(values) = main.follow(array)? {
+            main.free(values);
+        }
+        main.free(array);
+    }
+    let main = r.main_mut()?;
+    if let Some(name) = main.follow(at.offset(offset_of!(Attribute, name)))? {
+        main.free(name);
+    }
+    for pair in all.windows(2).skip_while(|w| w.first() != Some(&at)) {
+        if let &[to, from] = pair {
+            let next = *main.dna::<Attribute>(from)?;
+            *main.dna_mut::<Attribute>(to)? = next;
+        }
+    }
+    main.dna_mut::<AttributeStorage>(storage)?.dna_attributes_num -= 1;
+    Ok(())
 }
 
 /// The number `active_attribute_index` of the data (`BKE_attributes_active_index_p`).
@@ -534,6 +687,143 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Attribute_data_lookup_int", Func::CollectionLookupInt(data_at)),
     ("rna_Attribute_data_length", Func::CollectionLength(data_length)),
     ("rna_AttributeGroupID_active_index_get", Func::IntGet(active_index)),
+    ("rna_AttributeGroupID_active_index_set", Func::IntSet(active_index_set)),
+    ("rna_AttributeGroupGreasePencilDrawing_active_index_set", Func::IntSet(active_index_set)),
+    (
+        "rna_AttributeGroupID_active_set",
+        Func::PointerSet(|r, p, v| {
+            let name = pointer_name(r, v)?;
+            let all = all(r, storage(r, p)?.1)?;
+            let mut index = -1;
+            for (i, a) in (0..).zip(all) {
+                if !v.is_null() && name_at(r, a)? == name {
+                    index = i;
+                    break;
+                }
+            }
+            active_index_set(r, p, index)
+        }),
+    ),
+    (
+        "rna_Attribute_name_set",
+        Func::StringSet(|r, p, v| {
+            let old = name_at(r, p.dna()?)?;
+            rename(r, p, &old, v)
+        }),
+    ),
+    (
+        "rna_AttributeGroupMesh_active_color_set",
+        Func::PointerSet(|r, p, v| {
+            let name = pointer_name(r, v)?;
+            mesh_name_set(r, p, offset_of!(Mesh, active_color_attribute), &name)
+        }),
+    ),
+    (
+        "rna_AttributeGroupMesh_active_color_index_set",
+        Func::IntSet(|r, p, v| mesh_index_set(r, p, v, COLORS, offset_of!(Mesh, active_color_attribute))),
+    ),
+    (
+        "rna_AttributeGroupMesh_render_color_index_set",
+        Func::IntSet(|r, p, v| mesh_index_set(r, p, v, COLORS, offset_of!(Mesh, default_color_attribute))),
+    ),
+    (
+        "rna_mesh_color_active_get",
+        Func::BoolGet(|r, p| Ok(name_at(r, p.dna()?)? == mesh_name(r, p, offset_of!(Mesh, active_color_attribute))?)),
+    ),
+    (
+        "rna_mesh_color_active_render_get",
+        Func::BoolGet(|r, p| Ok(name_at(r, p.dna()?)? == mesh_name(r, p, offset_of!(Mesh, default_color_attribute))?)),
+    ),
+    (
+        "rna_mesh_color_active_set",
+        Func::BoolSet(|r, p, v| {
+            let name = name_at(r, p.dna()?)?;
+            if v { mesh_name_set(r, p, offset_of!(Mesh, active_color_attribute), &name) } else { Ok(()) }
+        }),
+    ),
+    (
+        "rna_mesh_color_active_render_set",
+        Func::BoolSet(|r, p, v| {
+            let name = name_at(r, p.dna()?)?;
+            if v { mesh_name_set(r, p, offset_of!(Mesh, default_color_attribute), &name) } else { Ok(()) }
+        }),
+    ),
+    (
+        "rna_AttributeGroupMesh_active_color_name_set",
+        Func::StringSet(|r, p, v| mesh_name_set(r, p, offset_of!(Mesh, active_color_attribute), v)),
+    ),
+    (
+        "rna_AttributeGroupMesh_default_color_name_set",
+        Func::StringSet(|r, p, v| mesh_name_set(r, p, offset_of!(Mesh, default_color_attribute), v)),
+    ),
+    (
+        "rna_Mesh_vertex_color_active_index_set",
+        Func::IntSet(|r, p, v| mesh_index_set(r, p, v, BYTE_COLORS, offset_of!(Mesh, active_color_attribute))),
+    ),
+    (
+        "rna_Mesh_uv_layer_active_index_set",
+        Func::IntSet(|r, p, v| mesh_index_set(r, p, v, UV_MAPS, offset_of!(Mesh, active_uv_map_attribute))),
+    ),
+    (
+        "rna_Mesh_uv_layer_default_index_set",
+        Func::IntSet(|r, p, v| mesh_index_set(r, p, v, UV_MAPS, offset_of!(Mesh, default_uv_map_attribute))),
+    ),
+    (
+        "rna_Mesh_uv_layer_clone_index_set",
+        Func::IntSet(|r, p, v| {
+            let name = name_from_index(r, p, v, ALL_UV_MAPS)?.unwrap_or_default();
+            mesh_name_set(r, p, offset_of!(Mesh, clone_uv_map_attribute), &name)
+        }),
+    ),
+    (
+        "rna_Mesh_uv_layer_stencil_index_set",
+        Func::IntSet(|r, p, v| {
+            let name = name_from_index(r, p, v, ALL_UV_MAPS)?.unwrap_or_default();
+            mesh_name_set(r, p, offset_of!(Mesh, stencil_uv_map_attribute), &name)
+        }),
+    ),
+    (
+        "rna_Mesh_uv_layer_active_set",
+        Func::PointerSet(|r, p, v| {
+            let name = pointer_name(r, v)?;
+            mesh_name_set(r, p, offset_of!(Mesh, active_uv_map_attribute), &name)
+        }),
+    ),
+    (
+        "rna_Mesh_uv_layer_clone_set",
+        Func::PointerSet(|r, p, v| {
+            let name = pointer_name(r, v)?;
+            mesh_name_set(r, p, offset_of!(Mesh, clone_uv_map_attribute), &name)
+        }),
+    ),
+    (
+        "rna_Mesh_uv_layer_stencil_set",
+        Func::PointerSet(|r, p, v| {
+            let name = pointer_name(r, v)?;
+            mesh_name_set(r, p, offset_of!(Mesh, stencil_uv_map_attribute), &name)
+        }),
+    ),
+    (
+        "rna_MeshUVLoopLayer_active_set",
+        Func::BoolSet(|r, p, v| {
+            let name = name_at(r, p.dna()?)?;
+            if v { mesh_name_set(r, p, offset_of!(Mesh, active_uv_map_attribute), &name) } else { Ok(()) }
+        }),
+    ),
+    (
+        "rna_MeshUVLoopLayer_active_render_set",
+        Func::BoolSet(|r, p, v| {
+            let name = name_at(r, p.dna()?)?;
+            if v { mesh_name_set(r, p, offset_of!(Mesh, default_uv_map_attribute), &name) } else { Ok(()) }
+        }),
+    ),
+    (
+        "rna_MeshUVLoopLayer_clone_set",
+        Func::BoolSet(|r, p, v| {
+            let name = name_at(r, p.dna()?)?;
+            if v { mesh_name_set(r, p, offset_of!(Mesh, clone_uv_map_attribute), &name) } else { Ok(()) }
+        }),
+    ),
     ("rna_AttributeGroupGreasePencilDrawing_active_index_get", Func::IntGet(active_index)),
     (
         "rna_AttributeGroupID_active_get",

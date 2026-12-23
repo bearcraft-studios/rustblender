@@ -33,7 +33,7 @@ fn linked(r: &Rna, list: DataPtr, member: usize) -> Res<Vec<DataPtr>> {
 }
 
 /// `collection_object_cache_fill`: the objects of a collection and of those in it, each once.
-fn all_objects(r: &Rna, collection: DataPtr, out: &mut Vec<DataPtr>) -> Res<()> {
+pub(super) fn all_objects(r: &Rna, collection: DataPtr, out: &mut Vec<DataPtr>) -> Res<()> {
     for ob in linked(r, collection.offset(offset_of!(Collection, gobject)), offset_of!(CollectionObject, ob))? {
         if !out.contains(&ob) {
             out.push(ob);

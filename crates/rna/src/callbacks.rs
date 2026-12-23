@@ -369,7 +369,12 @@ impl Registry {
     pub fn resolve<T: FindFunc<F>, F: Copy>(&self, cb: &mut Cb<F>) -> Result<(), &'static str> {
         let Some(name) = cb.name else { return Ok(()) };
         let Some(func) = self.map.get(name) else { return Ok(()) };
-        cb.func = T::find(*func);
+        // An enum may share its functions with a number.
+        cb.func = T::find(*func).or_else(|| match *func {
+            Func::IntGet(f) => T::find(Func::EnumGet(f)),
+            Func::IntSet(f) => T::find(Func::EnumSet(f)),
+            _ => None,
+        });
         if cb.func.is_some() { Ok(()) } else { Err(name) }
     }
 }

@@ -630,6 +630,9 @@ static FUNCS: &[(&str, Func)] = &[
     ("rna_Area_ui_type_update", Func::Update(|r, p, v| { call(r, p, v, "rna_Area_type_update")?; not_ported("rna_Area_ui_type_update: ED_area_tag_refresh") })),
     ("rna_Attribute_update_data", Func::Update(|r, p, _| geometry(r, p, 0))),
     ("rna_AttributeGroup_update_active", Func::Update(|r, p, v| { call(r, p, v, "rna_Attribute_update_data")?; Ok(()) })),
+    ("rna_AttributeGroup_update_active_color", Func::Update(|r, p, _| { if users(r, p)? { tag(r, p, 0)?; r.add_notifier(consts::NC_GEOM | consts::ND_DATA, p.owner_id); } Ok(()) })),
+    // Nothing is left of it in the original.
+    ("rna_Object_particle_update", Func::Update(|_, _, _| Ok(()))),
     ("rna_BlenderProject_name_update", Func::Update(|r, p, v| { call(r, p, v, "rna_BlenderProject_update")?; r.add_notifier(consts::NC_WM | consts::ND_PROJECT_CHANGED, None); Ok(()) })),
     ("rna_BlenderProject_update", Func::Update(|r, _, _| { r.add_notifier(consts::NC_WINDOW, None); not_ported("rna_BlenderProject_update: project_mark_dirty") })),
     ("rna_BoneColor_update", Func::Update(|r, _, _| { r.add_notifier(consts::NC_OBJECT | consts::ND_BONE_SELECT, None); Ok(()) })),

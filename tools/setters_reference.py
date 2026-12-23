@@ -8,7 +8,6 @@
 It only runs with all folders neutral, as the top of make_test_blends.py says.
 """
 
-import json
 import os
 import sys
 
@@ -16,6 +15,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import neutral_folders  # noqa: E402
+import steps  # noqa: E402
 
 out, results = sys.argv[sys.argv.index("--") + 1:]
 neutral_folders.check(out)
@@ -64,14 +64,4 @@ for name, kind in (("One", "CURVES"), ("Two", "WHITE_BALANCE"), ("Three", "HUE_C
     strip.modifiers.new(name, kind)
 bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out), compress=True, relative_remap=False)
 
-names = {}
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../tests/data/setters_steps.py"), encoding="utf-8") as f:
-    exec(compile(f.read(), "setters_steps.py", "exec"), names)
-told = []
-for step in names["steps"]:
-    names["log"].clear()
-    step()
-    names["state"]()
-    told.append([step.__name__, [repr(x) for x in names["log"]]])
-with open(results, "w", encoding="utf-8", newline="\n") as f:
-    f.write("[\n" + ",\n".join(json.dumps(s, ensure_ascii=False) for s in told) + "\n]\n")
+steps.run("setters_steps", results)

@@ -355,16 +355,25 @@ mod tests {
         }
     }
 
-    /// `tests/data/setters_steps.py`, with what each step left in Blender (tools/setters_reference.py).
     #[test]
     fn names_and_orders_change_as_in_blender() {
+        steps_leave_what_blenders_leave("v503_setters.blend", "setters_steps");
+    }
+
+    #[test]
+    fn active_items_and_names_of_lists_change_as_in_blender() {
+        steps_leave_what_blenders_leave("v503_index.blend", "index_steps");
+    }
+
+    /// A script of tests/data, with what each of its steps left in Blender (tools/steps.py).
+    fn steps_leave_what_blenders_leave(file: &str, name: &str) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut p = open(&root.join("tests/data/v503_setters.blend"));
+        let mut p = open(&root.join("tests/data").join(file));
         p.do_notifiers();
         let read = |name: &str| std::fs::read_to_string(root.join("tests/data").join(name)).unwrap();
-        let want: Vec<(String, Vec<String>)> = serde_json::from_str(&read("setters_steps.json")).unwrap();
-        let module =
-            p.scripts.py.run("setters_steps", &read("setters_steps.py"), false).unwrap_or_else(|e| panic!("{e}"));
+        let want: Vec<(String, Vec<String>)> = serde_json::from_str(&read(&format!("{name}.json"))).unwrap();
+        let script = read(&format!("{name}.py"));
+        let module = p.scripts.py.run(name, &script, false).unwrap_or_else(|e| panic!("{e}"));
         let of = |name: &str| module.vars.borrow().get(name).unwrap().clone();
         let steps = p.scripts.py.iterate(&of("steps")).unwrap();
         assert_eq!(steps.len(), want.len());
@@ -372,15 +381,20 @@ mod tests {
         for (step, (name, left)) in steps.iter().zip(&want) {
             p.scripts.py.call_method(&of("log"), "clear", &[]).unwrap();
             for f in [step, &of("state")] {
-                p.scripts.py.call(f, &[], &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
+                if let Err(e) = p.scripts.py.call(f, &[], &[]) {
+                    wrong.push(format!("{name}: {e}"));
+                }
             }
             p.do_notifiers();
             let log = p.scripts.py.iterate(&of("log")).unwrap();
-            let log: Vec<String> = log.iter().map(|v| v.display().to_string()).collect();
-            assert_eq!(log.len(), left.len(), "{name}");
+            let log: Vec<String> = log.iter().map(python::Value::repr).collect();
+            if log.len() != left.len() {
+                wrong.push(format!("{name}: {} lines, Blender {}", log.len(), left.len()));
+            }
             let differ = log.iter().zip(left).filter(|(a, b)| a != b);
             wrong.extend(differ.map(|(a, b)| format!("{name}: {a}\n  Blender: {b}")));
         }
+        println!("{name}: {} steps, {} lines differ", steps.len(), wrong.len());
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 

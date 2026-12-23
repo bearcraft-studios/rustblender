@@ -20,7 +20,7 @@ use windowmanager::space::space_type as st;
 const KNOWN: [usize; 3] = [0, 0, 0];
 /// Updates asked for that aren't ported (one more is reached since more changes can be made), and changes
 /// that couldn't be made.
-const SEAMS: [usize; 2] = [90, 1054];
+const SEAMS: [usize; 2] = [90, 984];
 
 fn unesc(s: &str) -> String {
     let (mut out, mut chars) = (String::new(), s.chars());

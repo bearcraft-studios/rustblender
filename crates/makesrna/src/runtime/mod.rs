@@ -62,6 +62,7 @@ mod rna_texture;
 mod types;
 #[rustfmt::skip]
 mod update;
+mod active_items;
 mod update_events;
 mod vertex_groups;
 
@@ -97,6 +98,7 @@ pub fn registry() -> Registry {
     rna_meta::register(&mut r);
     rna_modifier::register(&mut r);
     vertex_groups::register(&mut r);
+    active_items::register(&mut r);
     rna_texture::register(&mut r);
     rna_nodetree::register(&mut r);
     rna_object::register(&mut r);
