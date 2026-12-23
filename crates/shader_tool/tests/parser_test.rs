@@ -202,7 +202,6 @@ match([a], , int, , bar, [0], ;)
 }
 
 #[test]
-#[ignore = "needs the lowering steps of convert_bsl_legacy"]
 fn cleanup() {
     let input = r#"
 #line 2

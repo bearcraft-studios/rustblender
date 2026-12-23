@@ -8,8 +8,7 @@
 //! The shader source processor: it turns a source file into text every GPU backend can read, by a chain of steps
 //! chosen by the file's language. Steps queue text mutations on the intermediate form and fill the metadata.
 //!
-//! PORTED SO FAR: the newer compiler's chain (`convert_bsl`), `convert_info`, `convert_glsl`, and the steps of
-//! `convert_bsl_legacy` up to its early exit for `#pragma no_processing` files. Everything else answers "not ported: <name>" as an error, never a guessed text.
+//! The steps only the legacy compiler takes are in processor_legacy.rs.
 //!
 //! The metadata sits in a `RefCell`: the original's steps fill it from inside the walkers' callbacks while the
 //! intermediate form holds the error handler, so the steps take `&self`.
@@ -137,7 +136,7 @@ fn is_node_function_type(type_: metadata::Type) -> bool {
 }
 
 /// `std::stol`: the digits a text begins with.
-fn leading_number(str_: &str) -> i64 {
+pub(crate) fn leading_number(str_: &str) -> i64 {
     let end = str_.find(|c: char| !c.is_ascii_digit()).unwrap_or(str_.len());
     str_.get(..end).and_then(|digits| digits.parse().ok()).unwrap_or(0)
 }
@@ -198,18 +197,12 @@ impl SourceProcessor {
     }
 
     /// `Parser parser(error_handler)`.
-    fn new_parser(&self) -> Result<Parser<'_>, ParserException> {
+    pub(crate) fn new_parser(&self) -> Result<Parser<'_>, ParserException> {
         IntermediateForm::new_empty(LexerFn::FullLexer, ParserFn::FullParser, &self.error_handler)
     }
 
     fn result(&self, source: String) -> ConvertResult {
         (source, self.metadata_.borrow().clone(), self.error_handler.error())
-    }
-
-    /// What stands for a part of the original that isn't ported: an error that names it.
-    fn not_ported(&self, name: &str) -> ParserException {
-        self.report_error_at(0, 0, "", &format!("not ported: {name}"));
-        ParserException
     }
 
     /// `convert`.
@@ -226,7 +219,7 @@ impl SourceProcessor {
             }
             Language::BSL => self.convert_bsl(),
             Language::BLENDER_GLSL => self.convert_bsl_legacy(external_sources_symbols),
-            Language::MSL => self.convert_not_ported("convert_msl"),
+            Language::MSL => self.convert_msl(),
             Language::GLSL => self.convert_glsl(),
             _ => {
                 *self.metadata_.borrow_mut() = metadata::Source::default();
@@ -236,11 +229,37 @@ impl SourceProcessor {
         }
     }
 
-    // NOT PORTED: convert_msl.
-    fn convert_not_ported(&self, name: &str) -> ConvertResult {
+    /// `convert_msl`: Metal's own sources.
+    fn convert_msl(&self) -> ConvertResult {
         *self.metadata_.borrow_mut() = metadata::Source::default();
-        let _ = self.not_ported(name);
-        self.result(String::new())
+        let str_ = self.remove_comments(&self.source_);
+        let cleaned = self.run_steps(LexerFn::SimpleLexer, ParserFn::DummyParser, |parser| {
+            parser.set_str(&str_)?;
+            // Remove trailing white space as they make the subsequent regex much slower.
+            self.cleanup_whitespace(parser, false)
+        });
+        let Ok(str_) = self.dummy_parsed(&cleaned.0, |parser| self.threadgroup_variables_parse_and_remove(parser))
+        else {
+            return self.result(cleaned.0);
+        };
+        let Ok(mut parser) = self.new_parser() else { return self.result(String::new()) };
+        parser.language = Language::MSL;
+        let steps = |parser: &mut Parser<'_>| -> Result<(), ParserException> {
+            parser.set_str(&str_)?;
+            self.parse_pragma_runtime_generated(parser);
+            self.parse_includes(parser)?;
+            self.lower_preprocessor(parser)
+        };
+        let has_stopped = steps(&mut parser).is_err();
+        let str_ = parser.result_get().to_owned();
+        if has_stopped {
+            // Output the current source state for inspection.
+            return self.result(str_);
+        }
+        match self.inject_glsl_macros(&str_) {
+            Ok(text) => self.result(text),
+            Err(ParserException) => self.result(str_),
+        }
     }
 
     /// `convert_bsl_legacy`.
@@ -294,9 +313,90 @@ impl SourceProcessor {
             return Ok(Self::line_directive_prefix(&self.filename) + parser.result_get());
         }
 
-        // NOT PORTED: the lowering steps of the legacy compiler, from lower_namesless_parameters to
-        // cleanup_line_directives.
-        Err(self.not_ported("the lowering steps of convert_bsl_legacy"))
+        // Lower high level parsing complexity.
+        // Merge tokens that can be combined together,
+        // remove the token that are unsupported or that are noop.
+        // All these steps should be independent.
+        self.lower_namesless_parameters(parser);
+        self.lower_attribute_sequences(parser)?;
+        self.lower_strings_sequences(parser)?;
+        self.lower_swizzle_methods(parser);
+        self.lower_binary_literals(parser);
+        self.lower_classes(parser);
+        self.lower_noop_keywords(parser);
+        self.lower_trailing_comma_in_list(parser);
+        self.lower_comma_separated_declarations(parser);
+        self.lower_assert(parser, &self.filename)?;
+        // Lower implicit members before we remove SRT member from their struct.
+        self.lower_implicit_member(parser)?;
+        parser.apply_mutations()?;
+
+        self.parse_local_symbols(parser);
+
+        // Linting phase. Detect valid syntax with invalid usage.
+        self.lint_unbraced_statements(parser);
+        self.lint_reserved_tokens(parser);
+        self.lint_attributes(parser)?;
+        self.lint_global_scope_constants(parser);
+        self.lint_constructors(parser);
+        self.lint_forward_declared_structs(parser);
+
+        // All mutations that needs to also be applied on template definitions.
+        self.lower_pre_template(parser)?;
+        // Lower templates.
+        self.lower_templates(parser)?;
+        // Lower unions and then lint shared structures.
+        self.lower_unions(parser)?;
+        self.lower_host_shared_structures(parser)?;
+        // Lower enums.
+        self.lower_enums(parser)?;
+        // Lower SRT and Interfaces.
+        self.lower_entry_points(parser)?;
+        self.lower_pipeline_definition(parser, &self.filename);
+        self.lower_resource_table(parser)?;
+        self.lower_resource_access_functions(parser)?;
+        // Lower class methods.
+        self.lower_default_constructors(parser);
+        self.lower_function_default_arguments(parser)?;
+        self.lower_method_definitions(parser)?;
+        self.lower_method_calls(parser, true)?;
+        self.lower_empty_struct(parser)?;
+        // Lower SRT accesses.
+        self.lower_srt_member_access(parser)?;
+        self.lower_srt_arguments(parser)?;
+        self.lower_entry_points_signature(parser)?;
+        self.lower_stage_function(parser)?;
+        // Lower string, assert, printf.
+        self.lower_strings(parser)?;
+        self.lower_printf(parser)?;
+        // Lower other C++ constructs.
+        self.lower_implicit_return_types(parser);
+        self.lower_initializer_implicit_types(parser)?;
+        self.lower_designated_initializers(parser)?;
+        self.lower_aggregate_initializers(parser)?;
+        self.lower_array_initializations(parser)?;
+        self.lower_scope_resolution_operators(parser)?;
+        self.lower_structured_bindings(parser)?;
+        self.lower_tests(parser, "")?;
+        // Lower references.
+        self.lower_reference_arguments(parser)?;
+        self.lower_reference_variables(parser)?;
+        // Lower control flow.
+        self.lower_static_branch(parser)?;
+        // Unroll last to avoid processing more tokens in other phases.
+        self.lower_loop_unroll(parser)?;
+
+        // GLSL syntax compatibility.
+        // TODO(fclem): Remove.
+        self.lower_argument_qualifiers(parser)?;
+        self.lower_gather_component(parser)?;
+
+        // Cleanup to make output more human readable and smaller for runtime.
+        self.cleanup_whitespace(parser, false)?;
+        self.cleanup_empty_lines(parser)?;
+        self.cleanup_line_directives(parser)?;
+
+        Ok(Self::line_directive_prefix(&self.filename) + parser.result_get())
     }
 
     /// `parse_include_and_symbols`: what a file includes, and the symbols it defines for the files that include it.
@@ -314,11 +414,25 @@ impl SourceProcessor {
             parser.apply_mutations()?;
             self.lower_preprocessor(parser)?;
             parser.apply_mutations()?;
-            // NOT PORTED: lower_namesless_parameters, lower_attribute_sequences, lower_strings_sequences,
-            // lower_swizzle_methods, lower_classes, lower_noop_keywords, lower_trailing_comma_in_list,
-            // lower_comma_separated_declarations, lower_assert, lower_implicit_member and parse_local_symbols.
-            // Until they are, the result carries the includes but no symbols and no templates; the legacy chain,
-            // their one reader, stops before it would read them.
+
+            // Lower high level parsing complexity.
+            // Merge tokens that can be combined together,
+            // remove the token that are unsupported or that are noop.
+            // All these steps should be independent.
+            self.lower_namesless_parameters(parser);
+            self.lower_attribute_sequences(parser)?;
+            self.lower_strings_sequences(parser)?;
+            self.lower_swizzle_methods(parser);
+            self.lower_classes(parser);
+            self.lower_noop_keywords(parser);
+            self.lower_trailing_comma_in_list(parser);
+            self.lower_comma_separated_declarations(parser);
+            self.lower_assert(parser, &self.filename)?;
+            // Lower implicit members before we remove SRT member from their struct.
+            self.lower_implicit_member(parser)?;
+            parser.apply_mutations()?;
+
+            self.parse_local_symbols(parser);
             Ok(())
         };
         match steps(&mut parser) {
@@ -1422,20 +1536,25 @@ impl SourceProcessor {
             let str_ = self.dummy_parsed(str_, |parser| self.threadgroup_variables_parse_and_remove(parser))?;
             self.parse_builtins(&str_, &self.filename, true);
             // The original also changes matrix constructors, on Apple hardware only.
-            let str_ = self.dummy_parsed(&str_, |parser| {
-                Self::argument_decorator_macro_injection(parser);
-                Ok(())
-            })?;
-            let str_ = self.dummy_parsed(&str_, |parser| {
-                Self::array_constructor_macro_injection(parser);
-                Ok(())
-            })?;
-            Ok(Self::line_directive_prefix(&self.filename) + &str_)
+            self.inject_glsl_macros(&str_)
         };
         match steps(&cleaned.0) {
             Ok(text) => self.result(text),
             Err(ParserException) => self.result(cleaned.0),
         }
+    }
+
+    /// The end of `convert_glsl` and `convert_msl`: the macros around arguments and arrays, and the first line.
+    fn inject_glsl_macros(&self, str_: &str) -> Result<String, ParserException> {
+        let str_ = self.dummy_parsed(str_, |parser| {
+            Self::argument_decorator_macro_injection(parser);
+            Ok(())
+        })?;
+        let str_ = self.dummy_parsed(&str_, |parser| {
+            Self::array_constructor_macro_injection(parser);
+            Ok(())
+        })?;
+        Ok(Self::line_directive_prefix(&self.filename) + &str_)
     }
 
     /// A step on a text of its own: `IntermediateForm<FullLexer, DummyParser> parser(str, error_handler)`.

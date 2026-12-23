@@ -6,8 +6,6 @@
 // Ported from source/blender/gpu/shader_tool/string.cc (v5.3.1).
 
 //! String literals, `assert` and `printf`.
-//!
-//! NOT PORTED: lower_assert (the legacy compiler's).
 
 use crate::ast::FuncCall;
 use crate::enums::ScopeType;
@@ -37,6 +35,19 @@ impl SourceProcessor {
                 return Ok(());
             }
         }
+    }
+
+    /// `lower_assert`. Turn assert into a printf.
+    ///
+    /// Only with `WITH_GPU_SHADER_ASSERT`, which release builds do not set: they erase the call.
+    pub(crate) fn lower_assert(&self, parser: &mut Parser<'_>, _filename: &str) -> Result<(), ParserException> {
+        parser.global_scope().foreach_match("A(..)", |tokens| {
+            if tokens[0].str() == "assert" {
+                parser.replace((tokens[0], tokens[4]), "");
+            }
+        });
+        parser.apply_mutations()?;
+        Ok(())
     }
 
     /// `lower_assert_ast`. Turn assert into a printf.

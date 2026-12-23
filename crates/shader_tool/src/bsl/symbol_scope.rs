@@ -100,7 +100,7 @@ impl<'a, SymbolT: Copy> SymbolMap<'a, SymbolT> {
 /// indices. It is a list: a new entry goes before the first one of its bucket, or to the end if the bucket is empty.
 /// There are 8 buckets, 8 times as many when they are full (twice from 512 on); the entries are then put in anew in the
 /// order they had.
-fn msvc_hash_order(ids: &[&str]) -> Vec<usize> {
+pub(crate) fn msvc_hash_order(ids: &[&str]) -> Vec<usize> {
     /// `std::hash<string>`: FNV-1a.
     fn hash(id: &str) -> u64 {
         id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, byte| (h ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3))
