@@ -73,6 +73,12 @@ pub struct GPUMaterial {
 }
 
 impl GPUMaterial {
+    /// `GPUMaterial(engine)`.
+    #[must_use]
+    pub fn new(name: String) -> Self {
+        Self { name, flag: GPU_MATFLAG_UPDATED, ..Default::default() }
+    }
+
     /// `GPU_material_flag_set`.
     pub fn flag_set(&mut self, flag: u32) {
         if flag & self.flag & GPU_MATFLAG_GLOSSY != 0 {

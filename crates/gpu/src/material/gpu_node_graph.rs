@@ -783,17 +783,14 @@ impl GPUNodeGraph {
         GPUNodeLink::ImageSky(self.add_texture(source, false))
     }
 
-    /// `gpu_node_graph_finalize_uniform_attrs`.
+    /// `gpu_node_graph_finalize_uniform_attrs`. The attributes keep their places, by which the links
+    /// know them: the original's order of the list is that of the `id`s.
     pub fn finalize_uniform_attrs(&mut self) {
-        // `BLI_listbase_sort` keeps the order of equals; `uniform_attr_sort_cmp` puts names in
-        // order and, of two with one name, the one of the instancer last.
-        self.uniform_attrs.retain(Option::is_some);
-        self.uniform_attrs.sort_by(|a, b| match (a, b) {
-            (Some(a), Some(b)) => a.name.as_bytes().cmp(b.name.as_bytes()).then(a.use_dupli.cmp(&b.use_dupli)),
-            _ => std::cmp::Ordering::Equal,
-        });
+        // `uniform_attr_sort_cmp`: by name and, of two with one name, the one of the instancer last.
+        let mut sorted: Vec<&mut GPUUniformAttr> = self.uniform_attrs.iter_mut().flatten().collect();
+        sorted.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()).then(a.use_dupli.cmp(&b.use_dupli)));
         self.uniform_attrs_hash_code = 0;
-        for (next_id, attr) in self.uniform_attrs.iter_mut().flatten().enumerate() {
+        for (next_id, attr) in sorted.into_iter().enumerate() {
             attr.id = next_id as i32;
             self.uniform_attrs_hash_code ^= ghashutil_uinthash(attr.hash_code.wrapping_add(1 << (attr.id + 1)));
         }

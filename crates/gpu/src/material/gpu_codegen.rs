@@ -59,6 +59,71 @@ pub struct UboInput {
     pub data: GPUConstantData,
 }
 
+/// The links of a `ListBase` of so many items, which stand in their order at first.
+struct Links {
+    /// Of each item, and at the end those of the list itself: its first and its last.
+    next: Vec<usize>,
+    prev: Vec<usize>,
+}
+
+impl Links {
+    fn new(n: usize) -> Self {
+        Self { next: (1..=n).chain([0]).collect(), prev: [n].into_iter().chain(0..n).collect() }
+    }
+
+    fn next(&self, link: usize) -> Option<usize> {
+        self.next.get(link).copied().filter(|next| next + 1 < self.next.len())
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        if let (Some(next), Some(prev)) = (self.next.get_mut(a), self.prev.get_mut(b)) {
+            (*next, *prev) = (b, a);
+        }
+    }
+
+    /// `BLI_remlink` and `BLI_insertlinkafter`.
+    fn move_after(&mut self, link: usize, new: usize) {
+        let around = |links: &Self| Some((*links.prev.get(new)?, *links.next.get(new)?));
+        let Some((before, after)) = around(self).filter(|_| link != new) else { return };
+        self.join(before, after);
+        let Some(&after) = self.next.get(link) else { return };
+        self.join(link, new);
+        self.join(new, after);
+    }
+
+    fn order(&self) -> Vec<usize> {
+        let first = self.next.last().copied().filter(|first| first + 1 < self.next.len());
+        std::iter::successors(first, |link| self.next(*link)).collect()
+    }
+}
+
+/// `buffer_reorder_scalar_after_size3_vec`. As in the original, once the scalars run out what was
+/// moved already is moved on, and the last vectors change places.
+fn reorder_scalar_after_size3_vec(
+    types: &[GPUType],
+    links: &mut Links,
+    first: Option<usize>,
+    size3: GPUType,
+    first_links: &mut [(GPUType, Option<usize>)],
+) {
+    let mut link = first;
+    while let Some(at) = link.filter(|i| types.get(*i) == Some(&size3)) {
+        let next = links.next(at);
+        if next.and_then(|i| types.get(i)).is_none_or(|ty| ty.is_ubo_scalar()) {
+            break;
+        }
+        for scalar_type in [GPUType::Float, GPUType::Int, GPUType::Bool] {
+            let Some((_, scalar)) = first_links.iter_mut().find(|(ty, _)| *ty == scalar_type) else { continue };
+            if let Some(input) = *scalar {
+                *scalar = links.next(input);
+                links.move_after(at, input);
+                break;
+            }
+        }
+        link = next;
+    }
+}
+
 /// `GPUCodegen`.
 pub struct GPUCodegen<'a> {
     pub graph: &'a mut GPUNodeGraph,
@@ -230,31 +295,42 @@ impl<'a> GPUCodegen<'a> {
     pub fn sort_uniform_inputs(&mut self) {
         // `inputs_cmp` under a sort that keeps the order of equals.
         self.ubo_inputs.sort_by(|a, b| b.ty.element_count().cmp(&a.ty.element_count()).then(a.ty.cmp(&b.ty)));
-        for size3 in [GPUType::Vec3, GPUType::Int3] {
-            // `buffer_reorder_scalar_after_size3_vec`.
-            let Some(mut link) = self.ubo_inputs.iter().position(|input| input.ty == size3) else { continue };
-            while self.ubo_inputs.get(link).is_some_and(|input| input.ty == size3) {
-                let Some(next) = self.ubo_inputs.get(link + 1) else { break };
-                if next.ty.is_ubo_scalar() {
-                    break;
-                }
-                // The first scalar not moved yet: those moved stand before `link`.
-                let scalar = self
-                    .ubo_inputs
-                    .iter()
-                    .enumerate()
-                    .skip(link + 2)
-                    .find(|(_, i)| i.ty.is_ubo_scalar())
-                    .map(|(i, _)| i);
-                if let Some(scalar) = scalar {
-                    let input = self.ubo_inputs.remove(scalar);
-                    self.ubo_inputs.insert(link + 1, input);
-                    link += 2;
-                } else {
-                    link += 1;
-                }
+        // The list's links by the members' numbers, one more than the last being none.
+        let types: Vec<GPUType> = self.ubo_inputs.iter().map(|input| input.ty).collect();
+        let mut links = Links::new(types.len());
+        let mut first_links: Vec<(GPUType, Option<usize>)> = Vec::new();
+        for (i, ty) in types.iter().enumerate() {
+            if first_links.last().is_none_or(|(last, _)| last != ty) {
+                first_links.push((*ty, Some(i)));
             }
         }
+        for size3 in [GPUType::Vec3, GPUType::Int3] {
+            let first = first_links.iter().find(|(ty, _)| *ty == size3).and_then(|(_, first)| *first);
+            reorder_scalar_after_size3_vec(&types, &mut links, first, size3, &mut first_links);
+        }
+        let mut sorted: Vec<Option<UboInput>> = std::mem::take(&mut self.ubo_inputs).into_iter().map(Some).collect();
+        self.ubo_inputs = links.order().into_iter().filter_map(|i| sorted.get_mut(i)?.take()).collect();
+    }
+
+    /// `GPU_uniformbuf_create_from_list`: the block's bytes, once its members are sorted.
+    #[must_use]
+    pub fn uniform_buffer_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (i, input) in self.ubo_inputs.iter().enumerate() {
+            let begin = bytes.len();
+            let count = input.ty.element_count();
+            match &input.data {
+                GPUConstantData::Float(v) => bytes.extend(v.iter().take(count).flat_map(|v| v.to_ne_bytes())),
+                GPUConstantData::Int(v) => bytes.extend(v.iter().take(count).flat_map(|v| v.to_ne_bytes())),
+                GPUConstantData::Bool(v) => bytes.extend(u32::from(*v).to_ne_bytes()),
+            }
+            // `get_padded_gpu_type`: a vector of three that no scalar follows takes the room of four.
+            let is_padded = matches!(input.ty, GPUType::Vec3 | GPUType::Int3)
+                && self.ubo_inputs.get(i + 1).is_some_and(|next| !next.ty.is_ubo_scalar());
+            bytes.resize(begin + 4 * (count + usize::from(is_padded)), 0);
+        }
+        bytes.resize(bytes.len().next_multiple_of(16), 0);
+        bytes
     }
 
     /// `generate_resources`: the samplers and the structs of the uniform blocks.
@@ -296,7 +372,8 @@ impl<'a> GPUCodegen<'a> {
                 "}\n\n"
             });
         }
-        let uniform_attrs: Vec<i32> = self.graph.uniform_attrs.iter().flatten().map(|attr| attr.id).collect();
+        let mut uniform_attrs: Vec<i32> = self.graph.uniform_attrs.iter().flatten().map(|attr| attr.id).collect();
+        uniform_attrs.sort_unstable();
         if !uniform_attrs.is_empty() {
             ss.push_str("struct UniformAttrs {\n");
             for id in uniform_attrs {
