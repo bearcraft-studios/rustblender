@@ -1538,7 +1538,6 @@ pub(super) fn layer_adjustments(main: &mut Main<'_>, gd: usize, ob: usize) {
             let mut cut = [0u8; 64];
             dna::set_str(&mut cut, &format!("Thickness {info}"));
             let mut md = super::auto_smooth::nodes_modifier(main, ob, &dna::str_of(&cut), Some(group));
-            md.modifier.layout_panel_open_flag |= 1 << e::NODES_MODIFIER_PANEL_WARNINGS;
             let props = idprop::new_group(main, ob, "Nodes Modifier Settings");
             let offset = idprop::new_float(main, ob, "Socket_2", radius_offset);
             let mut ui = dna::IDPropertyUIDataFloat::dna_default();

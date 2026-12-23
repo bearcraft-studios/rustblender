@@ -94,7 +94,7 @@ pub(super) fn cd_type_to_socket_type(cd_type: i32) -> Option<i32> {
 }
 
 /// `BLI_string_split_name_number`: `("name", 1)` for `"name.001"`, `("name", 0)` for `"name"`.
-fn split_name_number(name: &str, delim: char) -> (&str, i32) {
+pub(super) fn split_name_number(name: &str, delim: char) -> (&str, i32) {
     if let Some((left, digits)) = name.rsplit_once(delim)
         && !digits.is_empty()
         && digits.bytes().all(|c| c.is_ascii_digit())

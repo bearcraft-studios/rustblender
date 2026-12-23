@@ -23,11 +23,7 @@ pub fn load(name: &str) -> FileData {
     let here = of_crate.join(format!("tests/data/{name}.blend"));
     let blend = if here.exists() { here } else { of_crate.join(format!("../../tests/data/{name}.blend")) };
     let file = blenloader::BlendFile::open(&blend).unwrap();
-    let (blocks, _) = blenloader::upgrade::upgraded_blocks(&file).unwrap();
-    let mut main = blenloader::bmain::Main::new(file.header.version, file.subversion(), blocks);
-    blenloader::versioning::read_legacy_data(&mut main);
-    blenloader::versioning::do_versions(&mut main);
-    FileData::new(&main.into_blocks())
+    FileData::new(&blenloader::versioning::read_file(&file).unwrap().into_blocks())
 }
 
 /// What is active in the first window, as in the original without a screen.

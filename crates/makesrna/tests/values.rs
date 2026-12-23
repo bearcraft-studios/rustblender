@@ -92,16 +92,13 @@ fn values_are_written() {
 ///
 /// In the first, what differs is what the original sets while it loads a file, or what lives in
 /// programs we don't have, not what is in the file: the users of IDs and whether they have an extra
-/// one (64), whether a collection of a view layer shows (2), that updates of extensions were not
-/// looked for (1), the editor of an area (7: the original clears `butspacetype` when it reads an
-/// area, our loader does not yet), the colour space of the sequencer by its interop ID (1), and
-/// the menus that hold the render engine of an add-on, the studio lights and the colour spaces
-/// found in the files of the program (7). The older two files also differ in the shader nodes
-/// their upgrade makes (the Principled BSDF's inputs and panel numbers, the sockets that hide
-/// their values, `is_runtime_data` and `is_valid`, and now the label of the sockets the upgrade
-/// puts in other places: 3 and 1): that is the loader's, not RNA's.
+/// one (65), whether a collection of a view layer shows (2), the colour space of the sequencer by its
+/// interop ID (1), and the menus that hold the render engine of an add-on, the studio lights and the
+/// colour spaces found in the files of the program (7). In the older two also `is_runtime_data` of
+/// the node trees their upgrade makes (1 and 3: a tag the original has in memory only), and in the
+/// last the tree a node editor shows (3).
 const KNOWN: &[(&str, usize, usize)] =
-    &[("v503_scene", 83, 2876), ("v503_everything", 275, 27994), ("v500_scene", 122, 3021), ("v405_scene", 115, 2999)];
+    &[("v503_scene", 75, 2876), ("v503_everything", 223, 27942), ("v500_scene", 71, 2761), ("v405_scene", 76, 2863)];
 
 /// Of the properties the interface's own scripts read (`tools/ui_reads.py`): how many answer as the
 /// original does wherever the files have them. It only goes up.
@@ -424,6 +421,9 @@ fn values_are_the_originals() {
     for &(name, different, unread) in KNOWN {
         let now = compare(name, &mut tally, &mut closed);
         println!("KNOWN {name} {} {}", now.0, now.1);
+        if let Ok(path) = std::env::var("RNA_DIFF") {
+            std::fs::write(format!("{path}-{name}.txt"), now.2.join("\n")).unwrap();
+        }
         if now.0 > different || now.1 > unread {
             worse.push(format!(
                 "{name} ({}, {}):\n{}",

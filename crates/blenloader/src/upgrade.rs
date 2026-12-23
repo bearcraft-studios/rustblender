@@ -9,10 +9,10 @@
 
 //! An old file's blocks in the current DNA, ready to be written as a current file.
 //!
-//! This is what the original holds in memory after reading an old file and before versioning
-//! it: the same blocks, each struct rebuilt in the current layout. Versioning (the
-//! `versioning_*` steps) then changes values in these blocks; written out with the current
-//! version numbers, the file opens in the original with nothing left to convert.
+//! The same blocks, each struct rebuilt in the current layout, their values as they were. What
+//! reading resets and versioning (the `versioning_*` steps) changes follows in
+//! [`crate::versioning::read_file`], which is how a program opens a file; written out with the
+//! current version numbers, the file opens in the original with nothing left to convert.
 
 use crate::writefile::BlockOut;
 use crate::{BlendError, BlendFile, Compare, Header};

@@ -19,11 +19,13 @@ use super::anim_convertor::{AnimDataConvertor, FCurveConvertor};
 use super::attributes::{add_attribute, set_single, unique_name_with, update_typemap};
 use super::common::{local_ids, node_trees, spaces};
 use super::enums as e;
+use super::main_namemap::{unique_id_name, unique_name_among};
 use crate::bmain::{ListAt, Main};
-use blenlib::Float3;
 use blenlib::math_geom::add_newell_cross;
+use blenlib::math_rotation::eulo_to_mat3;
 use blenlib::math_vector::{cross_v3, dot_v3, sub_v3};
 use blenlib::math_vector_types::{length, length_squared, normalize, normalize_and_get_length};
+use blenlib::{Float3, Float3x3};
 use core::mem::offset_of;
 use core::ops::{Add, Mul};
 use dna::{
@@ -146,7 +148,7 @@ pub(super) fn convert(main: &mut Main<'_>) {
     let mut taken: Vec<String> = main.ids(*b"GP").into_iter().map(|gp| id_name(main, gp)).collect();
     let mut named = Vec::new();
     for gd in order {
-        let name = unique_name_with('.', &id_name(main, gd), |n| taken.iter().any(|t| t == n));
+        let name = unique_name_among(&taken, &id_name(main, gd));
         taken.push(name.clone());
         named.push((name, gd));
     }
@@ -259,8 +261,7 @@ fn annotation_pointers(main: &Main<'_>) -> Vec<(usize, usize)> {
 /// `BKE_id_copy_in_lib` of old grease pencil, marked as an annotation, with no user yet.
 fn copy_as_annotation(main: &mut Main<'_>, gd: usize) -> Option<usize> {
     let mut g = main.get::<bGPdata>(gd, 0)?;
-    let taken: Vec<String> = main.ids(*b"GD").into_iter().map(|i| id_name(main, i)).collect();
-    let name = unique_name_with('.', &id_name(main, gd), |n| taken.iter().any(|t| t == n));
+    let name = unique_id_name(main, *b"GD", &id_name(main, gd));
     dna::set_str(&mut g.id.name, &format!("GD{name}"));
     g.id.flag &= !(e::ID_FLAG_FAKEUSER as i16);
     g.id.us = 0;
@@ -286,7 +287,39 @@ fn copy_as_annotation(main: &mut Main<'_>, gd: usize) -> Option<usize> {
     for c in copies {
         main.relocate_pointers(c, &moved);
     }
+    apply_layer_transforms(main, copy);
     Some(copy)
+}
+
+/// What `greasepencil_copy_data` does to a copy: the points of the frames shown move by the
+/// transform of their layer, which stays.
+fn apply_layer_transforms(main: &mut Main<'_>, gd: usize) {
+    let layers = main.get::<bGPdata>(gd, 0).map(|g| main.list(gd, g.layers.first_)).unwrap_or_default();
+    for layer in layers {
+        let Some(l) = main.get::<bGPDlayer>(layer, 0) else { continue };
+        let Some(active) = main.resolve(gd, l.actframe) else { continue };
+        if l.location == [0.0; 3] && l.rotation == [0.0; 3] && l.scale == [1.0; 3] {
+            continue;
+        }
+        let Float3x3([x, y, z]) = eulo_to_mat3(l.rotation, 1);
+        let [sx, sy, sz] = l.scale;
+        let (x, y, z) = (x.map(|v| v * sx), y.map(|v| v * sy), z.map(|v| v * sz));
+        let frames = if l.onion_flag & GP_LAYER_ONIONSKIN != 0 { main.list(gd, l.frames.first_) } else { vec![active] };
+        for frame in frames {
+            let strokes = main.get::<bGPDframe>(frame, 0).map(|f| main.list(gd, f.strokes.first_)).unwrap_or_default();
+            for stroke in strokes {
+                let Some(s) = main.get::<bGPDstroke>(stroke, 0) else { continue };
+                let Some(points) = main.resolve(gd, s.points) else { continue };
+                for i in 0..usize::try_from(s.totpoints).unwrap_or(0) {
+                    main.modify::<bGPDspoint>(points, i, |p| {
+                        let ([x0, x1, x2], [y0, y1, y2], [z0, z1, z2], [l0, l1, l2]) = (x, y, z, l.location);
+                        let to = |a: f32, b: f32, c: f32, d: f32| p.x * a + p.y * b + c * p.z + d;
+                        (p.x, p.y, p.z) = (to(x0, y0, z0, l0), to(x1, y1, z1, l1), to(x2, y2, z2, l2));
+                    });
+                }
+            }
+        }
+    }
 }
 
 /// A layer being made, with what the struct only points at.

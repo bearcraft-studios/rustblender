@@ -30,6 +30,14 @@ pub struct ListAt {
     pub offset: usize,
 }
 
+/// Where new IDs stand in the file: before or after one of its own, or after all of them.
+#[derive(Default)]
+struct NewIds {
+    before: FxHashMap<usize, Vec<usize>>,
+    after: FxHashMap<usize, Vec<usize>>,
+    last: Vec<usize>,
+}
+
 /// A file's blocks, open for versioning.
 pub struct Main<'a> {
     /// The version and subversion the file was written with (what the steps test).
@@ -46,6 +54,8 @@ pub struct Main<'a> {
     ids_at: FxHashMap<u64, usize>,
     /// Blocks whose data was freed: not written (their indices stay taken).
     removed: FxHashSet<usize>,
+    /// The IDs added, made of data of another ID or renamed, in that order: sorted in by name.
+    placed_ids: Vec<usize>,
     /// Next address handed to new data (above every address in the file).
     next_address: u64,
     /// Steps (or parts of them) this file has data for that are not ported: said to the user
@@ -71,6 +81,7 @@ impl<'a> Main<'a> {
             in_scope: FxHashMap::default(),
             ids_at: FxHashMap::default(),
             removed: FxHashSet::default(),
+            placed_ids: Vec::new(),
             // Well above the file's: pointers to what isn't written have the numbers right after its data's.
             next_address: (top | 0xFFFF_FFFF) + 1,
             missed: BTreeSet::new(),
@@ -118,10 +129,81 @@ impl<'a> Main<'a> {
         }
     }
 
+    /// Whether a block was added after reading.
+    #[must_use]
+    pub fn is_added(&self, i: usize) -> bool {
+        i >= self.read
+    }
+
+    /// The name (without the code of its type) of an ID of this file, `None` for one of a library
+    /// packed into it.
+    #[must_use]
+    pub fn local_id_name(&self, i: usize) -> Option<String> {
+        let id = self.id(i).filter(|id| id.lib.is_null())?;
+        Some(dna::str_of(id.name.get(2..)?).into_owned())
+    }
+
+    /// The `ID` an ID block starts with.
+    fn id(&self, i: usize) -> Option<dna::ID> {
+        bytemuck::try_pod_read_unaligned(self.data(i).get(..size_of::<dna::ID>())?).ok()
+    }
+
+    /// `id_sort_by_name`: where in `ids`, the other IDs of its type in the order of the file, a new
+    /// one is put: by name, whatever the case, before the first that comes after it. The original
+    /// looks from the end in steps of 512, which matters where the file's own are not in order.
+    fn place_by_name(&self, ids: &[usize], new: usize) -> Option<usize> {
+        const STEP: usize = 512;
+        let key = |i: usize| self.id(i).map(|id| (dna::str_of(&id.name).to_ascii_lowercase(), id.lib));
+        let (name, lib) = key(new)?;
+        let same: Vec<(usize, String)> =
+            ids.iter().enumerate().filter_map(|(at, &i)| key(i).filter(|k| k.1 == lib).map(|k| (at, k.0))).collect();
+        let mut end = same.len();
+        while end > STEP && same.get(end - STEP).is_some_and(|(_, n)| *n > name) {
+            end -= STEP;
+        }
+        let window = same.get(end.saturating_sub(STEP)..end)?;
+        let after = window.iter().find(|(_, n)| *n > name).map(|(at, _)| *at);
+        after.or_else(|| window.last().map(|(at, _)| at + 1))
+    }
+
+    /// Where the new and renamed IDs go, sorted in as each was made.
+    fn places_of_new_ids(&self) -> NewIds {
+        let mut of_type: BTreeMap<[u8; 4], Vec<usize>> = BTreeMap::new();
+        let added: FxHashSet<usize> = self.placed_ids.iter().copied().collect();
+        for &new in self.placed_ids.iter().filter(|i| !self.removed.contains(i)) {
+            let Some(code) = self.blocks.get(new).map(|b| b.code) else { continue };
+            let ids = of_type
+                .entry(code)
+                .or_insert_with(|| self.ids([code[0], code[1]]).into_iter().filter(|i| !added.contains(i)).collect());
+            let at = self.place_by_name(ids, new).unwrap_or(ids.len());
+            ids.insert(at.min(ids.len()), new);
+        }
+        let mut out = NewIds::default();
+        for ids in of_type.into_values() {
+            let mut first = Vec::new();
+            let mut last_of_file = None;
+            for i in ids {
+                if !added.contains(&i) {
+                    out.before.entry(i).or_default().append(&mut first);
+                    last_of_file = Some(i);
+                } else if let Some(file) = last_of_file {
+                    out.after.entry(file).or_default().push(i);
+                } else {
+                    first.push(i);
+                }
+            }
+            out.last.append(&mut first);
+        }
+        out
+    }
+
     /// The blocks in file order: each added block after its owner's scope, in the order added;
-    /// added IDs (each with its data) after the last block read before the DNA.
+    /// added IDs (each with its data) among those of their type by name, or after the last block
+    /// read before the DNA when there are none.
     #[must_use]
     pub fn into_blocks(self) -> Vec<BlockOut<'a>> {
+        let new = self.places_of_new_ids();
+        let new_ids: FxHashSet<usize> = self.placed_ids.iter().copied().collect();
         let Main { blocks, read, owner_of, removed, .. } = self;
         let mut scopes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (i, &owner) in owner_of.iter().enumerate() {
@@ -133,12 +215,19 @@ impl<'a> Main<'a> {
         }
         // `DNA1` and what follows it stay last.
         let dna = (0..read).find(|&i| blocks.get(i).is_some_and(|b| &b.code == b"DNA1")).unwrap_or(read);
-        let order = scopes
-            .range(..dna)
-            .chain(scopes.range(read..))
-            .chain(scopes.range(dna..read))
-            .flat_map(|(_, scope)| scope.iter().copied());
-        let order: Vec<usize> = order.collect();
+        let mut order = Vec::with_capacity(blocks.len());
+        let mut write = |id: usize| order.extend(scopes.remove(&id).unwrap_or_default());
+        for id in (0..dna).filter(|i| blocks.get(*i).is_some_and(|b| &b.code != b"DATA")) {
+            if !new_ids.contains(&id) {
+                new.before.get(&id).into_iter().flatten().for_each(|&n| write(n));
+                write(id);
+                new.after.get(&id).into_iter().flatten().for_each(|&n| write(n));
+            }
+        }
+        new.last.iter().for_each(|&n| write(n));
+        // What has no place above: nothing in a whole file, but no data is dropped unsaid.
+        let rest = scopes.split_off(&dna);
+        order.extend(scopes.into_values().chain(rest.into_values()).flatten());
         let mut blocks: Vec<Option<BlockOut<'a>>> = blocks.into_iter().map(Some).collect();
         order.into_iter().filter_map(|i| blocks.get_mut(i).and_then(Option::take)).collect()
     }
@@ -411,7 +500,19 @@ impl<'a> Main<'a> {
     /// the caller; returns the new block.
     pub fn add_id<T: DnaStruct>(&mut self, code: [u8; 2], item: &T) -> usize {
         let code = [code[0], code[1], 0, 0];
-        self.push(code, None, T::SDNA_INDEX as u32, 1, bytemuck::bytes_of(item).to_vec())
+        let i = self.push(code, None, T::SDNA_INDEX as u32, 1, bytemuck::bytes_of(item).to_vec());
+        self.placed_ids.push(i);
+        i
+    }
+
+    /// `BKE_libblock_rename`: the ID gets the name, which must be free, and its place by it.
+    pub fn rename_id(&mut self, i: usize, name: &str) {
+        let Some(mut id) = self.id(i) else { return };
+        let full = format!("{}{name}", id.name.get(..2).map(dna::str_of).unwrap_or_default());
+        dna::set_str(&mut id.name, &full);
+        self.set_bytes(i, 0, bytemuck::bytes_of(&id));
+        self.placed_ids.retain(|&k| k != i);
+        self.placed_ids.push(i);
     }
 
     /// Makes block `i`, data of some ID, an ID of its own with code `code`: everything it points at
@@ -430,6 +531,7 @@ impl<'a> Main<'a> {
         if let Some(b) = self.blocks.get_mut(i) {
             b.code = [code[0], code[1], 0, 0];
             self.ids_at.entry(b.old).or_insert(i);
+            self.placed_ids.push(i);
         }
     }
 

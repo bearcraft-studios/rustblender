@@ -27,6 +27,7 @@ use super::anim::{
 };
 use super::attributes::unique_name_with;
 use super::common::pointer_array;
+use super::main_namemap::unique_id_name;
 use crate::bmain::{ListAt, Main};
 use core::mem::offset_of;
 use dna::{
@@ -369,8 +370,7 @@ fn action_add(main: &mut Main<'_>, name: &str) -> usize {
     // `MAX_ID_NAME - 2` bytes.
     let mut cut = [0u8; 256];
     dna::set_str(&mut cut, if name.is_empty() { "Action" } else { name });
-    let taken: Vec<String> = main.ids(*b"AC").into_iter().map(|a| id_name(main, a)).collect();
-    let name = unique_name_with('.', &dna::str_of(&cut), |n| taken.iter().any(|t| t == n));
+    let name = unique_id_name(main, *b"AC", &dna::str_of(&cut));
     let mut action = bAction::dna_default();
     dna::set_str(&mut action.id.name, &format!("AC{name}"));
     action.id.us = 0;
@@ -747,6 +747,31 @@ fn action_fcurve_detach(main: &mut Main<'_>, action: usize, f: usize) -> bool {
         }
     }
     false
+}
+
+/// Whether an action has a slot of that handle (`Action::slot_for_handle`).
+pub(super) fn has_slot(main: &Main<'_>, action: usize, handle: i32) -> bool {
+    action_slots(main, action).iter().any(|s| s.handle == handle)
+}
+
+/// `animrig::legacy::action_fcurves_remove`: a slot's F-curves on paths that start with `prefix` go.
+pub(super) fn action_fcurves_remove(main: &mut Main<'_>, action: usize, slot_handle: i32, prefix: &str) {
+    // `channelbag_for_action_slot`: the first one of the slot, and none without a slot.
+    let of_slot = |b: &usize| main.get::<dna::ActionChannelbag>(*b, 0).is_some_and(|b| b.slot_handle == slot_handle);
+    let Some(bag) = bags_in_order(main, action).into_iter().find(of_slot).filter(|_| slot_handle != 0) else { return };
+    let Some(mut bag) = Bag::load(main, action, bag) else { return };
+    let mut any = false;
+    for f in super::anim::fcurves(main, action, slot_handle) {
+        let path = super::anim::path_block(main, action, f).map(|b| dna::str_of(main.data(b)).into_owned());
+        if path.is_some_and(|p| p.starts_with(prefix)) && bag.fcurve_detach(main, f) {
+            main.modify::<FCurve>(f, 0, |c| (c.next, c.prev, c.grp) = (Ptr::NULL, Ptr::NULL, Ptr::NULL));
+            main.remove_deep(f, &[]);
+            any = true;
+        }
+    }
+    if any {
+        sync_legacy_lists(main, action);
+    }
 }
 
 /// `action_fcurve_attach` for an F-curve that is not in the action (a copy made by

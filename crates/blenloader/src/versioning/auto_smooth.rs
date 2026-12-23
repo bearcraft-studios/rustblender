@@ -132,6 +132,8 @@ pub(super) fn nodes_modifier(main: &Main<'_>, ob: usize, name: &str, group: Opti
     m.mode = (e::eModifierMode_Realtime | e::eModifierMode_Render | e::eModifierMode_Editmode) as u32;
     m.flag = e::eModifierFlag_OverrideLibrary_Local as i16;
     m.ui_expand_flag = 1;
+    // `init_data` of the type.
+    m.layout_panel_open_flag |= 1 << e::NODES_MODIFIER_PANEL_WARNINGS;
     let name = unique_name_with('.', name, |n| others.iter().any(|o| dna::str_of(&o.name) == n));
     dna::set_str(&mut m.name, &name);
     m.persistent_uid = random_id(hash_string(&name) as u32, |id| others.iter().any(|o| o.persistent_uid == id));

@@ -20,7 +20,7 @@
 use crate::layer::Layers;
 use crate::object_runtime::ObjectRuntime;
 use blenloader::writefile::BlockOut;
-use blenloader::{BlendError, BlendFile, upgrade, versioning};
+use blenloader::{BlendError, BlendFile, versioning};
 use bytemuck::{AnyBitPattern, NoUninit, Pod, Zeroable};
 use dna::{DnaStruct, ListBase, Ptr, str_of};
 use rustc_hash::FxHashMap;
@@ -413,11 +413,7 @@ impl Main {
 
     /// The IDs of a file.
     pub fn from_file(file: &Arc<BlendFile>) -> Result<Main, BlendError> {
-        let (blocks, _) = upgrade::upgraded_blocks(file)?;
-        let mut old = blenloader::bmain::Main::new(file.header.version, file.subversion(), blocks);
-        versioning::read_legacy_data(&mut old);
-        versioning::do_versions(&mut old);
-        let blocks = old.into_blocks();
+        let blocks = versioning::read_file(file)?.into_blocks();
         let mut main = Main::default();
         main.add_blocks(file, &blocks);
         Ok(main)

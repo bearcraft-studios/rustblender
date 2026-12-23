@@ -1189,17 +1189,7 @@ fn curves_tools(main: &mut Main<'_>) {
             dna::set_str(&mut t.idname, &n);
         }
     });
-    let brushes: Vec<(usize, String)> = main
-        .ids(*b"BR")
-        .into_iter()
-        .filter_map(|b| main.get::<dna::Brush>(b, 0).map(|x| (b, dna::str_of(&x.id.name).into_owned())))
-        .collect();
-    // `do_versions_rename_id`: not when the new name is taken.
-    if !brushes.iter().any(|(_, n)| n == "BRWeight Draw")
-        && let Some((b, _)) = brushes.iter().find(|(_, n)| n == "BRDraw Weight")
-    {
-        main.modify::<dna::Brush>(*b, 0, |b| dna::set_str(&mut b.id.name, "BRWeight Draw"));
-    }
+    super::v280::rename_id(main, *b"BR", "Draw Weight", "Weight Draw");
 }
 
 /// `BKE_fmodifier_name_set(fcm, "")` (3.6.7): F-curve modifiers are named after their type.

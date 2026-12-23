@@ -18,6 +18,7 @@
 
 use super::attributes::unique_name_with;
 use super::enums as e;
+use super::main_namemap::unique_id_name;
 use crate::BlendFile;
 use crate::bmain::{ListAt, Main};
 use core::mem::offset_of;
@@ -56,6 +57,10 @@ const FLOAT_SUBTYPES: Subtypes = &[
     ("TimeAbsolute", e::PROP_TIME_ABSOLUTE),
     ("Distance", e::PROP_DISTANCE),
     ("ColorTemperature", e::PROP_COLOR_TEMPERATURE),
+    ("Mass", e::PROP_MASS),
+    ("Wavelength", e::PROP_WAVELENGTH),
+    ("Frequency", e::PROP_FREQUENCY),
+    ("Pixel", e::PROP_PIXEL),
 ];
 const VECTOR_SUBTYPES: Subtypes = &[
     ("", e::PROP_NONE),
@@ -66,24 +71,44 @@ const VECTOR_SUBTYPES: Subtypes = &[
     ("Euler", e::PROP_EULER),
     ("XYZ", e::PROP_XYZ),
     ("Factor", e::PROP_FACTOR),
+    ("Percentage", e::PROP_PERCENTAGE),
+    ("Pixel", e::PROP_PIXEL),
 ];
 const INT_SUBTYPES: Subtypes = &[
     ("", e::PROP_NONE),
     ("Unsigned", e::PROP_UNSIGNED),
     ("Percentage", e::PROP_PERCENTAGE),
     ("Factor", e::PROP_FACTOR),
+    ("Pixel", e::PROP_PIXEL),
 ];
 const STRING_SUBTYPES: Subtypes = &[("", e::PROP_NONE), ("FilePath", e::PROP_FILEPATH)];
 
-/// `bNodeSocketType::type` and `::subtype` by idname.
+/// The dimensions of a vector socket type by its idname (`NodeSocketVectorFactor2D`), 3 if it does
+/// not say.
+pub(super) fn socket_dimensions(idname: &str) -> i32 {
+    if idname.ends_with("2D") {
+        2
+    } else if idname.ends_with("4D") {
+        4
+    } else {
+        3
+    }
+}
+
+/// `bNodeSocketType::type` and `::subtype` by idname (`node_static_socket_type` the other way).
 pub(super) fn socket_type(idname: &str) -> Option<(i32, i32)> {
     let kind = idname.strip_prefix("NodeSocket")?;
+    let vector = ["2D", "3D", "4D"].iter().find_map(|d| kind.strip_suffix(d)).unwrap_or(kind);
+    if let Some(sub) = vector.strip_prefix("IntVector") {
+        return INT_SUBTYPES.iter().find(|(n, _)| *n == sub).map(|&(_, subtype)| (e::SOCK_INT_VECTOR, subtype));
+    }
     for (name, ty, subtypes) in [
         ("Float", e::SOCK_FLOAT, FLOAT_SUBTYPES),
         ("Vector", e::SOCK_VECTOR, VECTOR_SUBTYPES),
         ("Int", e::SOCK_INT, INT_SUBTYPES),
         ("String", e::SOCK_STRING, STRING_SUBTYPES),
     ] {
+        let kind = if ty == e::SOCK_VECTOR { vector } else { kind };
         if let Some(sub) = kind.strip_prefix(name)
             && let Some(&(_, subtype)) = subtypes.iter().find(|(n, _)| *n == sub)
         {
@@ -104,6 +129,10 @@ pub(super) fn socket_type(idname: &str) -> Option<(i32, i32)> {
         "Matrix" => e::SOCK_MATRIX,
         "Menu" => e::SOCK_MENU,
         "Font" => e::SOCK_FONT,
+        "Scene" => e::SOCK_SCENE,
+        "Text" => e::SOCK_TEXT_ID,
+        "Mask" => e::SOCK_MASK,
+        "Sound" => e::SOCK_SOUND,
         "Bundle" => e::SOCK_BUNDLE,
         "Closure" => e::SOCK_CLOSURE,
         _ => return None,
@@ -128,6 +157,11 @@ pub(super) fn socket_value_new(ty: i32, subtype: i32) -> Option<(usize, Vec<u8>)
             (v.subtype, v.dimensions, v.min, v.max) = (subtype, 3, -f32::MAX, f32::MAX);
             of(&v)
         }
+        e::SOCK_INT_VECTOR => {
+            let mut v: dna::bNodeSocketValueIntVector = bytemuck::Zeroable::zeroed();
+            (v.subtype, v.dimensions, v.min, v.max) = (subtype, 3, i32::MIN, i32::MAX);
+            of(&v)
+        }
         e::SOCK_RGBA => of(&dna::bNodeSocketValueRGBA { value: [0.0, 0.0, 0.0, 1.0] }),
         e::SOCK_BOOLEAN => zeroed::<dna::bNodeSocketValueBoolean>(),
         e::SOCK_ROTATION => zeroed::<dna::bNodeSocketValueRotation>(),
@@ -142,6 +176,10 @@ pub(super) fn socket_value_new(ty: i32, subtype: i32) -> Option<(usize, Vec<u8>)
         e::SOCK_TEXTURE => zeroed::<dna::bNodeSocketValueTexture>(),
         e::SOCK_MATERIAL => zeroed::<dna::bNodeSocketValueMaterial>(),
         e::SOCK_FONT => zeroed::<dna::bNodeSocketValueFont>(),
+        e::SOCK_SCENE => zeroed::<dna::bNodeSocketValueScene>(),
+        e::SOCK_TEXT_ID => zeroed::<dna::bNodeSocketValueText>(),
+        e::SOCK_MASK => zeroed::<dna::bNodeSocketValueMask>(),
+        e::SOCK_SOUND => zeroed::<dna::bNodeSocketValueSound>(),
         e::SOCK_MENU => of(&dna::bNodeSocketValueMenu { value: -1, runtime_flag: 0, enum_items: Ptr::NULL }),
         _ => None,
     }
@@ -201,9 +239,8 @@ pub(super) fn add_group(main: &mut Main<'_>, name: &str) -> Option<usize> {
         .ids(*b"NT")
         .into_iter()
         .find(|&nt| named(&t.main, nt).as_deref().is_some_and(|n| n.get(2..) == Some(name)))?;
-    let taken: Vec<String> = main.ids(*b"NT").into_iter().filter_map(|nt| named(main, nt)).collect();
     let mut tree = t.main.get::<bNodeTree>(source, 0)?;
-    let name = unique_name_with('.', name, |n| taken.iter().any(|t| t.get(2..) == Some(n)));
+    let name = unique_id_name(main, *b"NT", name);
     dna::set_str(&mut tree.id.name, &format!("NT{name}"));
     let nt = main.add_id(*b"NT", &tree);
     let mut moved: FxHashMap<u64, Ptr> = FxHashMap::default();
@@ -572,36 +609,6 @@ impl Tree {
         node
     }
 
-    /// Adds the sockets a node of the templates has and this one does not, in the template's order
-    /// (what `node_verify_sockets` does with a type's declaration, without taking sockets away).
-    pub fn ensure_sockets(self, main: &mut Main<'_>, node: usize, idname: &str) {
-        let Some((t, at, _)) = template(idname) else { return };
-        let owner = t.main.owner(at);
-        let source = Tree { owner, block: owner };
-        for io in [In, Out] {
-            let mut old = self.sockets(main, node, io);
-            let mut order = Vec::new();
-            for s in source.sockets(&t.main, at, io) {
-                let Some(socket) = t.main.get::<bNodeSocket>(s, 0) else { continue };
-                let same =
-                    |&o: &usize| main.get::<bNodeSocket>(o, 0).is_some_and(|o| o.identifier == socket.identifier);
-                if let Some(k) = old.iter().position(same) {
-                    order.push(old.remove(k));
-                    continue;
-                }
-                let value = t.main.resolve(owner, socket.default_value).and_then(|b| t.main.blocks.get(b));
-                let value = value.map(|b| main.add_bytes(self.owner, b.sdna_index, b.nr, b.data.to_vec()));
-                let mut new = socket;
-                new.default_value = value.map_or(Ptr::NULL, |b| main.address(b));
-                (new.next, new.prev, new.link) = (Ptr::NULL, Ptr::NULL, Ptr::NULL);
-                (new.prop, new.storage, new.default_attribute_name) = (Ptr::NULL, Ptr::NULL, Ptr::NULL);
-                order.push(main.add_struct(self.owner, &new));
-            }
-            order.extend(old);
-            main.set_list(Self::sockets_at(node, io), &order);
-        }
-    }
-
     /// `version_node_remove`: frees a node with its sockets, the links to and from it, and lets go
     /// of the nodes it was the frame of.
     pub fn remove_node(self, main: &mut Main<'_>, node: usize) {
@@ -889,25 +896,4 @@ pub(super) fn interface_sockets(main: &Main<'_>, tree: Tree) -> Vec<(usize, dna:
         .filter(|&(_, panel)| !panel)
         .filter_map(|(b, _)| main.get::<dna::bNodeTreeInterfaceSocket>(b, 0).map(|s| (b, s)))
         .collect()
-}
-
-/// The sockets of nodes whose types gained some, as the original gives them after linking
-/// (`node_verify_sockets`): for the steps that set those.
-pub(super) fn verify_sockets(main: &mut Main<'_>) {
-    const TYPES: [(i32, i32, &str); 7] = [
-        (e::NTREE_SHADER, e::SH_NODE_VECTOR_MATH, "ShaderNodeVectorMath"),
-        (e::NTREE_SHADER, e::SH_NODE_MAPPING, "ShaderNodeMapping"),
-        (e::NTREE_SHADER, e::SH_NODE_TEX_NOISE, "ShaderNodeTexNoise"),
-        (e::NTREE_SHADER, e::SH_NODE_TEX_VORONOI, "ShaderNodeTexVoronoi"),
-        (e::NTREE_SHADER, e::SH_NODE_TEX_WAVE, "ShaderNodeTexWave"),
-        (e::NTREE_SHADER, e::SH_NODE_BUMP, "ShaderNodeBump"),
-        (e::NTREE_COMPOSIT, e::CMP_NODE_GLARE, "CompositorNodeGlare"),
-    ];
-    for (kind, node_type, idname) in TYPES {
-        for tree in trees_of(main, kind) {
-            for node in tree.nodes_of(main, node_type) {
-                tree.ensure_sockets(main, node, idname);
-            }
-        }
-    }
 }

@@ -20,7 +20,7 @@ use crate::screen::{
     ScreenState, VertId, area_flag, region_flag, region_type,
 };
 use crate::space::{AssetShelf, AssetShelfRegion, FrameRange, SpaceData, SpaceLink, SpaceTypes, space_type};
-use blenloader::{BlendError, BlendFile, BlockRef, bmain, upgrade, versioning, writefile};
+use blenloader::{BlendError, BlendFile, BlockRef, upgrade, versioning, writefile};
 use bytemuck::Zeroable;
 use dna::{DnaStruct, Ptr, str_of};
 use std::borrow::Cow;
@@ -415,10 +415,7 @@ pub fn open_ui_file(file: BlendFile) -> Result<(BlendFile, bool), BlendError> {
     if version >= (upgrade::FILE_VERSION, i32::from(upgrade::FILE_SUBVERSION)) {
         return Ok((file, false));
     }
-    let (blocks, _) = upgrade::upgraded_blocks(&file)?;
-    let mut main = bmain::Main::new(version.0, version.1, blocks);
-    versioning::read_legacy_data(&mut main);
-    versioning::do_versions(&mut main);
+    let main = versioning::read_file(&file)?;
     let pieces: Vec<Cow<'_, [u8]>> = writefile::write_blocks(&upgrade::current_header(), main.into_blocks());
     let mut bytes = Vec::with_capacity(pieces.iter().map(|p| p.len()).sum());
     for p in &pieces {

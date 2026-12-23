@@ -30,8 +30,12 @@ mod grease_pencil_convert;
 mod grease_pencil_modifiers;
 mod idprop;
 mod legacy_read;
+mod main_namemap;
 mod mesh;
+mod node_socket;
+mod node_tree_update;
 mod nodes;
+mod read_data;
 mod strips;
 mod system_properties;
 #[cfg(test)]
@@ -56,9 +60,22 @@ mod v502;
 mod v503;
 
 use crate::bmain::Main;
+use crate::{BlendError, BlendFile};
 
-/// What reading an old file does before versioning it.
+/// Opens a file's data as the original holds it once a file is read: every block in the current
+/// DNA, what reading resets, and every step for the versions since the file's. Files of the current
+/// version go through it too.
+pub fn read_file(file: &BlendFile) -> Result<Main<'_>, BlendError> {
+    let (blocks, _) = crate::upgrade::upgraded_blocks(file)?;
+    let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
+    read_legacy_data(&mut main);
+    do_versions(&mut main);
+    Ok(main)
+}
+
+/// What reading a file does before versioning it.
 pub fn read_legacy_data(main: &mut Main<'_>) {
+    read_data::blend_read_data(main);
     legacy_read::read_legacy_data(main);
 }
 
@@ -81,7 +98,8 @@ pub fn do_versions(main: &mut Main<'_>) {
     v502::do_versions_502(main);
     v503::do_versions_503(main);
 
-    nodes::verify_sockets(main);
+    read_data::node_editors(main);
+    node_socket::verify_sockets(main);
     v280::do_versions_after_linking_280(main);
     v290::do_versions_after_linking_290(main);
     v300::do_versions_after_linking_300(main);
@@ -98,4 +116,8 @@ pub fn do_versions(main: &mut Main<'_>) {
 
     after_setup::do_versions_after_setup(main);
     cycles::do_versions_cycles(main);
+    // The trees that steps after linking made; the original finds them as it next goes over the IDs
+    // that the interface uses.
+    read_data::node_editors(main);
+    node_tree_update::node_tree_update_all_new(main);
 }

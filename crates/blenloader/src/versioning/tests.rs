@@ -84,7 +84,11 @@ fn upgraded_files_hold_together() {
     assert!(files.len() > 90, "{} files", files.len());
     for (name, file) in &files {
         let (main, first_new) = upgraded(file);
-        let lost = main.dangling(first_new);
+        let mut lost = main.dangling(first_new);
+        // A node editor names the tree of its data-block, which is in that one's scope.
+        let editors =
+            [<dna::SpaceNode as dna::DnaStruct>::SDNA_INDEX, <dna::bNodeTreePath as dna::DnaStruct>::SDNA_INDEX];
+        lost.retain(|(_, index, _)| !editors.contains(&(*index as usize)));
         assert!(lost.is_empty(), "{name}: pointers to nothing: {:?}", lost.iter().take(5).collect::<Vec<_>>());
         for tree in nodes::all_trees(&main) {
             let list = tree.nodes(&main);
@@ -148,21 +152,39 @@ fn the_layer_animation_file_has_both_drawings() {
     assert_eq!(main.ids(*b"GD").len(), 2);
 }
 
-/// An upgraded file is a current one: written, read and upgraded again it stays as it is.
+/// An upgraded file is a current one: written, read and upgraded again it stays as it is. Nodes that
+/// steps after linking make get the panels of their type only when they are read, as in the original:
+/// a file with such settles one reading later.
 #[test]
-fn upgrading_twice_changes_nothing() {
-    for (name, file) in &corpus() {
-        let (main, _) = upgraded(file);
-        let bytes = crate::writefile::write_blocks(&crate::upgrade::current_header(), main.into_blocks()).concat();
-        let again = crate::BlendFile::from_bytes(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let (second, _) = crate::upgrade::upgraded_blocks(&again).unwrap();
-        let before: Vec<(u64, Vec<u8>)> = second.iter().map(|b| (b.old, b.data.to_vec())).collect();
-        let mut main = Main::new(again.header.version, again.subversion(), second).with_sdna(&again.sdna);
+fn upgrading_again_changes_nothing() {
+    type Blocks = Vec<(u64, Vec<u8>)>;
+    /// The blocks of a file as written, and after it is read and upgraded.
+    fn again(
+        name: &str,
+        written: Vec<crate::writefile::BlockOut<'_>>,
+    ) -> (Blocks, Vec<crate::writefile::BlockOut<'static>>) {
+        let bytes = crate::writefile::write_blocks(&crate::upgrade::current_header(), written).concat();
+        let file = crate::BlendFile::from_bytes(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (blocks, _) = crate::upgrade::upgraded_blocks(&file).unwrap();
+        let before = blocks.iter().map(|b| (b.old, b.data.to_vec())).collect();
+        let mut main = Main::new(file.header.version, file.subversion(), blocks).with_sdna(&file.sdna);
         super::do_versions(&mut main);
         assert!(main.missed.is_empty(), "{name}: {:?}", main.missed);
-        let after: Vec<(u64, Vec<u8>)> = main.into_blocks().into_iter().map(|b| (b.old, b.data.to_vec())).collect();
-        assert!(before == after, "{name}: changed");
+        (before, main.into_blocks().into_iter().map(crate::writefile::BlockOut::into_owned).collect())
     }
+    let is = |a: &Blocks, b: &[crate::writefile::BlockOut<'_>]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.old && a.1 == *b.data)
+    };
+    let mut settled_later = Vec::new();
+    for (name, file) in &corpus() {
+        let (before, after) = again(name, upgraded(file).0.into_blocks());
+        if !is(&before, &after) {
+            settled_later.push(name.clone());
+            let (before, after) = again(name, after);
+            assert!(is(&before, &after), "{name}: changed");
+        }
+    }
+    assert!(settled_later.iter().all(|n| n.ends_with("_nodes_compositor")), "{settled_later:?}");
 }
 
 /// No node of a type that steps replace stays in an upgraded file.
@@ -285,4 +307,54 @@ fn added_nodes_have_templates() {
     assert!(names.len() > 30, "{names:?}");
     let missing: Vec<&String> = names.iter().filter(|n| !nodes::has_template(n)).collect();
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+/// The types of nodes whose sockets are known, per kind of tree. Fewer of them, or more that are
+/// left as the file has them, is a table made wrong.
+#[test]
+fn node_types_have_their_declarations() {
+    let (known, by_node) = super::node_socket::declared();
+    assert!(known > KNOWN_DECLARATIONS.0 && by_node < KNOWN_DECLARATIONS.1, "{known} known, {by_node} by node");
+}
+const KNOWN_DECLARATIONS: (usize, usize) = (500, 200);
+
+/// New data-blocks stand among those of their type by name, and taken names got the smallest number
+/// free (the order and names the original gives are compared by tools/round_trip.py).
+#[test]
+fn new_ids_are_sorted_by_name() {
+    let files = corpus();
+    let mut seen = 0;
+    for (_, file) in files.iter().filter(|(name, _)| name.ends_with("_names")) {
+        let (main, _) = upgraded(file);
+        let before = file.blocks().iter().filter(|b| &b.code == b"NT\0\0").count();
+        let mut names = Vec::new();
+        for b in main.into_blocks().iter().filter(|b| &b.code == b"NT\0\0") {
+            let name = &b.data[core::mem::offset_of!(dna::ID, name)..];
+            names.push(dna::str_of(name).to_ascii_lowercase());
+        }
+        assert!(names.is_sorted(), "{names:?}");
+        seen += names.len() - before;
+    }
+    assert!(seen >= 6, "{seen} new node groups");
+}
+
+/// Files of 4.5 and 5.0 get the inputs the Principled BSDF gained, in its order, with its panels.
+#[test]
+fn the_principled_bsdf_has_its_new_inputs() {
+    use super::enums as e;
+    let mut seen = 0;
+    for (name, file) in &corpus() {
+        let (main, _) = upgraded(file);
+        for tree in nodes::trees_of(&main, e::NTREE_SHADER) {
+            for node in tree.nodes_of(&main, e::SH_NODE_BSDF_PRINCIPLED) {
+                let inputs = tree.sockets(&main, node, nodes::InOut::In);
+                assert_eq!(inputs.len(), 34, "{name}");
+                let thin = main.get::<dna::bNodeSocket>(inputs[5], 0).unwrap();
+                assert_eq!(dna::str_of(&thin.identifier), "Thin Wall", "{name}");
+                assert_eq!(tree.node(&main, node).unwrap().num_panel_states, 8, "{name}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 20, "{seen} nodes");
 }

@@ -188,7 +188,7 @@ fn target(gpu: &Gpu) -> Target<'_> {
 /// written to. A file without an interface gets the
 /// windows, workspaces and screens of `windows`.
 fn visible_data(file: &Arc<BlendFile>, windows: Option<&Arc<BlendFile>>) -> Result<FileData, String> {
-    let blocks = |f| blenloader::upgrade::upgraded_blocks(f).map(|(blocks, _)| blocks).map_err(|e| e.to_string());
+    let blocks = |f| blenloader::versioning::read_file(f).map(|main| main.into_blocks()).map_err(|e| e.to_string());
     let mut all = blocks(file)?;
     if let Some(w) = windows {
         let of_window = |code: &[u8; 4]| matches!(code, b"WM\0\0" | b"WS\0\0" | b"SN\0\0" | b"SR\0\0");

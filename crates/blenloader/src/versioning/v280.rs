@@ -13,7 +13,7 @@ use super::anim::{all_fcurves, animated_ids, animdata, path_block, set_string};
 use super::common::*;
 use super::enums as e;
 use super::nodes::trees_of;
-use super::strips::{each_modifier_of, head, modify_head};
+use super::strips::{each_modifier_of, head};
 use super::{v280_nodes, v300};
 use crate::bmain::Main;
 use blenlib::math_color::srgb_to_linearrgb_v3;
@@ -57,7 +57,7 @@ fn move_after_header(main: &mut Main<'_>, sr: usize, list: RegionList, region: u
 }
 
 /// `do_versions_rename_id`: not when the new name is taken.
-fn rename_id(main: &mut Main<'_>, code: [u8; 2], old: &str, new: &str) {
+pub(super) fn rename_id(main: &mut Main<'_>, code: [u8; 2], old: &str, new: &str) {
     let named = |main: &Main<'_>, name: &str| {
         main.ids(code)
             .into_iter()
@@ -66,8 +66,7 @@ fn rename_id(main: &mut Main<'_>, code: [u8; 2], old: &str, new: &str) {
     if named(main, new).is_none()
         && let Some(b) = named(main, old)
     {
-        let full = format!("{}{new}", String::from_utf8_lossy(&code));
-        modify_head::<dna::ID>(main, b, |i| dna::set_str(&mut i.name, &full));
+        main.rename_id(b, new);
     }
 }
 

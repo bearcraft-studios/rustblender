@@ -8,9 +8,9 @@
 
 //! The steps that need the whole file in place: those that add data-blocks.
 
-use super::attributes::unique_name_with;
 use super::common::*;
 use super::enums as e;
+use super::main_namemap::unique_id_name;
 use super::strips::head;
 use crate::bmain::Main;
 use dna::Ptr;
@@ -67,17 +67,11 @@ fn scene_trees_to_groups(main: &mut Main<'_>) {
     for sc in main.ids(*b"SC") {
         let Some(scene) = main.get::<dna::Scene>(sc, 0) else { continue };
         let Some(tree) = main.resolve(sc, scene.nodetree) else { continue };
-        let names: Vec<String> = main
-            .ids(*b"NT")
-            .into_iter()
-            .filter_map(|nt| main.get::<dna::bNodeTree>(nt, 0))
-            .map(|t| dna::str_of(&t.id.name).get(2..).unwrap_or_default().to_owned())
-            .collect();
+        let Some(name) = main.get::<dna::bNodeTree>(tree, 0) else { continue };
+        let name = unique_id_name(main, *b"NT", dna::str_of(&name.id.name).get(2..).unwrap_or_default());
         main.modify::<dna::bNodeTree>(tree, 0, |t| {
             t.id.flag &= !(e::ID_FLAG_EMBEDDED_DATA as i16);
             t.owner_id = Ptr::NULL;
-            let name = dna::str_of(&t.id.name).get(2..).unwrap_or_default().to_owned();
-            let name = unique_name_with('.', &name, |n| names.iter().any(|t| t == n));
             dna::set_str(&mut t.id.name, &format!("NT{name}"));
         });
         main.split_off_id(tree, *b"NT");
