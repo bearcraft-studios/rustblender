@@ -135,7 +135,7 @@ pub struct MaterialImage {
 const SH_NODE_TEX_IMAGE: i16 = 143;
 /// `NODE_ACTIVE_TEXTURE`, set on the node whose image the solid mode shows.
 const NODE_ACTIVE_TEXTURE: i32 = 1 << 14;
-const NODE_ACTIVE: i32 = 1 << 5;
+const NODE_ACTIVE: i32 = 1 << 4;
 
 /// The image of the active texture node of a material, as both are evaluated, and how it is sampled
 /// (`ED_object_get_active_image`).
