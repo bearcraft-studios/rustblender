@@ -11,6 +11,7 @@ license.workspace = true
 name = "gpu"
 
 [dependencies]
+blenlib.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 bytemuck.workspace = true

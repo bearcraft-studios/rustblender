@@ -17,6 +17,7 @@ pub mod context;
 pub mod create_info;
 pub mod device;
 pub mod framebuffer;
+pub mod material;
 pub mod mesh_pool;
 pub mod pipeline_cache;
 pub mod preprocessor;
