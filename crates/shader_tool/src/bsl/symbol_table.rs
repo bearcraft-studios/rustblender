@@ -33,10 +33,6 @@ use crate::lexit::TokenType;
 use crate::token::Token;
 use crate::token_stream::ParserBase;
 
-/// The files of the original this table needs that are not ported yet. `parse` reports them.
-/// Take a name out when its functions stand.
-pub(super) const NOT_PORTED: &[&str] = &["constructor.cc", "operator.cc", "type_checker.cc"];
-
 macro_rules! ids {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {
         $(
@@ -167,8 +163,6 @@ pub struct StringPair {
 }
 
 /// `SymbolTable::BuiltinType`.
-// Until operator.cc makes them and constructor.cc reads them.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BuiltinType {
     /// "int", "int2", ...
@@ -1442,15 +1436,7 @@ impl<'a> SymbolTable<'a> {
 
     // `add_operator` is declared in symbol_table.hh but defined nowhere.
 
-    // NOT PORTED: constructor.cc. `parse` reports it (`NOT_PORTED`); the port replaces this body.
-    fn generate_all_constructors(&self, _types: &[BuiltinType]) -> Vec<BuiltinFunc> {
-        Vec::new()
-    }
-
-    // NOT PORTED: operator.cc (as above). It also has `to_class` and `make_type`.
-    fn generate_builtin_types(&self) -> Vec<BuiltinType> {
-        Vec::new()
-    }
+    // `generate_all_constructors` is in constructor.rs; `to_class`, `make_type` and `generate_builtin_types` in operator.rs.
 }
 
 /// The list the `generate_...` functions fill, and the lambdas of `generate_all_builtin_functions`.

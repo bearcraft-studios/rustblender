@@ -213,6 +213,30 @@ pub fn pad(size: i32, align: i32) -> i32 {
     ((size + align - 1) / align) * align
 }
 
+/// The number at the start of `text` as `strtoull(text, nullptr, 0)` reads it: hexadecimal after `0x`, octal after `0`,
+/// and what follows the digits is ignored. `None` if it doesn't fit.
+pub fn integer_prefix(text: &str) -> Option<u64> {
+    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) if hex.starts_with(|c: char| c.is_ascii_hexdigit()) => (hex, 16),
+        _ if text.starts_with('0') => (text, 8),
+        _ => (text, 10),
+    };
+    let count = digits.bytes().take_while(|c| char::from(*c).is_digit(radix)).count();
+    u64::from_str_radix(digits.get(..count)?, radix).ok()
+}
+
+/// A file's text as the original reads it: its streams are opened in text mode, which on Windows turns each
+/// carriage return and line feed pair into a line feed.
+pub fn text_mode(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+/// Whether a token's text (with the white space after it) ends a line, and not only with a `\` before the break.
+pub fn has_unescaped_new_line(tok_str: &str) -> bool {
+    let bytes = tok_str.as_bytes();
+    bytes.iter().enumerate().any(|(i, c)| *c == b'\n' && (i == 0 || bytes.get(i - 1) != Some(&b'\\')))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

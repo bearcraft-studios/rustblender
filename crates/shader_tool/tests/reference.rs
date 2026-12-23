@@ -114,7 +114,7 @@ const OCIO_INC: &[&str] = &[
 ];
 
 /// Our lowering of one file: the text the tool writes to its output file.
-fn lower(path: &Path, _name: &str) -> Result<String, String> {
+fn lower(path: &Path, lists: &mut BTreeMap<*const &str, Vec<String>>) -> Result<String, String> {
     // Forward slashes, as the original's build names files on every system.
     let path = path.to_string_lossy().replace('\\', "/");
     let marker = "/source/blender/";
@@ -128,8 +128,11 @@ fn lower(path: &Path, _name: &str) -> Result<String, String> {
     } else {
         GPU_INC
     };
-    let include_dirs: Vec<String> = list.iter().map(|dir| format!("{root}/{dir}")).collect();
-    let lowered = shader_tool::shader_tool::lower_file(&path, &include_dirs)?;
+    let files = lists.entry(list.as_ptr()).or_insert_with(|| {
+        let include_dirs: Vec<String> = list.iter().map(|dir| format!("{root}/{dir}")).collect();
+        shader_tool::shader_tool::list_include_files(&include_dirs)
+    });
+    let lowered = shader_tool::shader_tool::lower_file_with(&path, files)?;
     match lowered.error {
         Some(report) => Err(report),
         None => Ok(lowered.result),
@@ -172,13 +175,15 @@ fn lowered_sources_equal_the_reference_builds() {
     let mut files = BTreeMap::new();
     source_files(&Path::new(&src).join("source").join("blender"), &mut files);
 
+    // The files each target may include, by its list of folders.
+    let mut include_lists = BTreeMap::new();
     let mut table = String::new();
     let (mut equal, mut differ, mut not_lowered, mut no_source) = (BTreeSet::new(), 0, 0, 0);
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     for (name, texts) in &reference {
         let row = match files.get(name).and_then(|paths| paths.first()) {
             None => Row::NoSource,
-            Some(path) => match lower(path, name) {
+            Some(path) => match lower(path, &mut include_lists) {
                 Err(why) => Row::NotLowered(why),
                 // A name the build carries twice is equal when ours is one of its texts.
                 Ok(ours) if texts.contains(&ours) => Row::Equal,

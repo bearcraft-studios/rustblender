@@ -17,7 +17,7 @@ use crate::enums::ScopeType;
 use crate::lexit::TokenType;
 use crate::token::{Token, to_str};
 use crate::token_stream::{ParserBase, ScopeLinks};
-use crate::utils::{ErrorHandler, IndexRange};
+use crate::utils::{ErrorHandler, IndexRange, has_unescaped_new_line};
 
 /// `EXPRESSION_TOKENS`: what may stand in an expression beside words, literals and brackets.
 fn is_expression_token(type_: TokenType) -> bool {
@@ -936,12 +936,6 @@ impl<'a> ScopeParser<'a> {
     fn next(&mut self) {
         self.curr = self.curr.next();
     }
-}
-
-/// Whether a token's text (with the white space after it) ends a line, and not only with a `\` before the break.
-fn has_unescaped_new_line(tok_str: &str) -> bool {
-    let bytes = tok_str.as_bytes();
-    bytes.iter().enumerate().any(|(i, c)| *c == b'\n' && (i == 0 || bytes.get(i - 1) != Some(&b'\\')))
 }
 
 #[cfg(test)]

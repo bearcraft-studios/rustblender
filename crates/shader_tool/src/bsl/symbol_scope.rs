@@ -24,8 +24,8 @@ use super::symbol_variable::Symbol;
 
 /// Identifier to symbol map: under each identifier a symbol and the place from which on the name is visible.
 ///
-/// It is walked in the order of insertion. The original's order is that of the C++ library's hash table: where its text
-/// follows that order it is a matter of the library, and this one is at least always the same.
+/// `iter` walks it in the order of insertion. The original walks its hash map: where its text follows that order,
+/// `iter_hash_order` gives the order of the C++ library its release build for Windows was made with, the reference's.
 #[derive(Clone, Debug)]
 pub struct SymbolMap<'a, SymbolT> {
     entries: Vec<(String, SourceLocation<'a>, SymbolT)>,
@@ -87,6 +87,42 @@ impl<'a, SymbolT: Copy> SymbolMap<'a, SymbolT> {
     pub fn iter(&self) -> impl Iterator<Item = (&str, SourceLocation<'a>, SymbolT)> + '_ {
         self.entries.iter().map(|(id, loc, sym)| (id.as_str(), *loc, *sym))
     }
+
+    /// `iter` in the order of Microsoft's `std::unordered_map`.
+    pub fn iter_hash_order(&self) -> impl Iterator<Item = (&str, SourceLocation<'a>, SymbolT)> + '_ {
+        let ids: Vec<&str> = self.entries.iter().map(|(id, _, _)| id.as_str()).collect();
+        let order = msvc_hash_order(&ids);
+        order.into_iter().filter_map(|i| self.entries.get(i)).map(|(id, loc, sym)| (id.as_str(), *loc, *sym))
+    }
+}
+
+/// The order in which Microsoft's `std::unordered_map<string, T>` holds `ids` after they were inserted one by one, as
+/// indices. It is a list: a new entry goes before the first one of its bucket, or to the end if the bucket is empty.
+/// There are 8 buckets, 8 times as many when they are full (twice from 512 on); the entries are then put in anew in the
+/// order they had.
+fn msvc_hash_order(ids: &[&str]) -> Vec<usize> {
+    /// `std::hash<string>`: FNV-1a.
+    fn hash(id: &str) -> u64 {
+        id.bytes().fold(0xcbf2_9ce4_8422_2325, |h, byte| (h ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3))
+    }
+    fn insert(list: &mut Vec<(u64, usize)>, buckets: u64, entry: (u64, usize)) {
+        let bucket = entry.0 % buckets;
+        let at = list.iter().position(|(h, _)| h % buckets == bucket).unwrap_or(list.len());
+        list.insert(at, entry);
+    }
+
+    let mut buckets: u64 = 8;
+    let mut list: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
+    for (i, id) in ids.iter().enumerate() {
+        if i as u64 >= buckets {
+            buckets *= if buckets < 512 { 8 } else { 2 };
+            for entry in std::mem::take(&mut list) {
+                insert(&mut list, buckets, entry);
+            }
+        }
+        insert(&mut list, buckets, (hash(id), i));
+    }
+    list.into_iter().map(|(_, i)| i).collect()
 }
 
 /// `SymbolScope::Type`. Function scope act as anonymous scopes but still have identifier.
@@ -777,5 +813,23 @@ mod tests {
         assert_eq!(map.len(), 3);
         map.clear();
         assert!(map.is_empty() && map.find("a").is_none());
+    }
+
+    /// `VertOut` of gpu_shader_widget_base.bsl.hh, whose members the reference build lists in this order: 9 names, so
+    /// that the table grows once.
+    #[test]
+    fn hash_order_of_the_reference_build() {
+        let declared = [
+            "discard_fac",
+            "line_width",
+            "out_rect_size",
+            "border_color",
+            "emboss_color",
+            "out_round_corners",
+            "but_co",
+            "uv_interp",
+            "inner_color",
+        ];
+        assert_eq!(super::msvc_hash_order(&declared), [0, 1, 4, 2, 3, 5, 6, 7, 8]);
     }
 }

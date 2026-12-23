@@ -15,6 +15,7 @@ use std::path::Path;
 use crate::enums::Language;
 use crate::metadata;
 use crate::processor::{SourceProcessor, language_from_filename};
+use crate::utils;
 
 /// The files of `dir` that may be included: header files and shader files.
 ///
@@ -25,7 +26,8 @@ pub fn list_files(dir: &str) -> Vec<String> {
     let Ok(entries) = fs::read_dir(Path::new(dir)) else { return files };
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|t| t.is_file()) {
-            let filename = entry.path().to_string_lossy().into_owned();
+            // Forward slashes on every system: the include scan looks for the name after the last one.
+            let filename = format!("{}/{}", dir.trim_end_matches('/'), entry.file_name().to_string_lossy());
             // We only allow including header files or shader files.
             if filename.contains(".hh") || filename.contains(".msl") || filename.contains(".glsl") {
                 files.push(filename);
@@ -34,12 +36,6 @@ pub fn list_files(dir: &str) -> Vec<String> {
     }
     files.sort_by_cached_key(|f| f.to_ascii_uppercase());
     files
-}
-
-/// A file's text as the original reads it: its streams are opened in text mode, which on Windows turns each
-/// carriage return and line feed pair into a line feed.
-fn text_mode(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
 /// `scan_external_symbols`: the symbols and templates of every file `file_buffer` includes, each file read once.
@@ -67,7 +63,7 @@ pub fn scan_external_symbols(
             match fs::read(file) {
                 Err(_) => errors.push_str(&format!("Error: Could not open file {file}\n")),
                 Ok(bytes) => {
-                    let buffer = text_mode(&bytes);
+                    let buffer = utils::text_mode(&bytes);
                     let source = scan_external_symbols(file_list, visited_files, &buffer, file)?;
                     // Extend list.
                     include_data.symbol_table.extend(source.symbol_table);
@@ -159,10 +155,18 @@ pub fn lower_source(source: &str, input_file_name: &str, file_list: &[String]) -
 
 /// Reads `input_file_name` and lowers it; `include_dirs` are the build's include folders, in its order.
 pub fn lower_file(input_file_name: &str, include_dirs: &[String]) -> Result<Lowered, String> {
+    lower_file_with(input_file_name, &list_include_files(include_dirs))
+}
+
+/// List of files available for include. The files of one build target share it: `lower_file_with`.
+pub fn list_include_files(include_dirs: &[String]) -> Vec<String> {
+    include_dirs.iter().flat_map(|dir| list_files(dir)).collect()
+}
+
+/// `lower_file` with the files its include folders hold.
+pub fn lower_file_with(input_file_name: &str, file_list: &[String]) -> Result<Lowered, String> {
     let bytes = fs::read(input_file_name).map_err(|_| format!("Error: Could not open input file {input_file_name}"))?;
-    // List of files available for include.
-    let file_list: Vec<String> = include_dirs.iter().flat_map(|dir| list_files(dir)).collect();
-    Ok(lower_source(&text_mode(&bytes), input_file_name, &file_list))
+    Ok(lower_source(&utils::text_mode(&bytes), input_file_name, file_list))
 }
 
 /// The line of the build's dependency file: the output, then every file read, paths escaped as depfiles want.

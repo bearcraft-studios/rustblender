@@ -10,6 +10,7 @@
 
 use shader_tool::enums::Language;
 use shader_tool::metadata;
+use shader_tool::processor::SourceProcessor;
 
 pub struct Result {
     /// Resulting Intermediate Language source.
@@ -21,14 +22,10 @@ pub struct Result {
 }
 
 /// `SourceProcessor(str, "test.bsl", language, {}).convert()`, the message for its error.
-// seam: convert, waits for processor.rs (`SourceProcessor`). Until then every call is an error, and the tests that
-// call it are ignored.
-fn convert(_str: &str, _language: Language) -> Result {
-    Result {
-        source: String::new(),
-        metadata: metadata::Source::default(),
-        error: "not ported: SourceProcessor::convert (processor.cc)".to_string(),
-    }
+fn convert(str_: &str, language: Language) -> Result {
+    let processor = SourceProcessor::new(str_, "test.bsl", language, &[]);
+    let (source, metadata, error) = processor.convert(metadata::Source::default());
+    Result { source, metadata, error: error.map_or(String::new(), |err| err.message) }
 }
 
 /// The lines the processor puts around the source, taken off again.

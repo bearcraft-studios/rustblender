@@ -16,7 +16,7 @@ use crate::ast::{NodeData, NodeID, NodeType, Nodes};
 use crate::lexit::TokenType;
 use crate::token::{Token, to_str};
 use crate::token_stream::ParserBase;
-use crate::utils::ErrorHandler;
+use crate::utils::{ErrorHandler, has_unescaped_new_line};
 
 /// The nodes of the whole file, without the trailing invalid one. The template tokens must be identified before.
 pub fn parse(parser: &ParserBase, error_handler: &ErrorHandler) -> Nodes {
@@ -1236,10 +1236,4 @@ impl<'a> BSLParser<'a> {
         self.no_error = false;
         success
     }
-}
-
-/// Whether a token's text (with the white space after it) ends a line, and not only with a `\` before the break.
-fn has_unescaped_new_line(tok_str: &str) -> bool {
-    let bytes = tok_str.as_bytes();
-    bytes.iter().enumerate().any(|(i, c)| *c == b'\n' && (i == 0 || bytes.get(i - 1) != Some(&b'\\')))
 }

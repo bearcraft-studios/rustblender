@@ -25,7 +25,7 @@ use super::source_location::SourceLocation;
 use super::symbol_class::SymbolClass;
 use super::symbol_function::{EntryPointType, FunctionType, SymbolFunction};
 use super::symbol_scope::{SymbolScope, SymbolScopeType};
-use super::symbol_table::{ClsId, ClsTmpId, FunId, NOT_PORTED, ScopeId, SymbolTable, VarId};
+use super::symbol_table::{ClsId, ClsTmpId, FunId, ScopeId, SymbolTable, VarId};
 use super::symbol_template::{SymbolClassTemplate, SymbolFunctionTemplate};
 use super::symbol_variable::SymbolVariable;
 use super::type_checker::ExpressionResult;
@@ -1336,11 +1336,6 @@ impl<'a> SymbolTable<'a> {
     pub fn parse(&mut self, node: LocalScope<'a>, err_handler: &'a ErrorHandler) -> Result<(), ParserException> {
         let root = self.root;
         let mut symbol_parser = SymbolParser { errors: NodeErrorHandler::new(err_handler), table: self };
-        // Without these the answers would be guesses.
-        if let Some(name) = NOT_PORTED.first() {
-            symbol_parser.errors.error_msg(node, &format!("not ported: {name}"));
-            return Err(ParserException);
-        }
         symbol_parser.parse_scope(root, node.into(), "", TemplateInst::default());
 
         if err_handler.has_error() {

@@ -1875,6 +1875,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustblender-shader-tool"
+version = "0.0.1"
+
+[[package]]
 name = "rustblender-windowmanager"
 version = "0.0.1"
 dependencies = [

@@ -4,9 +4,13 @@
 
 //! The newer compiler of BSL: a port of `source/blender/gpu/shader_tool/bsl` (v5.3.1), one module per file.
 
+pub mod codegen;
+pub mod codegen_class;
 pub mod constexpr;
+pub mod constructor;
 pub mod diagnostic;
 pub mod grammar;
+pub mod operator;
 pub mod resource;
 pub mod source_location;
 pub mod symbol;

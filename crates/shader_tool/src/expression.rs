@@ -15,6 +15,7 @@ use crate::lexit::TokenType;
 use crate::pratt_parser::{BindingPower, ErrorType, PrattParser};
 use crate::token::{Token, to_str};
 use crate::token_stream::{LexerFn, Parser, ParserFn};
+use crate::utils;
 
 /// Simple expression parsing and evaluation.
 /// Will evaluate starting the given token until the end of the token stream.
@@ -62,18 +63,6 @@ impl ExpressionParser {
     }
 }
 
-/// `std::stoull(text, nullptr, 0)` for a number token, which has no sign: hexadecimal after `0x`, octal after `0`,
-/// and what follows the digits is ignored. `None` if it doesn't fit.
-fn stoull(text: &str) -> Option<u64> {
-    let (digits, radix) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        Some(hex) if hex.starts_with(|c: char| c.is_ascii_hexdigit()) => (hex, 16),
-        _ if text.starts_with('0') => (text, 8),
-        _ => (text, 10),
-    };
-    let count = digits.bytes().take_while(|c| char::from(*c).is_digit(radix)).count();
-    u64::from_str_radix(digits.get(..count)?, radix).ok()
-}
-
 /// Overflow is undefined in the original; here it wraps around, and a shift takes the low 6 bits of its count.
 struct EvalContext<'a> {
     tok: Token<'a>,
@@ -90,7 +79,7 @@ impl<'a> PrattParser for EvalContext<'a> {
     }
 
     fn number_literal(&mut self, t: Token<'a>) -> Result<i64, String> {
-        stoull(t.str()).map(|v| v as i64).ok_or_else(|| "stoull argument out of range".to_string())
+        utils::integer_prefix(t.str()).map(|v| v as i64).ok_or_else(|| "stoull argument out of range".to_string())
     }
 
     fn string_literal(&mut self, _t: Token<'a>) -> Result<i64, String> {

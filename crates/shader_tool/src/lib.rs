@@ -10,6 +10,7 @@
 //! lowering steps, `bsl` (symbols, types and the code writer of the newer compiler) and `processor`, which runs them.
 
 pub mod ast;
+pub mod attribute;
 pub mod bsl;
 pub mod enums;
 pub mod expression;
@@ -19,8 +20,12 @@ pub mod lexit;
 pub mod metadata;
 pub mod pratt_parser;
 pub mod processor;
+pub mod resource_table;
 pub mod scope;
 pub mod shader_tool;
+pub mod string;
+pub mod struct_;
 pub mod token;
 pub mod token_stream;
+pub mod union_;
 pub mod utils;

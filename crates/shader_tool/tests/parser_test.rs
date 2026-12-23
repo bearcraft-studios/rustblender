@@ -202,7 +202,7 @@ match([a], , int, , bar, [0], ;)
 }
 
 #[test]
-#[ignore = "seam: common::convert waits for processor.rs"]
+#[ignore = "needs the lowering steps of convert_bsl_legacy"]
 fn cleanup() {
     let input = r#"
 #line 2
@@ -232,7 +232,6 @@ int a = 0;
 }
 
 #[test]
-#[ignore = "seam: common::convert waits for processor.rs"]
 fn comments() {
     // A multi-line comment opener inside a single-line comment must be ignored (see #166395).
     {
