@@ -152,6 +152,23 @@ pub fn get_property(py: &Interp, s: &Rc<Session>, ptr: &PointerRna, prop: PropRe
     })
 }
 
+/// Stops a script that writes what can't be changed, as the original's assignments do. What Blender has a
+/// function for that isn't here yet can be written.
+fn check_editable(py: &mut Interp, s: &Session, ptr: &PointerRna, prop: PropRef, of: &str) -> Res<()> {
+    match s.read(|r| r.property_editable_flag(ptr, prop)) {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let name = s.read(|r| r.definition(ptr, prop).map(|id| r.brna.prop(id).identifier.to_string()));
+            let (name, t) = (name.unwrap_or_default(), s.type_name(ptr));
+            py.error("AttributeError", format!("{of}: attribute \"{name}\" from \"{t}\" is read-only"))
+        }
+        Err(e) => {
+            s.problem(e.to_string());
+            Ok(())
+        }
+    }
+}
+
 /// `pyrna_py_to_prop`: writes a value, and asks for what has to happen after it.
 pub fn set_property(py: &mut Interp, s: &Rc<Session>, ptr: &PointerRna, prop: PropRef, value: &Value) -> Res<()> {
     enum New {
@@ -427,7 +444,10 @@ impl Object for Struct {
 
     fn set(&self, py: &mut Interp, name: &Text, value: Value) -> Res<()> {
         match self.s.read(|r| r.struct_find_property(&self.ptr, name)) {
-            Ok(Some(p)) => set_property(py, &self.s, &self.ptr, p, &value),
+            Ok(Some(p)) => {
+                check_editable(py, &self.s, &self.ptr, p, "bpy_struct")?;
+                set_property(py, &self.s, &self.ptr, p, &value)
+            }
             _ => {
                 let t = self.type_name();
                 py.error("AttributeError", format!("bpy_struct: attribute \"{name}\" from \"{t}\" is not there"))
@@ -655,6 +675,9 @@ impl Object for Array {
     }
 
     fn set_item(&self, py: &mut Interp, key: &Value, value: Value) -> Res<()> {
+        if let Some((s, ptr, prop)) = &self.from {
+            check_editable(py, s, ptr, *prop, "bpy_prop_collection")?;
+        }
         let list = Value::list(self.values.borrow().clone());
         py.set_item(&list, key, value)?;
         let new = py.iterate(&list)?;

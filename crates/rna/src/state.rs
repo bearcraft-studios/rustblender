@@ -61,6 +61,13 @@ impl Rna<'_> {
         Ok((true, info))
     }
 
+    /// `RNA_property_editable_flag`: whether a property is one that can be changed, whatever its data is.
+    pub fn property_editable_flag(&self, ptr: &PointerRna, prop: impl Into<PropRef>) -> Res<bool> {
+        let p = self.brna.prop(self.rna_or_id(ptr, prop.into())?.prop);
+        let flag = p.funcs.editable.get()?.map_or(Ok(p.flag), |f| Ok(f(self, ptr)?.0))?;
+        Ok(flag & PROP_EDITABLE != 0)
+    }
+
     /// `RNA_property_editable`.
     pub fn property_editable(&self, ptr: &PointerRna, prop: impl Into<PropRef>) -> Res<bool> {
         Ok(self.property_editable_info(ptr, prop, None)?.0)
