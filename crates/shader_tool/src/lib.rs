@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: 2026 RustBlender authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The shader tool: it lowers BSL, the C++-like shader language EEVEE and the material nodes are written in,
+//! to plain GLSL (the original's own output, kept to the letter as the check) and to WGSL for wgpu.
+//!
+//! A port of `source/blender/gpu/shader_tool` (v5.3.1), one module per file of the original, in its order:
+//! `lexit` (the lexer), the token and scope views and the intermediate form, the grammar and the tree, the
+//! lowering steps, `bsl` (symbols, types and the code writer of the newer compiler) and `processor`, which runs them.
+
+pub mod lexit;

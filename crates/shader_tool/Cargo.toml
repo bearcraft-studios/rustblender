@@ -1,0 +1,16 @@
+[package]
+name = "rustblender-shader-tool"
+description = "The shader language of the original lowered to GLSL and to WGSL: lexer, parser, lowering steps and writers (port of source/blender/gpu/shader_tool)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "shader_tool"
+
+[dependencies]
+
+[lints]
+workspace = true

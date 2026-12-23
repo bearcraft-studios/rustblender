@@ -15,6 +15,7 @@ members = [
     "crates/bmesh",
     "crates/modifiers",
     "crates/gpu",
+    "crates/shader_tool",
     "crates/draw",
     "crates/blenfont",
     "crates/windowmanager",
@@ -63,6 +64,7 @@ animrig = { package = "rustblender-animrig", path = "crates/animrig" }
 bmesh = { package = "rustblender-bmesh", path = "crates/bmesh" }
 modifiers = { package = "rustblender-modifiers", path = "crates/modifiers" }
 gpu = { package = "rustblender-gpu", path = "crates/gpu" }
+shader_tool = { package = "rustblender-shader-tool", path = "crates/shader_tool" }
 draw = { package = "rustblender-draw", path = "crates/draw" }
 blenfont = { package = "rustblender-blenfont", path = "crates/blenfont" }
 windowmanager = { package = "rustblender-windowmanager", path = "crates/windowmanager" }
