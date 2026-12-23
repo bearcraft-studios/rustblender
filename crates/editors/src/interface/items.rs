@@ -13,6 +13,7 @@ use super::button::{ButtonType, Emboss, Extra, block_flag, direction, draw, flag
 use super::layout::{Builder, LayoutAlign, LayoutId, LayoutType, Pad};
 use super::property::{PropertyUi, WHOLE, Want, array_letter, can_be_cleared, rect_at};
 use super::style::Align;
+use super::tree_view::ViewState;
 use blenfont::Icon;
 use dna::{UnitSettings, rctf};
 use rna::{
@@ -22,6 +23,7 @@ use rna::{
     PointerRna, PropId, PropRef, Res, Rna,
 };
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// `Layout::PROPERTY_SPLIT_FACTOR`: the share of a property's name before its value.
 pub const PROPERTY_SPLIT: f32 = 0.4;
@@ -127,6 +129,8 @@ pub struct Items<'a, 'r> {
     pub area: Option<PointerRna>,
     /// The edge of the region its tabs open to, as a button's draw flag.
     pub tab_side: i32,
+    /// The views as they were when the region was laid out last (`Block::oldblock`), or as files keep them.
+    pub old_views: Rc<[ViewState]>,
     /// Where buttons go now (`Block::curlayout`).
     current: LayoutId,
     /// What could not be read, with how often: mostly callbacks that aren't ported yet.
@@ -151,7 +155,16 @@ fn name_of(i: &EnumPropertyItem) -> &str {
 impl<'a, 'r> Items<'a, 'r> {
     #[must_use]
     pub fn new(b: Builder<'a>, rna: &'r Rna<'r>, unit: UnitSettings, root: LayoutId) -> Items<'a, 'r> {
-        Items { b, rna, unit, area: None, tab_side: 0, current: root, problems: RefCell::new(Vec::new()) }
+        Items {
+            b,
+            rna,
+            unit,
+            area: None,
+            tab_side: 0,
+            old_views: Rc::default(),
+            current: root,
+            problems: RefCell::new(Vec::new()),
+        }
     }
 
     /// What was read, or nothing with a note of why.
@@ -1448,7 +1461,8 @@ impl Items<'_, '_> {
         ];
         let Some(l) = &b.link else { return false };
         let id = self.ok(self.rna.definition(&l.ptr, l.prop));
-        let to = id.and_then(|id| self.ok(self.rna.property_pointer_type(&l.ptr, id)).flatten());
+        // A name that is searched for points at nothing (`RNA_UnknownType`).
+        let to = id.and_then(|id| self.rna.property_pointer_type(&l.ptr, id).ok().flatten());
         to.is_some_and(|t| PICKED.contains(&&*self.rna.brna.srna(t).identifier))
     }
 }

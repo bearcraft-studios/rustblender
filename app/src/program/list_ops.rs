@@ -15,6 +15,7 @@
 
 use super::drag_toggle::Home;
 use super::handlers::{Active, State};
+use super::tree_ops::ViewAt;
 use super::{ButtonAt, Program};
 use editors::interface::button::{Button, ButtonType, Emboss, Extra, flag};
 use editors::interface::items::Link;
@@ -203,8 +204,12 @@ impl Program {
 
     /// `textedit_begin`: all of the text is selected.
     pub(super) fn text_begin(&mut self, at: ButtonAt, b: &Button) -> bool {
-        let Some(l) = b.link.as_deref() else { return false };
-        let Ok(text) = self.scripts.s.read(|r| r.string_get(&l.ptr, l.prop)) else { return false };
+        let text = match (&b.view, b.link.as_deref()) {
+            (Some((view, part)), _) => self.view_text(ViewAt { key: at.0, panel: at.1, view: *view }, *part),
+            (None, Some(l)) => self.scripts.s.read(|r| r.string_get(&l.ptr, l.prop)).ok(),
+            _ => None,
+        };
+        let Some(text) = text else { return false };
         self.active = Some(Active {
             at,
             state: State::TextEditing,
@@ -230,7 +235,10 @@ impl Program {
             (EVT_ESCKEY | RIGHTMOUSE, KM_PRESS) => {
                 self.active = None;
                 if t.is_interactive() && a.text != t.original {
-                    self.text_apply(&t.but, &t.original);
+                    self.text_apply(a.at, &t.but, &t.original);
+                }
+                if let Some((view, _)) = t.but.view {
+                    self.view_text_left(ViewAt { key, panel: a.at.1, view });
                 }
                 self.redraw_region(key, true);
                 return action::BREAK;
@@ -238,7 +246,7 @@ impl Program {
             (EVT_RETKEY | EVT_PADENTER, KM_PRESS) => end = true,
             (LEFTMOUSE, KM_PRESS | KM_DBL_CLICK) => {
                 let on = self.button_find_mouse_over(Home::Region(key), e.xy);
-                end = !on.is_some_and(|b| b.kind == t.but.kind && b.link == t.but.link);
+                end = !on.is_some_and(|b| t.is_of(b));
                 if !end && let Some(pos) = self.text_cursor_at(Home::Region(key), &t.but, &a.text, e.xy) {
                     (t.pos, t.anchor) = (pos, pos);
                 }
@@ -247,7 +255,7 @@ impl Program {
             _ => {}
         }
         if end || (t.is_interactive() && a.text != before) {
-            self.text_apply(&t.but, &a.text);
+            self.text_apply(a.at, &t.but, &a.text);
         }
         a.field = Some(t);
         self.active = (!end).then_some(a);
@@ -262,7 +270,8 @@ impl Program {
         let at = self.in_home(home, xy)?;
         let (blocks, _) = self.blocks(home);
         let (block, offset, b) = blocks.into_iter().find_map(|(block, offset)| {
-            let b = block.buttons.iter().find(|b| b.kind == but.kind && b.link == but.link)?;
+            let same = |b: &&Button| b.kind == but.kind && b.link == but.link && b.view == but.view;
+            let b = block.buttons.iter().find(same)?;
             Some((block, offset, b))
         })?;
         let ui = self.ui(0, 0);
@@ -274,7 +283,11 @@ impl Program {
     }
 
     /// `apply_but_TEX`.
-    fn text_apply(&mut self, b: &Button, text: &str) {
+    fn text_apply(&mut self, at: ButtonAt, b: &Button, text: &str) {
+        if let Some((view, part)) = b.view {
+            self.view_text_apply(ViewAt { key: at.0, panel: at.1, view }, part, text);
+            return;
+        }
         let Some(l) = b.link.as_deref() else { return };
         let done = self.scripts.s.write(|r| {
             r.string_set(&l.ptr, l.prop, text.as_bytes())?;
@@ -307,7 +320,7 @@ impl Program {
         let super::Content::Panels(all, _) = &mut shown.content else { return };
         for n in 0..panel::flat(all).len() {
             let Some(block) = panel::flat_mut(all, n) else { continue };
-            let same = |b: &&mut Button| b.kind == t.but.kind && b.link == t.but.link;
+            let same = |b: &&mut Button| t.is_of(b);
             if let Some(b) = block.buttons.iter_mut().find(same) {
                 b.drawstr.clone_from(&a.text);
                 b.placeholder = None;
@@ -316,6 +329,13 @@ impl Program {
                 return;
             }
         }
+    }
+}
+
+impl Active {
+    /// Whether this is what types into a field.
+    pub(super) fn types_into(&self, b: &Button) -> bool {
+        self.field.as_ref().is_some_and(|t| t.is_of(b))
     }
 }
 
@@ -336,6 +356,11 @@ impl std::fmt::Debug for TextEdit {
 }
 
 impl TextEdit {
+    /// Whether a button is the field, also after the region was laid out again.
+    fn is_of(&self, b: &Button) -> bool {
+        b.kind == self.but.kind && b.link == self.but.link && b.view == self.but.view
+    }
+
     /// `data->interactive`: every letter counts at once.
     fn is_interactive(&self) -> bool {
         self.but.has(flag::TEXTEDIT_UPDATE)

@@ -68,13 +68,13 @@ pub fn pointers(r: &Rna, at: DataPtr, member: usize, len: i32) -> Res<Vec<DataPt
 }
 
 /// `BKE_animdata_from_id`.
-fn animdata(r: &Rna, id: DataPtr) -> Res<Option<DataPtr>> {
+pub fn animdata(r: &Rna, id: DataPtr) -> Res<Option<DataPtr>> {
     let main = r.main()?;
     let [a, b, ..] = main.dna::<dna::ID>(id)?.name;
     if ANIMATED.contains(&&[a, b]) { main.follow(id.offset(size_of::<dna::ID>())) } else { Ok(None) }
 }
 
-fn text(r: &Rna, at: DataPtr) -> Res<Option<String>> {
+pub fn text(r: &Rna, at: DataPtr) -> Res<Option<String>> {
     let main = r.main()?;
     let Some(at) = main.follow(at)? else { return Ok(None) };
     Ok(Some(String::from_utf8_lossy(main.c_str(at)?).into_owned()))

@@ -34,11 +34,12 @@ TEXT, TOGGLE, SCROLL, LISTBOX, LISTROW, GRIP = 3, 9, 19, 30, 31, 47
 
 class Lists(Drags):
     text = ""
+    # These ask the system's window, which there is none of: they return at once.
+    silent = ("WM_window_IME_begin", "WM_window_IME_end", "WM_cursor_modal_set", "WM_cursor_modal_restore")
 
     def __init__(self):
         super().__init__()
-        # These ask the system's window, which there is none of: they return at once.
-        for name in ("WM_window_IME_begin", "WM_window_IME_end", "WM_cursor_modal_set", "WM_cursor_modal_restore"):
+        for name in self.silent:
             at, old = self.i.address[name], ctypes.c_uint32()
             ctypes.windll.kernel32.VirtualProtect(ctypes.c_void_p(at), ctypes.c_size_t(1), 0x40, ctypes.byref(old))
             ctypes.c_uint8.from_address(at).value = 0xC3

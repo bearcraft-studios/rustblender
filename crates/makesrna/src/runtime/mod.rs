@@ -59,6 +59,7 @@ mod rna_scene;
 mod rna_screen;
 mod rna_space;
 mod rna_texture;
+pub mod shape_keys;
 mod types;
 #[rustfmt::skip]
 mod update;

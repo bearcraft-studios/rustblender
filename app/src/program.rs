@@ -20,6 +20,7 @@ mod outliner_ops;
 mod overlay_tests;
 mod popups;
 mod screen_ops;
+mod tree_ops;
 mod updates;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
@@ -128,6 +129,11 @@ pub struct Program {
     toggling: Option<drag_toggle::Toggling>,
     /// A list's scroll bar or grip that is held.
     list_drag: Option<list_ops::ListDrag>,
+    /// The same of a tree view, and a press on one of its items.
+    view_hold: Option<tree_ops::ViewHold>,
+    item_press: Option<tree_ops::ItemPress>,
+    /// Where the pointer is (`eventstate->xy`).
+    pointer: [i32; 2],
     /// The window's events so far, for clicks and drags.
     pub events: windowmanager::event::EventState,
     /// `win->runtime->eventstate->modifier` as the event being handled left it.
@@ -460,6 +466,9 @@ impl Program {
             active: None,
             toggling: None,
             list_drag: None,
+            view_hold: None,
+            item_press: None,
+            pointer: [0; 2],
             events: windowmanager::event::EventState::default(),
             popups: Vec::new(),
             popups_changed: false,
@@ -593,6 +602,7 @@ impl Program {
             area: area.map(|(a, t)| PointerRna::new(place.screen, t, Data::Dna(a))),
             size,
             lie: place.region.map_or_else(regions::Lie::default, |r| regions::Lie::of(&*data, r)),
+            views: Rc::default(),
         })
     }
 
@@ -643,6 +653,7 @@ impl Program {
         let v2d = self.ctx.region(self.win, r.area, r.region)?.v2d;
         let mut store = matches!(asked, Asked::Tree).then(|| self.trees.remove(&key)).flatten();
         let sync_outliners = self.sync_outliners;
+        let views = self.views_before(key, place.region);
         let laid = self.with_place(&place, r.spacetype, r.regiontype, size, |at| match asked {
             Asked::Header(name, steps) => {
                 let global = matches!(r.spacetype, space_type::TOPBAR | space_type::STATUSBAR);
@@ -656,6 +667,7 @@ impl Program {
                 let width = (v2d.cur.xmax - v2d.cur.xmin).round() as i32;
                 let contents = steps.into_iter().map(PanelSteps::contents).collect();
                 let narrow = r.regiontype == region_type::NAV_BAR;
+                let at = &regions::Place { views, ..at.clone() };
                 let (panels, reach) = panel::lay_out_all(at, &around, contents, width, narrow, &mut problems);
                 Some((Content::Panels(panels, around), [reach[0], -reach[1]], problems))
             }
@@ -717,6 +729,7 @@ impl Program {
                 Some(s) => self.shown.insert(key, s),
                 None => self.shown.remove(&key),
             };
+            self.views_laid_out(key);
             self.show_typed();
             self.layout_time += t.elapsed();
         }
@@ -786,15 +799,21 @@ impl Program {
         }
         // The Outliner's lines light up through `outliner.highlight_update`.
         let now = self.button_at(xy);
-        if now == self.hover {
-            return false;
+        let left = self.hover.map(|h| h.0);
+        let changed = now != self.hover;
+        if changed {
+            self.unhover();
+            if let Some(at) = now {
+                self.light(at, true);
+            }
+            self.hover = now;
         }
-        self.unhover();
-        if let Some(at) = now {
-            self.light(at, true);
+        let here = now.map(|n| n.0);
+        let mut rows = false;
+        for key in left.into_iter().filter(|k| Some(*k) != here).chain(here) {
+            rows |= self.light_rows(key, xy);
         }
-        self.hover = now;
-        true
+        changed || rows
     }
 
     /// Whether a button is lit by the pointer.

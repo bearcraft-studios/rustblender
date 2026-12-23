@@ -15,9 +15,11 @@ use crate::interface::items::{Items, Separator};
 use crate::interface::layout::{Builder, LayoutId, LayoutType};
 use crate::interface::style::{Ui, float_color, style_scaled};
 use crate::interface::theme::ThemeColor;
+use crate::interface::tree_view::ViewState;
 use dna::{UnitSettings, rcti};
 use interface::list::{DrawList, corner};
 use rna::{PointerRna, Rna};
+use std::rc::Rc;
 use windowmanager::userdef::uiflag;
 
 /// How a region lies in its area.
@@ -67,6 +69,8 @@ pub struct Place<'a, 'r> {
     /// The region's size in pixels.
     pub size: [i32; 2],
     pub lie: Lie,
+    /// Its tree views as they were ([`Items::old_views`]).
+    pub views: Rc<[ViewState]>,
 }
 
 /// A region's buttons.

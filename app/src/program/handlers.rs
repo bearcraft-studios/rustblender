@@ -70,7 +70,14 @@ impl Program {
         // the window's modal handlers), and so does a button that is held, dragged or typed into,
         // wherever the pointer goes (`handler_region_menu`).
         let popups = !self.popups.is_empty();
-        let modal = popups || self.active.is_some() || self.toggling.is_some() || self.list_drag.is_some();
+        let held = self.list_drag.is_some() || self.view_hold.is_some();
+        let modal = popups || self.active.is_some() || self.toggling.is_some() || held;
+        self.pointer = e.xy;
+        if self.item_press_event(&e) {
+            self.events = events;
+            self.do_notifiers();
+            return action::BREAK;
+        }
         let mut done = action::CONTINUE;
         if modal {
             done = events.handlers_do(&user, &mut e, |e| self.handle(e));
@@ -102,6 +109,7 @@ impl Program {
                         timer: Some(timer),
                         ..events.state.clone()
                     };
+                    self.item_press_event(&e);
                     // Timers pass through open menus to every area (`wm_event_always_pass`).
                     if !self.popups.is_empty() {
                         self.handle(&e);
@@ -246,6 +254,9 @@ impl Program {
         if let Some(d) = self.list_drag {
             return self.list_drag_event(d, e);
         }
+        if let Some(h) = self.view_hold {
+            return self.view_hold_event(h, e);
+        }
         if self.active.is_none() {
             let done = self.handle_uilist_event(e);
             if done != action::CONTINUE {
@@ -263,6 +274,9 @@ impl Program {
         }
         match (e.kind, e.val) {
             (MOUSEMOVE, _) => {
+                if e.xy != e.prev_xy {
+                    self.views_clear_highlight(e.xy);
+                }
                 self.pointer_moved(e.xy);
                 action::CONTINUE
             }
@@ -275,6 +289,7 @@ impl Program {
                 });
                 match but {
                     Some((at, b)) if self.text_begin(at, &b) => action::BREAK,
+                    _ if self.view_return(e) => action::BREAK,
                     _ => action::CONTINUE,
                 }
             }
@@ -319,6 +334,9 @@ impl Program {
             return if self.click(e.xy) { action::BREAK } else { action::CONTINUE };
         };
         let Some(b) = self.block_mut(at).and_then(|b| b.buttons.get(at.2)).cloned() else { return action::CONTINUE };
+        if let Some(done) = self.view_press((at.0, at.1), &b, e) {
+            return done;
+        }
         if b.kind == ButtonType::NumSlider {
             log::info!("not ported: sliders (do_but_SLI)");
             return action::BREAK;
@@ -727,5 +745,6 @@ pub fn operator_types() -> OperatorTypes<Program> {
     super::navigate::register(&mut ots);
     super::outliner_ops::register(&mut ots);
     super::screen_ops::register(&mut ots);
+    super::tree_ops::register(&mut ots);
     ots
 }

@@ -14,6 +14,7 @@
 
 use super::items::{Link, MenuOf, Operation};
 use super::style::Align;
+use super::tree_view::{ViewPart, ViewState};
 use blenfont::Icon;
 use dna::{rctf, rcti};
 
@@ -313,6 +314,8 @@ pub struct Button {
     pub func: Option<Box<crate::outliner::restrict::Callback>>,
     /// The `uiList` it is part of: the box around it, its scroll bar, the grip.
     pub list: Option<rna::DataPtr>,
+    /// What it is of which of the block's views.
+    pub view: Option<(usize, ViewPart)>,
     pub extra: Extra,
 }
 
@@ -356,6 +359,7 @@ impl Button {
             icon_overlay: None,
             func: None,
             list: None,
+            view: None,
             extra: Extra::None,
         }
     }
@@ -434,6 +438,8 @@ pub struct Block {
     pub popup_theme: bool,
     /// Some button opens a menu to the side, so all leave room for the arrow.
     pub contains_submenu: bool,
+    /// Its tree views.
+    pub views: Vec<ViewState>,
 }
 
 impl Block {
@@ -449,6 +455,7 @@ impl Block {
             emboss,
             popup_theme: false,
             contains_submenu: false,
+            views: Vec::new(),
         }
     }
 

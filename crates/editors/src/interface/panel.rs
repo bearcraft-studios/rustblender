@@ -172,6 +172,7 @@ fn lay_out(
         let mut i = Items::new(b, p.rna, p.unit, root);
         i.area.clone_from(&p.area);
         i.tab_side = p.lie.tabs;
+        i.old_views = p.views.clone();
         fill(&mut i, root);
         i.finish();
         let ends_with_header = i.b.ends_with_panel_header(root);

@@ -226,7 +226,7 @@ fn compare(file: &str, path: &Path, is_wanted: fn(&str) -> bool) {
         };
         let start = std::time::Instant::now();
         let lie = Lie::of(r.main().unwrap(), place.region.unwrap());
-        let p = Place { ui, rna: &r, unit, area, size, lie };
+        let p = Place { ui, rna: &r, unit, area, size, lie, views: Default::default() };
         let view: Vec<f32> = region["view"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
         let (blocks, problems) = if panels {
             panels_of(&p, filled, kind, (view[1] - view[0]).round() as i32)

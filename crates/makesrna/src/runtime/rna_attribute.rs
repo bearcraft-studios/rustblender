@@ -354,6 +354,15 @@ fn rename(r: &mut Rna, p: &PointerRna, old: &[u8], new: &[u8]) -> Res<()> {
     Ok(())
 }
 
+/// `Mesh::vert_positions_for_write`: where they begin.
+pub(super) fn mesh_positions(r: &Rna, mesh: DataPtr) -> Res<Option<DataPtr>> {
+    let Some(at) = lookup(r, mesh.offset(offset_of!(Mesh, attribute_storage)), b"position")? else { return Ok(None) };
+    let main = r.main()?;
+    let array = main.follow(at.offset(offset_of!(Attribute, data)))?;
+    // `AttributeArray.data` is first.
+    array.map_or(Ok(None), |a| main.follow(a))
+}
+
 /// Takes an attribute out of a storage.
 fn remove(r: &mut Rna, storage: DataPtr, at: DataPtr) -> Res<()> {
     let all = all(r, storage)?;
