@@ -9,4 +9,16 @@
 //! `lexit` (the lexer), the token and scope views and the intermediate form, the grammar and the tree, the
 //! lowering steps, `bsl` (symbols, types and the code writer of the newer compiler) and `processor`, which runs them.
 
+pub mod ast;
+pub mod bsl;
+pub mod enums;
+pub mod expression;
+pub mod grammar;
+pub mod intermediate;
 pub mod lexit;
+pub mod metadata;
+pub mod pratt_parser;
+pub mod scope;
+pub mod token;
+pub mod token_stream;
+pub mod utils;
