@@ -159,6 +159,23 @@ fn node_type(tree_type: i32, idname: &str) -> Option<&'static NodeType> {
     declarations().get(&(idname.to_owned(), letter)).map(|d| &**d)
 }
 
+/// A socket of a node just made: its DNA (without the pointers) and the bytes of its value's struct.
+#[derive(Clone)]
+pub struct NewSocket {
+    pub is_input: bool,
+    pub socket: bNodeSocket,
+    pub value: Vec<u8>,
+}
+
+/// The sockets a new node of a shader tree starts with, where its declaration does not depend on
+/// the node.
+#[must_use]
+pub fn new_shader_node_sockets(idname: &str) -> Option<Vec<NewSocket>> {
+    let Declared::Always(declaration) = &node_type(e::NTREE_SHADER, idname)?.declared else { return None };
+    let new = |d: &SocketDeclaration| NewSocket { is_input: d.io == In, socket: d.new_socket(), value: d.new_value() };
+    Some(declaration.sockets.iter().map(new).collect())
+}
+
 /// How many node types (one per kind of tree) have a declaration here, and how many are left alone
 /// because theirs depends on the node.
 #[cfg(test)]
@@ -275,27 +292,40 @@ impl SocketDeclaration {
 
     /// `build`: a new socket (`node_add_socket`), in no list yet.
     fn build(&self, main: &mut Main<'_>, tree: Tree) -> usize {
+        let mut s = self.new_socket();
+        let (ty, subtype) = self.kind().unwrap_or((e::SOCK_CUSTOM, e::PROP_NONE));
+        if let Some((sdna, _)) = socket_value_new(ty, subtype) {
+            let b = main.add_bytes(tree.owner, sdna as u32, 1, self.new_value());
+            s.default_value = main.address(b);
+        }
+        main.add_struct(tree.owner, &s)
+    }
+
+    /// The socket itself, without its value.
+    fn new_socket(&self) -> bNodeSocket {
         let mut s: bNodeSocket = bytemuck::Zeroable::zeroed();
         (s.in_out, s.limit) = if self.io == In { (e::SOCK_IN as i16, 1) } else { (e::SOCK_OUT as i16, 0xFFF) };
         s.flag = e::SOCK_COLLAPSED as i16;
-        let (ty, subtype) = self.kind().unwrap_or((e::SOCK_CUSTOM, e::PROP_NONE));
-        s.r#type = ty as i16;
+        s.r#type = self.kind().map_or(e::SOCK_CUSTOM, |(ty, _)| ty) as i16;
         dna::set_str(&mut s.idname, &self.idname);
         dna::set_str(&mut s.identifier, &self.identifier);
         dna::set_str(&mut s.name, &self.name);
         if self.kind().is_some() {
             self.set_common_flags(&mut s, false);
         }
-        if let Some((sdna, mut bytes)) = socket_value_new(ty, subtype) {
-            let (value, ..) = value_layout(ty);
-            if let Some(d) = bytes.get_mut(value..value + self.value.len()) {
-                d.copy_from_slice(&self.value);
-            }
-            self.put_limits(ty, &mut bytes);
-            let b = main.add_bytes(tree.owner, sdna as u32, 1, bytes);
-            s.default_value = main.address(b);
+        s
+    }
+
+    /// The bytes of the socket's value struct; none for the types without one.
+    fn new_value(&self) -> Vec<u8> {
+        let (ty, subtype) = self.kind().unwrap_or((e::SOCK_CUSTOM, e::PROP_NONE));
+        let Some((_, mut bytes)) = socket_value_new(ty, subtype) else { return Vec::new() };
+        let (value, ..) = value_layout(ty);
+        if let Some(d) = bytes.get_mut(value..value + self.value.len()) {
+            d.copy_from_slice(&self.value);
         }
-        main.add_struct(tree.owner, &s)
+        self.put_limits(ty, &mut bytes);
+        bytes
     }
 
     /// The limits and the dimensions in the bytes of a value.

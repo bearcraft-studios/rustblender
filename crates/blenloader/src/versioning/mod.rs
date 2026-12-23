@@ -32,7 +32,7 @@ mod idprop;
 mod legacy_read;
 mod main_namemap;
 mod mesh;
-mod node_socket;
+pub mod node_socket;
 mod node_tree_update;
 mod nodes;
 mod read_data;

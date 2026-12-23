@@ -1629,6 +1629,7 @@ version = "0.0.1"
 dependencies = [
  "bytemuck",
  "flate2",
+ "log",
  "rayon",
  "rustblender-blenlib",
  "rustblender-blenloader",
@@ -1851,6 +1852,21 @@ dependencies = [
  "rustblender-blenlib",
  "rustblender-bmesh",
  "rustblender-dna",
+ "serde_json",
+]
+
+[[package]]
+name = "rustblender-nodes"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "log",
+ "rustblender-blenkernel",
+ "rustblender-blenlib",
+ "rustblender-blenloader",
+ "rustblender-dna",
+ "rustblender-gpu",
+ "rustc-hash 2.1.5",
  "serde_json",
 ]
 

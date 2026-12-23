@@ -18,6 +18,7 @@ curvehandles.workspace = true
 iksolver.workspace = true
 rna.workspace = true
 bytemuck.workspace = true
+log.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
