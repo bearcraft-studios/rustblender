@@ -17,6 +17,10 @@ node files, 183 of the 191 EEVEE and draw files) and the rest from the legacy on
 `tests/reference.rs`: the release build carries each lowered source as plain text; we lower the same files and compare
 to the letter. The table (equal, differing with the first difference, not lowered) is the parity number.
 
+A release build has no text of the metadata and the create infos, so those are compared by hash with what the
+original's own tool wrote for the same files (`tests/data/reference_metadata.txt`; the head of `reference.rs` says how
+to compare the texts themselves). The other tests are the original's own, text for text.
+
 ## WGSL: decisions
 WGSL is written from the newer compiler's typed tree (symbols and types known), not translated from GLSL text.
 WGSL has no preprocessor, so it is written per shader (its sources joined, its defines applied), not per file.

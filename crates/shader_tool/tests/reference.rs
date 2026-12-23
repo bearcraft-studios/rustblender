@@ -11,12 +11,22 @@
 //! - `BC_SHADER_REPORT`: a file to write the whole table to (one line per source: equal, or the first difference).
 //! - `tests/data/reference_equal.txt` lists the sources that were equal when it was last written: one of them
 //!   differing fails the test. `BC_SHADER_BLESS=1` rewrites the list from this run (it may only grow by that).
+//!
+//! The metadata and the create infos are compiled into the build, not carried as text. Their referee is the
+//! original's own tool, built from its source outside this repository and run once over the same files:
+//!
+//! - `tests/data/reference_metadata.txt` holds a hash of each of its texts; ours must give the same ones.
+//! - `BC_SHADER_CREF`: the folder with its texts (`<path under the source tree, / as +>.meta` and `.info`): then the
+//!   texts themselves are compared, the report shows where they differ, and `BC_SHADER_BLESS=1` rewrites the hashes
+//!   from the original's texts.
 #![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
+
+use shader_tool::shader_tool::Lowered;
 
 /// The lowered sources in the reference build, by file name. A name found twice with different texts keeps both.
 fn reference_sources(exe: &[u8]) -> BTreeMap<String, Vec<String>> {
@@ -113,13 +123,18 @@ const OCIO_INC: &[&str] = &[
     "imbuf/opencolorio/shaders",
 ];
 
-/// Our lowering of one file: the text the tool writes to its output file.
-fn lower(path: &Path, lists: &mut BTreeMap<*const &str, Vec<String>>) -> Result<String, String> {
-    // Forward slashes, as the original's build names files on every system.
-    let path = path.to_string_lossy().replace('\\', "/");
-    let marker = "/source/blender/";
-    let root = &path[..path.find(marker).ok_or("not under source/blender")? + marker.len() - 1];
-    let list = if path.contains("/blender/draw/") {
+/// The only list with folders outside `source/blender`: intern/opensubdiv's.
+const OSD_INC: &[&str] = &[
+    "draw/intern/shaders",
+    "../../intern/opensubdiv/internal/evaluator/shaders",
+    "../../intern/opensubdiv/internal/evaluator/shaders/infos",
+];
+
+/// Our lowering of one file: the texts the tool writes to its output files.
+fn lower(root: &str, path: &str, lists: &mut BTreeMap<*const &str, Vec<String>>) -> Result<Lowered, String> {
+    let list = if path.contains("/intern/opensubdiv/") {
+        OSD_INC
+    } else if path.contains("/blender/draw/") {
         DRAW_INC
     } else if path.contains("/blender/compositor/") {
         COMPOSITOR_INC
@@ -132,10 +147,73 @@ fn lower(path: &Path, lists: &mut BTreeMap<*const &str, Vec<String>>) -> Result<
         let include_dirs: Vec<String> = list.iter().map(|dir| format!("{root}/{dir}")).collect();
         shader_tool::shader_tool::list_include_files(&include_dirs)
     });
-    let lowered = shader_tool::shader_tool::lower_file_with(&path, files)?;
+    let lowered = shader_tool::shader_tool::lower_file_with(path, files)?;
     match lowered.error {
         Some(report) => Err(report),
-        None => Ok(lowered.result),
+        None => Ok(lowered),
+    }
+}
+
+/// FNV-1a, 64 bits: only to notice a text that changed.
+fn text_hash(text: &str) -> String {
+    let hash =
+        text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, b| (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{hash:016x}")
+}
+
+/// The texts beside the lowered source, against the original tool's.
+struct MetadataReferee {
+    /// The folder of the original's texts.
+    texts: Option<PathBuf>,
+    /// By path: the hashes of the original's metadata and create infos.
+    hashes: BTreeMap<String, String>,
+    equal: usize,
+    missing: usize,
+    different: Vec<String>,
+}
+
+impl MetadataReferee {
+    fn list_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join("reference_metadata.txt")
+    }
+
+    fn new() -> Self {
+        let list = fs::read_to_string(Self::list_path()).unwrap_or_default();
+        let hashes = list.lines().filter_map(|l| l.split_once(' ')).map(|(p, h)| (p.to_owned(), h.to_owned()));
+        MetadataReferee {
+            texts: env::var_os("BC_SHADER_CREF").map(PathBuf::from),
+            hashes: hashes.collect(),
+            equal: 0,
+            missing: 0,
+            different: Vec::new(),
+        }
+    }
+
+    /// `path` is the file's under the source tree.
+    fn compare(&mut self, path: &str, lowered: &Lowered, table: &mut String) {
+        if let Some(texts) = &self.texts {
+            let read = |ending: &str| fs::read_to_string(texts.join(path.replace('/', "+") + ending));
+            let (Ok(metadata), Ok(infos)) = (read(".meta"), read(".info")) else {
+                self.missing += 1;
+                writeln!(table, "no metadata reference {path}").unwrap();
+                return;
+            };
+            for (what, ours, theirs) in
+                [("METADATA", &lowered.metadata_text, &metadata), ("INFOS", &lowered.infos_text, &infos)]
+            {
+                if let Row::Differs { line, ours, theirs } = first_difference(ours, theirs) {
+                    writeln!(table, "{what} DIFFERS {path} line {line}\n    ours   |{ours}\n    theirs |{theirs}")
+                        .unwrap();
+                }
+            }
+            self.hashes.insert(path.to_owned(), format!("{} {}", text_hash(&metadata), text_hash(&infos)));
+        }
+        let ours = format!("{} {}", text_hash(&lowered.metadata_text), text_hash(&lowered.infos_text));
+        match self.hashes.get(path) {
+            None => self.missing += 1,
+            Some(theirs) if *theirs == ours => self.equal += 1,
+            Some(_) => self.different.push(path.to_owned()),
+        }
     }
 }
 
@@ -173,7 +251,12 @@ fn lowered_sources_equal_the_reference_builds() {
     let reference = reference_sources(&exe);
     drop(exe);
     let mut files = BTreeMap::new();
-    source_files(&Path::new(&src).join("source").join("blender"), &mut files);
+    // Forward slashes, as the original's build names files on every system.
+    let src = src.to_string_lossy().replace('\\', "/");
+    let root = format!("{src}/source/blender");
+    source_files(Path::new(&root), &mut files);
+    source_files(Path::new(&format!("{src}/intern/opensubdiv/internal/evaluator/shaders")), &mut files);
+    let mut metadata = MetadataReferee::new();
 
     // The files each target may include, by its list of folders.
     let mut include_lists = BTreeMap::new();
@@ -183,12 +266,21 @@ fn lowered_sources_equal_the_reference_builds() {
     for (name, texts) in &reference {
         let row = match files.get(name).and_then(|paths| paths.first()) {
             None => Row::NoSource,
-            Some(path) => match lower(path, &mut include_lists) {
-                Err(why) => Row::NotLowered(why),
-                // A name the build carries twice is equal when ours is one of its texts.
-                Ok(ours) if texts.contains(&ours) => Row::Equal,
-                Ok(ours) => first_difference(&ours, &texts[0]),
-            },
+            Some(path) => {
+                let path = path.to_string_lossy().replace('\\', "/");
+                match lower(&root, &path, &mut include_lists) {
+                    Err(why) => Row::NotLowered(why),
+                    Ok(ours) => {
+                        metadata.compare(&path[src.len() + 1..], &ours, &mut table);
+                        // A name the build carries twice is equal when ours is one of its texts.
+                        if texts.contains(&ours.result) {
+                            Row::Equal
+                        } else {
+                            first_difference(&ours.result, &texts[0])
+                        }
+                    }
+                }
+            }
         };
         match row {
             Row::Equal => {
@@ -222,6 +314,12 @@ fn lowered_sources_equal_the_reference_builds() {
         equal.iter().filter(|n| is_node(n)).count(),
         reference.keys().filter(|n| is_node(n)).count(),
     );
+    let summary = format!(
+        "{summary}\nmetadata and create infos: equal {}, differing {}, without a reference {}",
+        metadata.equal,
+        metadata.different.len(),
+        metadata.missing
+    );
     println!("{summary}");
     for (why, count) in &reasons {
         println!("  not lowered, {count}: {why}");
@@ -239,5 +337,11 @@ fn lowered_sources_equal_the_reference_builds() {
         fs::create_dir_all(list.parent().unwrap()).unwrap();
         fs::write(&list, equal.iter().map(|n| format!("{n}\n")).collect::<String>()).unwrap();
     }
+    if env::var_os("BC_SHADER_BLESS").is_some() && metadata.texts.is_some() {
+        let hashes = metadata.hashes.iter().map(|(path, hashes)| format!("{path} {hashes}\n"));
+        fs::write(MetadataReferee::list_path(), hashes.collect::<String>()).unwrap();
+    }
+    let different = &metadata.different;
+    assert!(different.is_empty(), "sources whose metadata or create infos are not the original's: {different:?}");
     assert!(lost.is_empty(), "sources that were equal to the reference build's and no longer are: {lost:?}");
 }
